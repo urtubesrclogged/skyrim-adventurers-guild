@@ -103,8 +103,9 @@ def widest(starts, clr):
             if w2 > best.get(q, -1): best[q] = w2; prev[q] = p; heapq.heappush(hq, (-w2, q))
     return best, prev
 targets = []
-for n, ed, pos, *_ in src.get("markers", []):
-    if n.startswith("AGHall") and not any(k_ in n for k_ in ("Rotator", "Target")): targets.append((n, H(pos)))   # (a Target is aimed at, not walked to)
+for n, ed, pos, *rest_ in src.get("markers", []):
+    walk_ = not (len(rest_) > 1 and isinstance(rest_[1], dict) and rest_[1].get("walk") is False)   # ("walk": false: a collision box, a light: not a place)
+    if walk_ and n.startswith("AGHall") and not any(k_ in n for k_ in ("Rotator", "Target")): targets.append((n, H(pos)))   # (a Target is aimed at, not walked to)
 for p in src["pieces"]:
     e = (p.get("ed") or "").lower()
     if "bed" in e and "bedroll" not in e and "bedside" not in e: targets.append((p.get("name") or p.get("ed"), H(p["pos"])))

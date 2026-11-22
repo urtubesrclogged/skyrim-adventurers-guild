@@ -7,7 +7,9 @@
 #              and installer check from that one commit, then the deploy.
 #   --check    the newest commit, plus the named files as they are in this checkout (uncommitted work), built and run through every
 #              gate in this session's own folder (build/check-<AG_SESSION>): no lock, nothing deployed, the shared build untouched.
-#              Run it after changing the hall's meshes, placing objects, or any code that needs validating.
+#              Only with a stated reason, AG_CHECK_REASON="...": another session's build is running (validate without waiting for it),
+#              or a hall change (meshes, placement) that only the gates can validate. Without one it stops and asks whether the
+#              check is needed; the reason goes on the shared status page.
 # The build (not --check):
 #   1. One build at a time. A plain build.sh while a deploying build runs does not start another: that build ends only once the
 #      installs have the newest commit, so this one's is in it. Other calls wait for the lock (tools/HallGen/lock.sh).
@@ -27,6 +29,24 @@ deploy=1; ag=1; hall=1; force=0; pkg=0; check=0; args=()
 for a in "$@"; do case "$a" in --no-deploy) deploy=0 ;; --ag-only) hall=0 ;; --hall-only) ag=0 ;; --force) force=1 ;; --package) pkg=1; force=1 ;;
   --check) check=1; deploy=0; force=1 ;; -*) echo "unknown option $a"; exit 2 ;; *) args+=("$a") ;; esac; done
 [ $pkg -eq 1 ] && { [ $ag -eq 0 ] || [ $hall -eq 0 ] || [ $check -eq 1 ]; } && { echo "build.sh: --package builds everything; not with --ag-only, --hall-only or --check" >&2; exit 2; }
+# a --check costs 5-10 minutes for nothing a build would not give: it needs a stated reason, and
+# the reason is shown with the session's name on the status page
+if [ $check -eq 1 ]; then
+  if [ -z "${AG_CHECK_REASON:-}" ]; then
+    cat >&2 <<'EOT'
+build.sh --check: no AG_CHECK_REASON given.
+
+Is this --check build needed? If not, you should reconsider whether you should continue working on the task at hand
+or ask for permission to build and deploy.
+
+A --check is only for: another session's build is running (validate without waiting for it), or a hall change
+(meshes, placement) that only the gates can validate. Looking at a record or a result before committing is not a
+reason: the build makes the same thing. If it is needed: AG_CHECK_REASON="<which, and why>" bash build.sh --check ...
+EOT
+    exit 2
+  fi
+  HALL_STATUS_DIR="$R/build/status" python "$R/tools/HallGen/status/status.py" event "check reason" ok "$AG_CHECK_REASON" > /dev/null 2>&1 || true
+fi
 # (2026-11-17) test builds and deploys are the Riverwood hall's; another site's hall (sites.json) is built only for the release, never deployed
 if [ "$HALL_SITE" != riverwood ] && { [ "${AG_PACKAGE_BUILD:-}" != 1 ] || [ $deploy -eq 1 ]; }; then
   echo "build.sh: HALL_SITE=$HALL_SITE is built only for the release (--package), never deployed" >&2; exit 2

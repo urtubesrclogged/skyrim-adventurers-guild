@@ -53,6 +53,8 @@ ObjectReference Function HallRef(Form akBase) Global Native
 ; that door's landing leads down to, on the land, facing the door: [x, y, z, angle]. Empty when the layout or the outdoor
 ; navmesh file has no answer (the player is told the door does not open).
 Float[] Function HallWayOut(Form akDoorBase) Global Native
+; (2026-11-19) a real load door's way out while the DLL blocks it (its outside door not there): the foot of its stair, x, y, z, angle
+Float[] Function HallDoorWayOut(ObjectReference akInsideDoor) Global Native
 ; The nearest persistent reference of Tamriel's to a point, to MoveTo with an offset: a cell that is not loaded holds no other.
 ObjectReference Function HallAnchor(Float afX, Float afY) Global Native
 

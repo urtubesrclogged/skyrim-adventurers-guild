@@ -47,9 +47,16 @@ IRONWOOD = dict(sat=0.55, tint=(0.82, 0.64, 0.5), bright=0.92)                  
 BUILT = [  # name, source, grade, specular gain, height, the set whose mean colour it must land on (the fireplace meets the shell's stone)
     ("AGH2Bar", "clutter/barset/bar01", WALNUT, 1.2, 2048, None),
     ("AGH2Door3", SOL + "sdoor03", IRONWOOD, 1.0, 2048, None), ("AGH2Door2", SOL + "sdoor02", IRONWOOD, 1.0, 2048, None),
+    # (2026-11-19) the front and back doors, vanilla's Whiterun dragon door, as it looks: ungraded; its black
+    # card behind the leaves wears Whiterun's wood beam
+    ("AGH2DragonDoor", WR + "wrdoor01", {}, 1.0, 2048, None), ("AGH2DragonDoorBack", WR + "wrwoodbeam01", {}, 1.0, 1024, None),
     ("AGH2FireColumn", SOL + "sintcoloumn01", WSTONE, 0.9, 2048, WR + "wrstoneblocks01"), ("AGH2FireTop", SOL + "sintwalltop01", WSTONE, 0.9, 2048, WR + "wrstoneblocks01"),
     ("AGH2Farm", "architecture/farmhouse/farmhouse01", DARK, 1.0, 1024, None), ("AGH2Post", "architecture/farmhouse/woodpost02", DARK, 1.0, 1024, None),
     ("AGH2Sconce", "clutter/imperial/imperialwallsconce01", {}, 1.0, 1024, None),   # the iron of the torches, sconces and Imperial chandeliers, ungraded: vanilla's is 512 x 256, the torch's wood is 2K already
+    # (2026-11-20, the secret room, ungraded as vanilla's) High Hrothgar's light pedestal (its column, its capital) and the Kilkreath
+    # crystal's hands
+    ("AGH2HHColumn", "architecture/highhrothgar/hhcol01", {}, 1.0, 2048, None), ("AGH2HHCapital", "architecture/highhrothgar/hhwin01", {}, 1.0, 2048, None),
+    ("AGH2Crystal", "clutter/dawnbreakerpedestal/crystalholders", {}, 1.0, 2048, None),
 ]
 
 

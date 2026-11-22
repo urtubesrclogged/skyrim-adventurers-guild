@@ -14,6 +14,9 @@ rp = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "records.json")
 REC = json.load(open(rp)) if os.path.exists(rp) else {}
 NOBLOCK_T = {"Door", "Weapon", "Ammunition", "MiscItem", "Book", "Flora", "Ingestible", "Ingredient", "Key", "SoulGem", "Scroll", "Armor", "Light"}
 NOBLOCK_M = re.compile(r"(?i)^meshes[\\/]effects[\\/]")    # (effects: glows, fog, light shafts; no collision in game)
+NOBLOCK_KIT = re.compile(r"(?i)^meshes[\\/]dungeons[\\/]nordic[\\/](bghalls|bgrooms|smrooms|smhalls|temple)[\\/]")   # (2026-11-18: vanilla's dungeon kit is
+# the walls and floors themselves, walked on, as navgen.py takes it)
+NOBLOCK_ED = {"NorPortcullis"}   # (a gate actors pass once it is raised)
 boxes = []                                    # (name, cx, cy, ex, ey, scale, a0, b0, a1, b1, z0, z1)
 for p in src["pieces"]:
     ed = p.get("ed") or os.path.basename(p["model"]); x, y, z = H(p["pos"]); s = p.get("scale", 1.0)
@@ -30,7 +33,7 @@ for p in src["pieces"]:
             boxes.append((ed, x, y, ex, ey, s, a0, b0, a1, b1, z - 10, z + HEIGHT))
     elif ed in REC:
         r = REC[ed]
-        if r.get("type") in NOBLOCK_T or (r.get("type") == "Activator" and "Water" in ed) or NOBLOCK_M.match(p["model"]): continue
+        if r.get("type") in NOBLOCK_T or (r.get("type") == "Activator" and "Water" in ed) or (NOBLOCK_M.match(p["model"]) or NOBLOCK_KIT.match(p["model"]) or ed in NOBLOCK_ED): continue
         x0, y0, z0, x1, y1, z1 = r["obnd"]
         if (z1 - z0) * s <= 26 or x1 <= x0 or y1 <= y0: continue   # (no more than a step, navgen's STEP: walked over, as a flat sack;
                                                                  # what hangs high: its heights are its own, over no floor sample)

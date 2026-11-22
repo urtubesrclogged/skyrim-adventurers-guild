@@ -43,7 +43,7 @@ INT_MAP = {"stucco": ("sstuccowall", SOL + "sstuccowallint01"), "wood": ("swoodb
 # palette 2's nailed beam and boards (wood2, planks2) in the working rooms, the staff rooms' floors, the attic, the lookout
 INT_MAP = {"stucco": ("sstuccowall", OWN + "AGH2Plaster"), "wood": ("swoodbeam01", OWN + "AGH2Beam"),
            "planks": ("swoodbeam01", OWN + "AGH2Boards"), "floor": ("sfloorhouse01", OWN + "AGH2Blocks"),
-           "stone": ("sstonewall", OWN + "AGH2Blocks"), "trim": ("strims01", OWN + "AGH2Trim"),
+           "stone": ("sstonewall", OWN + "AGH2Blocks"), "dressed": ("sstonewall", OWN + "AGH2Dressed"), "trim": ("strims01", OWN + "AGH2Trim"),
            "base": ("sstonebase01", OWN + "AGH2Panel"), "wood2": ("swoodbeam01", OWN + "AGH2Beam2"),
            "planks2": ("swoodbeam01", OWN + "AGH2Planks2"),
            "wainpanel": ("swoodbeam01", OWN + "AGH2Wainscot"), "wainframe": ("swoodbeam01", OWN + "AGH2WainscotFrame")}   # (the tavern's panelling, 2026-11-12: textures/make_wainscot.py)

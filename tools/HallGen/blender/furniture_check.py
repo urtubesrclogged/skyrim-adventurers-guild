@@ -83,7 +83,7 @@ FP = {
  # Hearthfire's library shelving (the library, 2026-10-26): open to local -y
  "NobleShelf02": ((-41, -10, 41, 18), [(0, -50)]), "NobleShelf03": ((-41, -10, 41, 18), [(0, -50)]),
  "NobleShelf04": ((-41, -10, 41, 18), [(0, -50)]), "NobleLectern01": ((-37, -21, 37, 14), [(0, -50)]), "NobleWallShelf02": None,
- "NobleDesk01": ((-45, -49, 45, 12), []), "AGHall2PatioDoorOut": None,
+ "NobleDesk01": ((-45, -49, 45, 12), []), "AGHall2PatioDoorOut": None, "WRDragonDoor01": None,
  # vanilla's manor fireplace as the game draws it (its hearth along local y 88..204), its fire; the tavern's mounted skull
  "SMdCFirePlace01": ((-112, 88, 112, 204), []), "FXfireWithEmbersHeavy": None, "WRDragonSkullMounted01": None,
  "DisplayCaseLgAngled01": ((-64, -35, 64, 30), [(0, -60)]), "NordHeroSword": None, "NordHeroWarAxe": None,
@@ -128,7 +128,7 @@ FP.update({k_: v_ for k_, v_ in {
     "Book1CheapKolbAndTheDragon": None, "Book2CommonLegendofRedEagle": None, "Book3ValuableLostLegends": None, "CoinPurseMedium": None,
     "DwarvenGear": None, "ArmorImperialHelmet": None, "Lockpick": None, "SabrecatTooth": None, "MountainFlower01Blue": None,
     "MountainFlower01Purple": None, "Lavender": None, "FoodWineAlto": None, "FoodWineBottle02": None, "NobleWallShelf01": None,
-    "AGHall2CardBox": None, "AGHall2DrinkingHorn": None, "WoodenLadle01": None, "IronSword": None, "ArmorHideShield": None,
+    "AGHall2DrinkingHorn": None, "WoodenLadle01": None, "IronSword": None, "ArmorHideShield": None,
     "ArmorIronGauntlets": None, "FoodCheeseWheel01A": None, "FoodCheeseWedge01": None, "FoodApple": None, "FoodPotato": None,
     "FoodCabbage": None, "FoodCarrot": None, "FoodLeek": None, "SaltPile": None, "HangingGarlicBraid": None, "HangingElvesEar01": None,
     "HangingFrostMirriam": None, "BasicTankard01": None,

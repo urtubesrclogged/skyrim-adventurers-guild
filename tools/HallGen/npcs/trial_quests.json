@@ -1,5 +1,5 @@
 {
- "_comment": "The promotion trials (tools/hall-private/plans/promotion-trial.md). npcgen builds five quests, Rank D Trial to Rank S Trial, into the hall's plugin at IDs 0x9800-0x99FF (the hall session's grant). Willem briefs at stage 10 (intro first on the player's first trial), the creature is placed at 'spot' (x, y, z, angle in Tamriel), its trophy is a quest item in its inventory, Willem takes it at 40, the clerk promotes at 50. The Rank S Trial waits at 10 until 'waitsFor' (Dragon Rising) is completed, its journal's stage 15 saying so. creature: a vanilla base copied as our own unique NPC; healthAdd to its health offset, armorAdd to Damage Resist at spawn, spellsAdd to its spells, aggressive for a creature vanilla keeps neutral; headless: the base its body becomes when the trophy (its head) is taken, as vanilla's Glenmoril witches.",
+ "_comment": "The promotion trials (tools/hall-private/plans/promotion-trial.md). npcgen builds five quests, Rank D Trial to Rank S Trial, into the hall's plugin at IDs 0x9800-0x99FF (the hall session's grant). Willem briefs at stage 10 (intro first on the player's first trial), the creature is placed at 'spot' (x, y, z, angle in Tamriel), its trophy is a quest item in its inventory, Willem takes it at 40, the clerk promotes at 50. The Rank S Trial waits at 10 until 'waitsFor' (Dragon Rising) is completed, its journal's stage 15 saying so. creature: a vanilla base copied as our own unique NPC; healthAdd to its health offset, armorAdd to Damage Resist at spawn, spellsAdd to its spells, aggressive for a creature vanilla keeps neutral; headless: the base its body becomes when the trophy (its head) is taken, as vanilla's Glenmoril witches; orbit: a flying creature circles its spot (a copy of Mirmulnir's MQ104DragonOrbitFort on the creature's alias) until it sees the player, so it is there when the player comes.",
  "prompts": {
   "trialStart": "I'm ready for my trial.",
   "trialHandIn": "It's done. Here's the trophy.",
@@ -178,7 +178,7 @@
    "name": "Rank A Trial",
    "creature": {
     "base": "TestCenturionBoss",
-    "healthAdd": 400
+    "healthAdd": 1500
    },
    "spot": [
     122073,
@@ -220,9 +220,10 @@
    "name": "Rank S Trial",
    "creature": {
     "base": "DLC1EncDragon07Fire",
-    "healthAdd": 1200,
+    "healthAdd": 700,
     "armorAdd": 100,
-    "waitsFor": "MQ104"
+    "waitsFor": "MQ104",
+    "orbit": true
    },
    "spot": [
     18650,

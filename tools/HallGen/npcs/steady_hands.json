@@ -1,0 +1,45 @@
+{
+ "_comment": "Nessa's quest, Steady Hands (tools/hall-private/plans/nessa-quest.md). Built by npcgen in Nessa's block (0x22C0 here, 0x9AC0 merged); run by src/hall/papyrus/AGHallSteadyHandsQuestScript.psc. lines: the approved texts (drafting/steady_hands_approved.json, nessa_after_approved.json); prompt: the player's words for a choice. The journal and objectives are not voiced.",
+ "name": "Steady Hands",
+ "journal": {
+  "10": "Nessa, the Guild Hall's evening clerk, wants to try adventuring again. Bandits have moved back into Embershard Mine, and she has asked me to clear them out with her.",
+  "20": "Nessa and I are in Embershard Mine. The bandits' leader is somewhere inside.",
+  "30": "The bandits' leader is dead. Nessa wants a word with me.",
+  "100": "Nessa has registered with the Adventurers Guild. She still keeps the evening counter, but she will come along if I ask her."
+ },
+ "objectives": {
+  "10": "Go to Embershard Mine with Nessa",
+  "20": "Kill the bandit leader"
+ },
+ "embershard": { "location": "0B712C", "cell": "0B6BE6", "bossSpot": "0B6FE6", "mapMarker": "0B6CDF", "chief": "LCharBanditBoss" },
+ "home": "0162A4",
+ "gear": { "bow": "LongBow", "arrows": "SteelArrow", "arrowCount": 60, "combatStyle": "csHumanMissile" },
+ "lines": {
+  "N1": { "prompt": "Of course. Let's start with something a bit easier than a barrow though." },
+  "N2": { "npc": "AGHallClerkEvening", "text": "You'd do that? Bandits have moved back into a mine right behind the hall. That's something we can't tolerate and I think I could help you clear them out. Let me get my bow." },
+  "N2:solitude": { "npc": "AGHallClerkEvening", "text": "You'd do that? Bandits have moved back into a mine near Riverwood. That's something smaller I could help you clear. Let me get my bow." },
+  "FK": { "npc": "AGHallClerkEvening", "text": "Did you see that? I shot them... I really shot them!" },
+  "F1": { "npc": "AGHallClerkEvening", "text": "I... I've never taken a life before... I had no idea... it could be this exciting!" },
+  "FCa": { "npc": "AGHallClerkEvening", "prompt": "Are you all right?", "text": "All right? I've never felt so alive in my life. Is it always like this?" },
+  "FCb": { "npc": "AGHallClerkEvening", "prompt": "That's not how most people feel.", "text": "Isn't it? Then I suppose I'm one of the lucky ones." },
+  "FCc": { "npc": "AGHallClerkEvening", "prompt": "I think you've found your calling.", "text": "Oh, I hope so. I want to be good at it. Really good." },
+  "N4": { "npc": "AGHallClerkEvening", "prompt": "What will you do now?", "text": "I'm registering myself the moment we get back. I'll still keep the counter, but if you ever need a bow out there, ask me. Can't wait to take someone else down." }
+ },
+ "after": {
+  "_comment": "Her lines once the quest is done (AGHallNessaQuestDoneGlobal 1). idles: in place of two of her hall idles (by text). road: while she follows the player, at a low chance.",
+  "idles": {
+   "ID1": { "replaces": "One day I'll have my own stories to tell.", "text": "I keep thinking about those bandits." },
+   "ID2": { "replaces": "Next time, I won't freeze up.", "text": "I wonder what it would be like if I shot one of them through the eye..." }
+  },
+  "road": {
+   "dungeon": { "DG1": "Do you think there's anyone down here?", "DG2": "Let's find out who's home. And kill them... I mean, if we have to of course.", "DG3": "Careful. I don't want to miss anything." },
+   "afterFight": { "AF1": "Oh. Is that all?", "AF2": "I got blood splattered on my face from that one. How do you think it looks?", "AF3": "My heart's still racing. Give me a moment." },
+   "travel": { "TR1": "I wonder who's out here today.", "TR2": "It's so quiet... I hope we get to fight soon.", "TR3": "The bow feels lighter every day.", "TR4": "I'm so glad you take me along. Truly." },
+   "barrow": { "PBF": "So many draugr. Do you think they feel it when I kill them?" },
+   "reachCrypt": { "PRC": "They're only draugr. They don't frighten me anymore." },
+   "backAtHall": { "HR": "Next time, can we stay out longer?", "HR2": "Back already? I was just getting started.", "HR3": "I should wash up. It isn't mine, don't worry." }
+  },
+  "follower": { "RA1": "Yes, please. I was hoping you'd ask! I'll bring extra arrows.", "RA2": "I'd love to. Will there be bandits? Someone really should punish them.", "RP": "Back to the counter, then. It's so quiet there." },
+  "EL2a2": "When the first draugr rose, I froze. They got me out. You know the rest."
+ }
+}

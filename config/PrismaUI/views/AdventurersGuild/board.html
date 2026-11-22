@@ -92,6 +92,11 @@
   .row .body { flex: 1; min-width: 0; }
   .row .title { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 4px; margin-top: -4px; }
   .row .detail { font-size: 15px; color: var(--paper-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
+  /* a bounty to request from a hold's Jarl: no rank, no title, the hold and the one sentence */
+  .row.req .hold { flex: none; width: 210px; padding-left: 12px; font-size: 21px; font-weight: 700; font-variant: small-caps; letter-spacing: 0.04em;
+                   color: var(--paper-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 4px; margin-top: -4px; }
+  .row.req .ask { flex: 1; min-width: 0; font-size: 19px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.req .ask:first-child { padding-left: 12px; }  /* the why line, with no hold before it */
   .row .detail .j { color: var(--wax); font-style: normal; font-variant: small-caps; letter-spacing: 0.05em; }
   .empty { margin: 110px auto 0; width: 560px; text-align: center; font-size: 22px; font-style: italic; color: #e2d2b0; text-shadow: 0 2px 3px #000; }
   .foot { position: absolute; left: 18px; right: 18px; bottom: 0; height: 64px; display: flex; align-items: center; gap: 14px; }
@@ -157,7 +162,7 @@ window.agStrings = (json) => {
 /* data: the hall counter's own (one source in the DLL for both): { letter, holds: [{ key, name }],
      postings: [{ id, tier, title, hold, holdName, city, place, sketch? }],   (Missives, every hold)
      bounties: [{ id, tier, title, hold, holdName, place, state }],          (the Jarls', one a hold; "offer" = posted)
-     newBounty: bool,                                                        ("A new bounty?" can be taken)
+     requests: [{ city, hold, holdName }], requestWhy?: string,              (the holds whose Jarl may be asked for a bounty; why none can be)
      notices: [{ id, tier, title, place, sketch? }] | null,                  (The Notice Board, province-wide)
      boards: { missives, notices } }                                        (which sections there are) */
 let data = { letter: "", holds: [], postings: [], bounties: [], notices: null, boards: { missives: true, notices: false } };
@@ -171,11 +176,11 @@ function sections() {
           b.notices && { id: "notices", name: t("$AG_UI_ProvincialNotices", "Provincial Notices"), items: data.notices || [], byHold: false }].filter(Boolean);
 }
 function rowHtml(p, sec) {
-  /* "A new bounty?": a Jarl's bounty for a hold with none posted, nothing shown before it is
-     taken, as the steward's "I'm looking for work" */
-  if (p.fresh) return `<div class="row"><span class="tier wax">?</span><div class="body"><div class="title">${esc(t("$AG_UI_NewBounty", "A new bounty?"))}</div>
-      <div class="detail"><span class="j">${esc(t("$AG_UI_JarlsBounty", "Jarl's Bounty"))}</span> · ${esc(t("$AG_UI_NewBountyDetail", "for a hold with none posted; the letter tells the rest"))}</div></div>
-    <button class="btn" data-action="newbounty">${esc(t("$AG_UI_Take", "Take"))}</button></div>`;
+  /* a bounty to request from a hold's Jarl: nothing of it shown before it is taken, as the steward's "I'm looking for
+     work"; and, after the last, why none can be */
+  if (p.req) return `<div class="row req"><span class="hold">${esc(p.req.holdName)}</span><span class="ask">${esc(t("$AG_UI_RequestBounty", "Request a new bounty from the hold's Jarl."))}</span>
+    <button class="btn" data-action="newbounty:${esc(p.req.city)}">${esc(t("$AG_UI_Request", "Request"))}</button></div>`;
+  if (p.why) return `<div class="row req"><span class="ask">${esc(p.why)}</span></div>`;
   const allHolds = sec.byHold && qhold === "@all";
   const detail = p.kind === "bounty" ? `<span class="j">${esc(t("$AG_UI_JarlsBounty", "Jarl's Bounty"))}</span> · ${esc(t("$AG_UI_GBoardRowRankHold", "Rank {0} · {1}", p.tier, allHolds ? p.holdName : (p.place || p.holdName)))}`
     : sec.id === "notices" ? esc(t("$AG_UI_NoticeDetail", "Guild Notice · Rank {0} · posted across the province", p.tier))
@@ -198,7 +203,10 @@ function render() {
   const rk = (p) => RANKS.indexOf(p.tier || "E");
   items = items.slice().sort((a, b) => qsort === "high" ? rk(b) - rk(a) : rk(a) - rk(b));
   const n = items.length;
-  if (sec.id === "bounties" && data.newBounty) items = [{ id: "@new", fresh: true }, ...items];  // first, whatever the filters
+  if (sec.id === "bounties") {  // after the posted ones, whatever the rank filter: a request for each hold with none running
+    items = [...items, ...(data.requests || []).filter((r) => qhold === "@all" || r.hold === qhold).map((r) => ({ req: r }))];
+    if (data.requestWhy) items.push({ why: data.requestWhy });
+  }
   const pages = Math.max(1, Math.ceil(items.length / PER));
   pg = Math.min(pg, pages - 1);
   const shown = items.slice(pg * PER, pg * PER + PER);
@@ -285,7 +293,7 @@ document.addEventListener("click", (e) => {
   if (b.dataset.page) { pg += +b.dataset.page; render(); return; }
   if (b.dataset.note) { noteReturn = keyOf(b); focusKey = "take:" + b.dataset.note; open = { id: b.dataset.note }; renderReader(); if (window.agAction) window.agAction("details:" + b.dataset.note); return; }
   if (b.dataset.take) { if (window.agAction) window.agAction("take:" + b.dataset.take); open = null; renderReader(); return; }
-  if (b.dataset.action === "newbounty") { if (window.agAction) window.agAction("newbounty"); return; }
+  if (b.dataset.action && b.dataset.action.startsWith("newbounty:")) { if (window.agAction) window.agAction(b.dataset.action); return; }
   if (b.dataset.action === "back") { back(); return; }
   if (b.dataset.action === "close") { open = null; if (window.agClose) window.agClose(""); }
 });
@@ -327,16 +335,22 @@ function move(dir) {
   const c = current();
   if (!c) { focusFirst(); return; }
   const p = center(c), vert = dir === "up" || dir === "down";
-  let best = null, bestScore = Infinity;
+  const cand = [];
   for (const b of targets()) {
     if (b === c) continue;
     const q = center(b), dx = q.x - p.x, dy = q.y - p.y;
     const ahead = dir === "up" ? -dy : dir === "down" ? dy : dir === "left" ? -dx : dx;
     if (ahead <= 4) continue;
-    const score = ahead + 2.5 * (vert ? Math.abs(dx) : Math.abs(dy));
-    if (score < bestScore) { bestScore = score; best = b; }
+    cand.push({ b, ahead, side: vert ? Math.abs(dx) : Math.abs(dy) });
   }
-  if (best) { focusKey = keyOf(best); mark(best); }
+  if (!cand.length) return;
+  /* up and down go by line: the nearest line of buttons that way (a row's buttons share one), then the one in it nearest
+     across. Weighing distance alone let the pager straight below beat the rows, whose buttons stand at their far right */
+  let pool = cand;
+  if (vert) { const near = Math.min(...cand.map((x) => x.ahead)); pool = cand.filter((x) => x.ahead <= near + 12); }
+  const score = (x) => vert ? x.side : x.ahead + 2.5 * x.side;
+  const best = pool.reduce((a, x) => score(x) < score(a) ? x : a).b;
+  focusKey = keyOf(best); mark(best);
 }
 function stepSection(d) {  // LB / RB: the sections, as the counter's tabs
   if (open) return;

@@ -70,6 +70,16 @@ namespace Hall
 			float        markerFacing = 0.0f;
 			std::string  glow, helios;   // "plugin|0xID": the light region the windows' glow follows; the Helios sky region
 		};
+		// (2026-11-19, the doors done properly: tools/hall-private/plans/DOORS.md) a real load door pair: its outside door, a
+		// permanent reference of the plugin's in Tamriel's persistent cell, initially disabled, enabled here with the hall (as
+		// Hearthfire enables its houses' doors); the inside one, whose activation is blocked while the outside one is not there
+		// (its script, AGHallDoorBlocked, then takes the player out by the stair's foot); and where one lands outside
+		struct DoorPair
+		{
+			RE::FormID   outside = 0, inside = 0;
+			int          site = 0;
+			RE::NiPoint3 landing;
+		};
 		struct Layout
 		{
 			bool              ok = false;
@@ -77,6 +87,7 @@ namespace Hall
 			std::vector<Site> sites;
 			std::vector<Piece> pieces;
 			std::vector<Box>  boxes;
+			std::vector<DoorPair> doors;
 		};
 
 		// the co-save's part: what stands in the world because of us
@@ -135,6 +146,12 @@ namespace Hall
 					q.site = p["site"].get<int>();
 					L.pieces.push_back(std::move(q));
 				}
+				if (j.contains("doors"))
+					for (const auto& d : j["doors"]) {
+						DoorPair q{ Resolve(d["outside"].get<std::string>()), Resolve(d["inside"].get<std::string>()), d["site"].get<int>() };
+						q.landing = { d["landing"][0].get<float>(), d["landing"][1].get<float>(), d["landing"][2].get<float>() };
+						L.doors.push_back(q);
+					}
 				for (const auto& b : j["clear"])
 					L.boxes.push_back({ b["x0"].get<float>(), b["x1"].get<float>(), b["y0"].get<float>(), b["y1"].get<float>(), b["site"].get<int>(), b["kind"].get<int>() });
 				// each site's height: its first piece's (the searches round a site measure in 3D: centred at 0 they missed every
@@ -494,8 +511,38 @@ namespace Hall
 
 		// a_show: the hidden refs shown again too (Remove: the hall taken away). A rebuild keeps them hidden (2026-11-07: re-enabling
 		// them and hiding them again in one pass left them enabled, the enable landing after the disable)
+		std::vector<DoorPair> g_doors;   // the installed layout's door pairs (the last layout read), for TakeDown
+
+		// The doors follow the hall: with it standing, each outside door enabled and its inside door free; without it, the outside
+		// door disabled and the inside one blocked (its script's way out instead of a teleport into the bare ground)
+		void SyncDoors(bool a_standing, const char* a_why)
+		{
+			int on = 0, off = 0;
+			for (const auto& d : g_doors) {
+				auto* o = Ref(d.outside);
+				auto* i = Ref(d.inside);
+				if (o) {
+					if (a_standing && o->IsDisabled()) o->Enable(false), ++on;
+					else if (!a_standing && !o->IsDisabled()) o->Disable(), ++off;
+				}
+				if (i) i->SetActivationBlocked(!o || o->IsDisabled());
+			}
+			if (on || off) SKSE::log::info("Hall: doors: {} outside door(s) enabled, {} disabled ({})", on, off, a_why);
+		}
+
+		// An inside door whose outside door is not there is blocked; one whose outside door is, is free. Nothing enabled or disabled
+		void BlockWhereAway()
+		{
+			for (const auto& d : g_doors)
+				if (auto* i = Ref(d.inside)) {
+					auto* o = Ref(d.outside);
+					i->SetActivationBlocked(!o || o->IsDisabled());
+				}
+		}
+
 		void TakeDown(bool a_show = true)
 		{
+			SyncDoors(false, "the hall taken down");
 			int deleted = 0, shown = 0;
 			for (auto id : g_placed)
 				if (auto* r = Ref(id)) DeletePiece(r), ++deleted;
@@ -584,6 +631,12 @@ namespace Hall
 				g_pending = false;
 				return;
 			}
+			g_doors = L.doors;
+			{   // (stage 2) the outdoor navmesh links each outside door into the navmesh info under its landing, so NPCs path in
+				std::vector<Nav::OutdoorDoor> od;
+				for (const auto& d : L.doors) od.push_back({ d.inside, d.outside, d.landing });
+				Nav::OutdoorSetDoors(od);
+			}
 			// (2026-11-17) the save's hall stood at another site (the installer's other choice): taken down at once, its hidden references
 			// given back, without waiting for the installed site's cells. The rebuild below waited for those, so a game loaded at the old
 			// site kept the old hall standing there, its pieces drawn with the new build's models, until the player went to the new one
@@ -598,6 +651,7 @@ namespace Hall
 			}
 			if (!Loaded(L)) {
 				g_pending = true;  // again when its cells load
+				BlockWhereAway();  // (the player inside, the hall's cells far off: a door whose outside half is not there yet is blocked)
 				return;
 			}
 			g_pending = false;
@@ -635,6 +689,7 @@ namespace Hall
 			ShowWaiting("hall reconciled");
 			GiveBodyItsGlow(L);
 			RebuildScaledDoors();
+			SyncDoors(true, a_why);
 			SKSE::GetTaskInterface()->AddTask([] { Nav::AutoApply(); });
 		}
 
@@ -663,7 +718,7 @@ namespace Hall
 		{
 			std::scoped_lock l(g_lock);
 			{
-				if (a_ver != 2 && a_ver != kVersion) return;  // (a save from the hall's own spike DLL: new saves only)
+				if (a_ver < 2 || a_ver > 4) return;  // (a save from the hall's own spike DLL: new saves only; 4: a test build's, read as 3)
 				std::uint32_t n = 0;
 				a->ReadRecordData(n);
 				g_version.resize(n);
@@ -687,6 +742,10 @@ namespace Hall
 						a->ReadRecordData(id);
 						if (a->ResolveFormID(id, now)) g_toShow.push_back(now);
 					}
+				}
+				if (a_ver == 4) {   // (a location no longer kept)
+					RE::FormID unused = 0;
+					a->ReadRecordData(unused);
 				}
 			}
 		}
@@ -769,6 +828,166 @@ namespace Hall
 		};
 		CellSink g_cellSink;
 
+		// ---- the way out onto the deck (2026-11-21) ----
+		// The hall's pieces are persistent references of ours, not a cell's own: the loading screen can end before their 3D, and
+		// with it the deck's collision, is in, and a player coming out of a door on the first load of the hall's cells then fell
+		// through the deck onto the land under it (after a save loaded inside). So out through one of our doors,
+		// the player is held at that door's landing until every piece of ours round it has its 3D (and a little after, for its
+		// collision to join the world), and one who drops straight down from the landing in that time is put back on it. Nothing is
+		// logged when the deck was already there.
+		constexpr long long kArriveWithinMs = 30000;   // the loading screen, at most
+		constexpr long long kHoldMaxMs = 15000;         // held at most this long; then let go, with a warning
+		constexpr long long kGraceMs = 500;             // after the 3D is in: its collision joins the world on a following frame
+		constexpr long long kWatchMs = 1500;            // after that, a fall straight down from the landing is still caught
+		constexpr float     kNearLanding = 600.0f, kPieceRadius = 2000.0f, kFallDrop = 150.0f, kFallRadius = 120.0f;
+
+		struct Arrival
+		{
+			RE::NiPoint3 landing;
+			RE::FormID   door = 0;
+			long long    start = 0, arrived = 0, solid = 0;
+			bool         wasIn = false, held = false, caught = false;   // wasIn: the deck already there as the player arrived
+			int          followersCaught = 0;
+		};
+		Arrival           g_arrival;   // (the main thread's only)
+		std::atomic_bool  g_watching{ false };
+
+		// every enabled static of the hall's own (its body, roofs, steps: the plugin's records, not vanilla's flowers and benches) round
+		// the landing has its 3D
+		bool DeckIn(const RE::NiPoint3& a_landing)
+		{
+			std::scoped_lock l(g_lock);
+			for (auto id : g_placed) {
+				auto*       r = Ref(id);
+				auto*       b = r ? r->GetBaseObject() : nullptr;
+				const auto* f = b ? b->GetFile(0) : nullptr;
+				if (!b || r->IsDisabled() || !b->Is(RE::FormType::Static) || !f || _stricmp(std::string(f->GetFilename()).c_str(), kPlugin) != 0) continue;
+				const auto& p = r->GetPosition();
+				if (std::hypot(p.x - a_landing.x, p.y - a_landing.y) <= kPieceRadius && !r->Is3DLoaded()) return false;
+			}
+			return true;
+		}
+
+		void PutOnLanding(RE::PlayerCharacter* a_pc, const RE::NiPoint3& a_landing)
+		{
+			a_pc->SetPosition(RE::NiPoint3(a_landing.x, a_landing.y, a_landing.z + 10.0f), true);
+		}
+
+		// The player's followers come out with them and are set down on the same landing, often before the deck under it has
+		// its 3D (always so after the hall is rebuilt as the player comes out): one who drops through it, within kFallRadius
+		// of the landing and kFallDrop under it, is put back on it as the player is, each beside it, not on the player. The
+		// stair's foot is further out than that, so one walking down the stair is never taken back.
+		int CatchFollowers(const RE::NiPoint3& a_landing)
+		{
+			auto* lists = RE::ProcessLists::GetSingleton();
+			if (!lists) return 0;
+			int caught = 0, slot = 0;
+			for (auto& h : lists->highActorHandles) {
+				auto a = h.get();
+				if (!a || a->IsPlayerRef() || a->IsDead() || !a->IsPlayerTeammate()) continue;
+				auto* ws = a->GetWorldspace();
+				if (!ws || ws->GetFormID() != kTamriel) continue;
+				const auto q = a->GetPosition();
+				const float flat = std::hypot(q.x - a_landing.x, q.y - a_landing.y);
+				if (flat >= kFallRadius || q.z >= a_landing.z - kFallDrop) continue;
+				const float ang = 0.9f * static_cast<float>(++slot);   // each a step round the landing, 60 from its middle
+				a->SetPosition(RE::NiPoint3(a_landing.x + 60.0f * std::cos(ang), a_landing.y + 60.0f * std::sin(ang), a_landing.z + 10.0f), true);
+				++caught;
+			}
+			return caught;
+		}
+
+		// one look, on the main thread; false: the watch is over
+		bool ArrivalTick()
+		{
+			auto&      a = g_arrival;
+			auto*      pc = RE::PlayerCharacter::GetSingleton();
+			const auto now = NowMs();
+			if (!pc) return false;
+			const auto  p = pc->GetPosition();
+			const float flat = std::hypot(p.x - a.landing.x, p.y - a.landing.y);
+			if (!a.arrived) {   // still behind the loading screen, or the door never took the player out
+				auto* ws = pc->GetWorldspace();
+				if (ws && ws->GetFormID() == kTamriel && pc->Is3DLoaded() && flat < kNearLanding) {
+					a.arrived = now;
+					if (DeckIn(a.landing)) a.wasIn = true, a.solid = now - kGraceMs;   // the usual way out: no hold, only the fall watch
+				}
+				return now - a.start < kArriveWithinMs;
+			}
+			if (!a.solid) {
+				if (DeckIn(a.landing)) a.solid = now;
+				else if (now - a.arrived > kHoldMaxMs) {
+					SKSE::log::warn("Hall: out by {:08X}: the pieces round its landing still had no 3D after {} ms; the player let go", a.door, now - a.arrived);
+					return false;
+				}
+			}
+			a.followersCaught += CatchFollowers(a.landing);
+			if (!a.solid || now - a.solid < kGraceMs) {   // held: kept on the landing while the deck comes in
+				a.held = true;
+				if (std::abs(p.z - a.landing.z) > 20.0f || flat > 40.0f) PutOnLanding(pc, a.landing);
+				return true;
+			}
+			if (flat < kFallRadius && p.z < a.landing.z - kFallDrop) {   // dropped straight down: no stair does that
+				a.caught = true;
+				PutOnLanding(pc, a.landing);
+			}
+			if (now - a.solid < kGraceMs + kWatchMs) return true;
+			if (a.followersCaught)
+				SKSE::log::info("Hall: out by {:08X}: followers dropped through the deck at the landing and were put back on it ({} time(s))", a.door, a.followersCaught);
+			if (a.wasIn && a.caught)
+				SKSE::log::info("Hall: out by {:08X}: the deck's 3D was in as the player arrived, but the player fell through it and was put back on the landing", a.door);
+			else if (a.held || a.caught)
+				SKSE::log::info("Hall: out by {:08X}: the deck round its landing came in {} ms after the player, who was held on the landing until then; {}", a.door,
+					a.solid - a.arrived, a.caught ? "a fall through it after that, put back on the landing" : "no fall");
+			return false;
+		}
+
+		void WatchArrival(RE::FormID a_door, const RE::NiPoint3& a_landing)
+		{
+			g_arrival = Arrival{ a_landing, a_door, NowMs() };
+			if (g_watching.exchange(true)) return;   // (a watch already running takes the new door's landing)
+			std::thread([] {
+				for (;;) {
+					std::this_thread::sleep_for(std::chrono::milliseconds(30));
+					// (shared: the task holds it until it has notified, after this thread may have moved on)
+					struct Tick { std::atomic_bool done{ false }, ran{ false }; };
+					auto t = std::make_shared<Tick>();
+					SKSE::GetTaskInterface()->AddTask([t] {
+						t->done = !ArrivalTick();
+						t->ran = true;
+						t->ran.notify_one();
+					});
+					t->ran.wait(false);
+					if (t->done) break;
+				}
+				g_watching = false;
+			}).detach();
+		}
+
+		// the player opening one of our inside doors to go out
+		class ActivateSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef || !a_event->actionRef->IsPlayerRef()) return RE::BSEventNotifyControl::kContinue;
+				const auto id = a_event->objectActivated->GetFormID();
+				SKSE::GetTaskInterface()->AddTask([id] {
+					RE::NiPoint3 landing;
+					{
+						std::scoped_lock l(g_lock);
+						const auto d = std::ranges::find(g_doors, id, &DoorPair::inside);
+						if (d == g_doors.end()) return;
+						if (auto* o = Ref(d->outside); !o || o->IsDisabled()) return;   // (blocked: its script takes the player out by the stair's foot)
+						landing = d->landing;
+					}
+					WatchArrival(id, landing);
+				});
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		ActivateSink g_activateSink;
+
 		std::string Status(RE::StaticFunctionTag*)
 		{
 			std::scoped_lock l(g_lock);
@@ -832,6 +1051,30 @@ namespace Hall
 				}
 			}
 			SKSE::log::warn("Hall: an inside door has no way out ({}): its outside door is not placed and {}", a_doorBase ? Hex(a_doorBase->GetFormID()) : "?", why);
+			RE::SendHUDMessage::ShowHUDMessage(AG::Loc::T("$AG_Hall_NoWayOut", "The door does not open: the Guild Hall's outside is missing from this game.").c_str());
+			return {};
+		}
+
+		// (2026-11-19) A blocked inside door's way out (its outside door not there): the foot of the stair below where one lands
+		// outside, on the land, facing the outside door: x, y, z, angle. Nothing found: the player is told, and gets nothing back
+		std::vector<float> DoorWayOut(RE::StaticFunctionTag*, RE::TESObjectREFR* a_inside)
+		{
+			std::string why;
+			if (!a_inside) why = "no door given";
+			else if (const auto L = Load(); !L.ok) why = L.error;
+			else {
+				const auto d = std::ranges::find(L.doors, a_inside->GetFormID(), &DoorPair::inside);
+				if (d == L.doors.end()) why = std::format("the layout pairs no door with {}", Hex(a_inside->GetFormID()));
+				else if (const auto f = Nav::StairFoot(d->landing, why)) {
+					auto*        o = Ref(d->outside);
+					const auto   at = o ? o->GetPosition() : d->landing;
+					const float  face = std::atan2(at.x - (*f)[0], at.y - (*f)[1]) * 180.0f / kPi;
+					SKSE::log::info("Hall: the way out by {} with its outside door not there: its stair foot ({:.0f}, {:.0f}, {:.0f}), facing {:.0f}",
+						Hex(a_inside->GetFormID()), (*f)[0], (*f)[1], (*f)[2], face);
+					return { (*f)[0], (*f)[1], (*f)[2], face };
+				}
+			}
+			SKSE::log::warn("Hall: an inside door has no way out ({}): {}", a_inside ? Hex(a_inside->GetFormID()) : "?", why);
 			RE::SendHUDMessage::ShowHUDMessage(AG::Loc::T("$AG_Hall_NoWayOut", "The door does not open: the Guild Hall's outside is missing from this game.").c_str());
 			return {};
 		}
@@ -932,10 +1175,14 @@ namespace Hall
 		// (registered with no hall too: an old hall's hidden references are shown as their cells load)
 		if (auto* src = RE::ScriptEventSourceHolder::GetSingleton()) src->AddEventSink<RE::TESCellFullyLoadedEvent>(&g_cellSink);
 		if (!g_active) return;  // no hall installed: nothing placed, hidden or patched, and nothing logged
+		if (auto* src = RE::ScriptEventSourceHolder::GetSingleton()) src->AddEventSink<RE::TESActivateEvent>(&g_activateSink);
 		const auto L = Load();
 		Inst();
 		GrassOnDataLoaded();
-		SKSE::log::info("Hall: {}", L.ok ? std::format("layout {}: {} pieces over {} site(s), {} hide boxes", L.version, L.pieces.size(), L.sites.size(), L.boxes.size()) : L.error);
+		SKSE::log::info("Hall: {}", L.ok ? std::format("layout {}: {} pieces over {} site(s), {} hide boxes, {} door pairs", L.version, L.pieces.size(), L.sites.size(), L.boxes.size(), L.doors.size()) : L.error);
+		if (L.ok && L.doors.empty()) SKSE::log::warn("Hall: the layout pairs no doors: no outside door will be enabled");
+		for (const auto& d : L.doors)
+			if (!d.outside || !d.inside) SKSE::log::warn("Hall: a layout door pair names a record that is not loaded");
 		for (const auto& p : L.pieces)
 			if (!p.base) SKSE::log::warn("Hall: layout piece {} names no loaded record", p.rec);
 	}
@@ -994,6 +1241,7 @@ namespace Hall
 		a_vm->RegisterFunction("HallRemove", kClass, Remove);
 		a_vm->RegisterFunction("HallRef", kClass, PlacedRef);
 		a_vm->RegisterFunction("HallWayOut", kClass, WayOut);
+		a_vm->RegisterFunction("HallDoorWayOut", kClass, DoorWayOut);
 		a_vm->RegisterFunction("HallAnchor", kClass, Anchor);
 		return true;
 	}

@@ -102,7 +102,15 @@ EndFunction
 ; the foot of akDoorBase's stair, on the land, facing up it (the forecourt and steps are the hall's own pieces: nothing to stand
 ; on before it is placed). The marker gets there by an offset from a persistent reference: the cell is not loaded yet
 bool Function ToStairFoot(Form akDoorBase)
-	float[] f = AGHallNative.HallWayOut(akDoorBase)
+	Return ToStairFootAt(AGHallNative.HallWayOut(akDoorBase))
+EndFunction
+
+; (2026-11-19) a real load door the DLL blocks (its outside door not there: AGHallDoorBlocked): out by the foot of its stair
+Function GoOutBlocked(ObjectReference akInsideDoor)
+	ToStairFootAt(AGHallNative.HallDoorWayOut(akInsideDoor))
+EndFunction
+
+bool Function ToStairFootAt(float[] f)
 	If f.Length < 4
 		Return false
 	EndIf

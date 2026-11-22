@@ -12,6 +12,7 @@
 #include "Guild.h"
 #include "Party.h"
 #include "RankCore.h"
+#include "GuildHall.h"
 
 namespace AG::Kills
 {
@@ -186,6 +187,7 @@ namespace AG::Kills
 			{
 				if (!a_e || !a_e->target || !a_e->cause) return RE::BSEventNotifyControl::kContinue;
 				const Diag::Timed timed("noting a hit");
+				GuildHall::SteadyHandsHit(a_e->cause->As<RE::Actor>(), a_e->target.get(), a_e->source);
 				auto* pc = RE::PlayerCharacter::GetSingleton();
 				auto* attacker = a_e->cause->As<RE::Actor>();
 				if (!pc || !attacker || !a_e->target->As<RE::Actor>() || !PlayerSideAttacker(attacker, pc)) return RE::BSEventNotifyControl::kContinue;

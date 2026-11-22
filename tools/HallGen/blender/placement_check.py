@@ -25,10 +25,11 @@ SHOW_ALL = "--all" in args; args = [a for a in args if a != "--all"]
 part = json.load(open(args[0])); MI = json.load(open(opt["--mesh"])); REC = json.load(open(opt["--records"]))
 TOL = 3.0
 LOOSE, LOOSE_SINK = {"MiscItem", "Ingestible", "Ingredient", "Book", "Weapon", "Armor", "Ammunition", "Scroll", "SoulGem", "Key"}, 0.5
-HANGS = re.compile(r"AGHall2Chain|^hanging|/hanging|sconce|banner|tapestry|shield|plaque|painting|trophy|mount|display|wallrack|weaponrack|bowrack|shelf|lantern|"
-                   r"chandelier|hook|map|wallshelf|candelabra.*wall|wall|guildboard|leaderboard", re.I)   # (2026-11-03: the guild's boards
+HANGS = re.compile(r"AGHall2Chain|^hanging|/hanging|sconce|sculpturehead|banner|tapestry|shield|plaque|painting|trophy|mount|display|wallrack|weaponrack|bowrack|shelf|lantern|"
+                   r"chandelier|hook|map|wallshelf|candelabra.*wall|wall|guildboard|leaderboard|pullchain", re.I)   # (2026-11-03: the guild's boards
                    # by name: until then a board on a wall was judged as standing; not "board", which is every sideboard)
-SKIP = re.compile(r"^meshes/(effects|water|marker)", re.I)
+SKIP = re.compile(r"^meshes/(effects|water|marker|dungeons/nordic/(bghalls|bgrooms|smrooms|smhalls|temple)/|dungeons/nordic/doors/animated/portcullis/)", re.I)   # (2026-11-18: vanilla's dungeon kit is the walls and floors, and a portcullis stands in its frame; their record
+# bounds hold the very corridor they make, so they are judged by the leak and seam gates, not as pieces standing in a room)
 # how far vanilla itself sinks a mesh under the floor it stands on (measured: each placement's height over the floor-standing
 # pieces beside it in Skyrim.esm's interiors, BenchRefs): the dummies' posts, the hay of a hay bedroll, a ladder's feet
 SINKS = {"PracticeDummy01": 33, "PracticeDummy02": 33, "PracticeDummy03": 33, "BedrollHay01L": 21, "TrapdoorLadder02": 6}
@@ -39,9 +40,11 @@ PAIRS = {("ImpJailDoorframe01", "ImpJailDoor01")}
 # sets vanilla places at fixed offsets from each other, overlapping and held by each other (HallSpike `pairs` over Skyrim.esm,
 # 2026-10-29): Whiterun's wall fireplace with its pot and the pot's spit (all four houses that use it), a quill standing in its
 # inkwell (19.7..20.6 over the well's foot). Within SET_R of each other they may overlap, and the held one needs no floor
-SETS = {frozenset(("WRIntWallStrChimney02", "CraftingCookingPotSm")), frozenset(("WRIntWallStrChimney02", "CookingSpitSm01")),
+SETS = {frozenset(("AGHall2WardCrystal", "AGHall2WardPedestal")), frozenset(("AGHall2WardCrystalDark", "AGHall2WardPedestal")),
+        frozenset(("AGHall2WardCrystal", "AGHall2WardCrystalDark")), frozenset(("WRIntWallStrChimney02", "CraftingCookingPotSm")), frozenset(("WRIntWallStrChimney02", "CookingSpitSm01")),
         frozenset(("CraftingCookingPotSm", "CookingSpitSm01")), frozenset(("Quill01", "Inkwell01"))}
-HELD = {"CookingSpitSm01": "WRIntWallStrChimney02", "CraftingCookingPotSm": "CookingSpitSm01", "Quill01": "Inkwell01"}
+HELD = {"CookingSpitSm01": "WRIntWallStrChimney02", "CraftingCookingPotSm": "CookingSpitSm01", "Quill01": "Inkwell01",
+        "AGHall2WardCrystal": "AGHall2WardPedestal", "AGHall2WardCrystalDark": "AGHall2WardPedestal"}   # (2026-11-20: the ward's crystal set on its pedestal, as Kilkreath sets it on its stand)
 SET_R = 260
 # (no one can reach 12 feet up to hang herbs from a ceiling) herbs and game hang where a
 # hand puts them: the top within REACH of the floor under them (about 7.5 feet; a peg under a wall shelf's board, 147)

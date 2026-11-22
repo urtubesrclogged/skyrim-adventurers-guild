@@ -53,6 +53,9 @@ Bool bHallPartiesOff = False
 Bool bFollowersOnRecruit = False
 ; MCM > Guild Hall > Promotion Trials (2.0): kept as "off", so a save from before it has the trials ON (the default)
 Bool bTrialsOff = False
+; MCM > Guild Hall > Visiting adventurers (2.0): kept as "off", so a save from before it has them ON (the default); visits a
+; day kept plus one, so a save from before it (0) reads as the default 4
+Bool bVisitorsOff = False
 ; Reputation for ranks (1.6.3): percent of guild.json's promotion Reputation, 50..200. A save from before it starts at
 ; 100 (and anything out of range reads as 100), which is what every game asked before
 Int iRepScale = 100
@@ -184,6 +187,7 @@ Function Apply()
 	EndWhile
 	AG_Native.SetFollowersByHand(!bFollowersOnRecruit)
 	AG_Native.SetPromotionTrials(!bTrialsOff)
+	AG_Native.SetVisitingAdventurers(!bVisitorsOff)
 	If iRepScale < 50 || iRepScale > 200
 		iRepScale = 100
 	EndIf
@@ -254,6 +258,9 @@ Event OnPageReset(String a_page)
 		AddEmptyOption()
 		AddHeaderOption(T("$AG_MCM_Hall_Trials_Header"), OPTION_FLAG_NONE)
 		AddToggleOptionST("PromotionTrials", T("$AG_MCM_Hall_bTrials_Text"), !bTrialsOff, hallFlag)
+		AddEmptyOption()
+		AddHeaderOption(T("$AG_MCM_Hall_Visitors_Header"), OPTION_FLAG_NONE)
+		AddToggleOptionST("VisitingAdventurers", T("$AG_MCM_Hall_bVisitors_Text"), !bVisitorsOff, hallFlag)
 	ElseIf a_page == Pages[2]
 		AddHeaderOption(T("$AG_MCM_Audio_Sounds_Header"), OPTION_FLAG_NONE)
 		AddMenuOptionST("SoundSet", T("$AG_MCM_Audio_iSoundSet_Text"), SoundSetName(iSoundSet), OPTION_FLAG_NONE)
@@ -847,6 +854,23 @@ Function SetGuildQuests(Bool abRunning)
 		i += 1
 	EndWhile
 EndFunction
+
+; MCM > Guild Hall > Visiting adventurers: a few in the morning, one or two by day, three or four of an evening
+State VisitingAdventurers
+	Event OnSelectST()
+		bVisitorsOff = !bVisitorsOff
+		SetToggleOptionValueST(!bVisitorsOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bVisitorsOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText(T("$AG_MCM_Hall_bVisitors_Help"))
+	EndEvent
+EndState
 
 ; MCM > Guild Hall > Promotion Trials: a new rank comes with the Guild Master's trial (no fee); off, the old promotion
 State PromotionTrials

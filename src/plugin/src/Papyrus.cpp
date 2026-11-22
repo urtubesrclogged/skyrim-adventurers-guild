@@ -25,6 +25,8 @@
 #include "PrismaToast.h"
 #include "RankCore.h"
 #include "Shop.h"
+#include "Visitors.h"
+#include "Roads.h"
 #include "Wares.h"
 
 namespace AG
@@ -210,9 +212,15 @@ namespace AG
 		void SetFollowersByHand(Tag*, bool a_on) { GuildHall::SetFollowersByHand(a_on); }
 		// MCM > Guild Hall > Promotion Trials (2.0): on by default; without the hall's trial quests it changes nothing
 		void SetPromotionTrials(Tag*, bool a_on) { GuildHall::SetTrials(a_on); }
+		void SetVisitingAdventurers(Tag*, bool a_on) { Visitors::SetEnabled(a_on); }
 		bool GetPromotionTrialsLoaded(Tag*) { return GuildHall::TrialQuest(1) != nullptr; }
 		// the promotion trial's last stage (AGHallTrialQuestScript.Promoted): the Guild Master passed the player, no fee
 		void TrialPromote(Tag*) { Guild::TrialPromote(); }
+		// Hero of the Guild (the hall's quest "Guild Secrets"): the flag, naming the player Hero (idempotent), and the hold
+		// stamps on the card in hand by hold (bit i: 0 Whiterun ... 8 Winterhold, GuildCard::HoldIndex)
+		bool         IsHero(Tag*) { return Guild::IsHero(); }
+		void         MakeHero(Tag*) { Guild::MakeHero(); }
+		std::int32_t HoldStampMask(Tag*) { return GuildCard::HoldStampMask(); }
 		// MCM > Audio > Notification sounds: 0 the Guild Drums, 1 the game's own, 2 none
 		std::int32_t GetNoticeSoundSet(Tag*) { return static_cast<std::int32_t>(PrismaToast::Sounds()); }
 		void         SetNoticeSoundSet(Tag*, std::int32_t a_set) { PrismaToast::SetSounds(static_cast<PrismaToast::SoundSet>(std::clamp(a_set, 0, 2))); }
@@ -243,6 +251,7 @@ namespace AG
 		std::string ActionReports(Tag*, RE::Actor* a_liaison) { return Guild::ActionReports(a_liaison); }
 		std::string ActionReplaceCard(Tag*, RE::Actor* a_liaison) { return Guild::ActionReplaceCard(a_liaison); }
 		std::string ActionJoinGuild(Tag*, RE::Actor* a_actor) { return Adventurers::Join(a_actor); }
+		std::string JoinGuildByQuest(Tag*, RE::Actor* a_actor) { return Adventurers::JoinByQuest(a_actor); }
 		std::string ActionShowCard(Tag*, RE::Actor* a_actor) { return MemberCards::ShowCardOf(a_actor); }
 		std::string GetJoinStatus(Tag*, RE::Actor* a_actor) { return Adventurers::JoinStatus(a_actor); }
 		// CHIM actions (AGChim, 1.6.0): the same seven, by their code in CHIM/adventurersguild_actions.csv; "" for a code that
@@ -393,9 +402,56 @@ namespace AG
 		std::string  DebugMemberCards(Tag*) { return MemberCards::Debug(); }
 		void         MemberCardGiven(Tag*, RE::Actor* a_owner) { MemberCards::Given(a_owner); }
 		std::string  DebugStampSay(Tag*, std::int32_t a_n) { return Counter::SayStampLine(0, 0, a_n == 2); }
+		// (2026-11-21) A quest NPC guarded from SkyrimNet's actions while a quest needs him at its marks, his talking left alone:
+		// SkyrimNet's AI made Willem follow the player in Guild Secrets (its AccompanyTarget action, a FollowPlayer package at
+		// priority 10, over the quest's). On: (1) a FollowPlayer row listed as the Guild's, not removable (SkyrimNetApi.ListPackage):
+		// SkyrimNet's AccompanyTarget and SeverActions' StartFollowing are offered only while the actor has no FollowPlayer, and
+		// SkyrimNet refuses anyone else's FollowPlayer on a row its owner locked; a FollowPlayer it had applied goes first
+		// (UnregisterPackage; ours, locked, it cannot remove); (2) busy (SkyrimNet's PublicSetActorBusy, API v6+), which other
+		// plugins' multi-step actions check (SeverActions' arrests set it to keep travel, escort and follow off an actor). Off:
+		// our row removed (UnregisterPackageEx, ours only) and the busy state cleared. Nothing without SkyrimNet.dll.
+		// Returns whether SkyrimNet took the busy state.
+		bool GuardFromSkyrimNet(Tag*, RE::Actor* a_actor, bool a_on, std::string a_reason)
+		{
+			HMODULE dll = GetModuleHandleW(L"SkyrimNet.dll");
+			if (!a_actor || !dll) return false;
+			using SetBusyFn = bool (*)(std::uint32_t, const char*);
+			using ClearBusyFn = bool (*)(std::uint32_t);
+			auto* setBusy = reinterpret_cast<SetBusyFn>(GetProcAddress(dll, "PublicSetActorBusy"));
+			auto* clearBusy = reinterpret_cast<ClearBusyFn>(GetProcAddress(dll, "PublicClearActorBusy"));
+			const auto id = a_actor->GetFormID();
+			if (a_reason.empty()) a_reason = "Adventurers Guild quest";
+			const bool busy = a_on ? (setBusy && setBusy(id, a_reason.c_str())) : (clearBusy && clearBusy(id));
+			if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+				if (a_on) {
+					vm->DispatchStaticCall("SkyrimNetApi", "UnregisterPackage", RE::MakeFunctionArguments(static_cast<RE::Actor*>(a_actor), RE::BSFixedString("FollowPlayer")), cb);
+					vm->DispatchStaticCall("SkyrimNetApi", "ListPackage", RE::MakeFunctionArguments(static_cast<RE::Actor*>(a_actor), RE::BSFixedString("FollowPlayer"),
+						RE::BSFixedString("AdventurersGuild"), RE::BSFixedString(a_reason), false, true), cb);
+				} else {
+					vm->DispatchStaticCall("SkyrimNetApi", "UnregisterPackageEx", RE::MakeFunctionArguments(static_cast<RE::Actor*>(a_actor), RE::BSFixedString("FollowPlayer"),
+						RE::BSFixedString("AdventurersGuild")), cb);
+				}
+			}
+			SKSE::log::info("GuardFromSkyrimNet: {:08X} {} ({}): busy {}{}", id, a_on ? "guarded" : "released", a_reason, busy ? "set" : "not set",
+				setBusy ? "" : " (SkyrimNet before its busy API)");
+			return busy;
+		}
+		// every hold stamp missing from the card in hand, as if earned at each hold's counter (the record, the toast, the
+		// mod event AG_HoldStamped, the all-stamps global), on the game's own thread
+		std::string  DebugStampAllHolds(Tag*)
+		{
+			SKSE::GetTaskInterface()->AddTask([] { GuildCard::DebugStampAllHolds(); });
+			return "queued: see the log (GuildCard: DebugStampAllHolds) and HoldStampMask";
+		}
 		void         DebugRegister(Tag*) { Guild::DebugRegister(); }
 		void         DebugPromote(Tag*) { Guild::DebugPromote(); }
 		void         DebugSetRank(Tag*, std::int32_t a_rank) { Guild::DebugSetRank(a_rank); }
+		std::int32_t DebugVisit(Tag*, std::int32_t a_count) { return Visitors::Visit(a_count); }
+		std::int32_t DebugVisitors(Tag*) { return Visitors::Active(); }
+		void         DebugVisitorsOut(Tag*) { Visitors::SendAllOut(); }
+		std::int32_t DebugRoad(Tag*, std::int32_t a_count) { return Roads::Meet(a_count); }
+		RE::BSFixedString DebugRoads(Tag*) { return Roads::Describe(); }
 		void         DebugAddMerit(Tag*, std::int32_t a_n) { Guild::AddReward(a_n, a_n, "debug"); }  // both currencies
 		void         DebugAddRep(Tag*, std::int32_t a_n) { Guild::AddReputation(static_cast<float>(a_n), "debug"); }
 		std::string  DebugThreat(Tag*) { return Kills::DebugThreat(); }
@@ -431,6 +487,7 @@ namespace AG
 			return made ? made->log : "failed: " + err;
 		}
 		std::string  DebugWaresDump(Tag*) { return Wares::DebugDump(); }
+		std::string  DebugRollWares(Tag*, std::int32_t a_count) { return Wares::DebugRoll(a_count); }
 		void         SetNameMode(Tag*, std::int32_t a_mode) { Names::SetMode(a_mode); }
 		std::int32_t GetNameMode(Tag*) { return Names::GetMode(); }
 		void         NameSiteAllow(Tag*, std::int32_t a_rva, bool a_on) { Names::AllowSite(a_rva, a_on); }
@@ -496,8 +553,12 @@ namespace AG
 		REG(SetAudioOption);
 		REG(SetHallOnly);
 		REG(SetPromotionTrials);
+		REG(SetVisitingAdventurers);
 		REG(GetPromotionTrialsLoaded);
 		REG(TrialPromote);
+		REG(IsHero);
+		REG(MakeHero);
+		REG(HoldStampMask);
 		REG(GetGuildHallLoaded);
 		REG(SetFollowersByHand);
 		REG(GetNoticeSoundSet);
@@ -520,6 +581,7 @@ namespace AG
 		REG(ActionReports);
 		REG(ActionReplaceCard);
 		REG(ActionJoinGuild);
+		REG(JoinGuildByQuest);
 		REG(ActionShowCard);
 		REG(ChimAction);
 		REG(GetPartyInfo);
@@ -542,11 +604,18 @@ namespace AG
 		REG(DebugDungeon);
 		REG(DebugClearDungeon);
 		REG(DebugStampSay);
+		REG(DebugStampAllHolds);
+		REG(GuardFromSkyrimNet);
 		REG(DebugMemberCards);
 		REG(MemberCardGiven);
 		REG(DebugRegister);
 		REG(DebugPromote);
 		REG(DebugSetRank);
+		REG(DebugVisit);
+		REG(DebugVisitors);
+		REG(DebugVisitorsOut);
+		REG(DebugRoad);
+		REG(DebugRoads);
 		REG(DebugAddMerit);
 		REG(DebugAddRep);
 		REG(DebugThreat);
@@ -573,6 +642,7 @@ namespace AG
 		REG(DebugBuy);
 		REG(DebugWareMake);
 		REG(DebugWaresDump);
+		REG(DebugRollWares);
 		REG(SetNameMode);
 		REG(GetNameMode);
 		REG(NameSiteAllow);

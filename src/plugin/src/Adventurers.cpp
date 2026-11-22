@@ -10,6 +10,7 @@
 #include "GuildHall.h"
 #include "RankCore.h"
 #include "SkyrimNetData.h"
+#include "Visitors.h"
 
 #include <fstream>
 #include <mutex>
@@ -44,6 +45,14 @@ namespace AG::Adventurers
 		std::unordered_map<RE::FormID, Named> g_named;  // by actor base
 		std::unordered_set<RE::FormID>        g_joinOnRecruitNpcs;  // actor bases treated like g_joinOnRecruit's factions
 
+		// adventurers.json "questCompanions": a quest's aliases whose holder is the player's teammate for that quest only
+		struct QuestCompanions
+		{
+			RE::TESQuest*              quest{ nullptr };
+			std::vector<std::uint32_t> aliasIDs;
+		};
+		std::vector<QuestCompanions> g_questCompanions;  // written only by Load, under g_lock
+
 		// A liaison's successor (dialogue.json "successor"): keeps the counter once the liaison they follow is dead,
 		// whoever runs the inn. With the Unofficial Patch Mikael takes the Bannered Mare over; Ysolda takes the counter.
 		struct Successor
@@ -65,11 +74,14 @@ namespace AG::Adventurers
 		std::vector<StampKeeper> g_stampKeepers;
 
 		// adventurers.json "notes": a SkyrimNet bio line for an NPC who is not (only) a named member, optionally only
-		// once another NPC is dead (the one who keeps a counter after an innkeeper, or says it has closed)
+		// once another NPC is dead (the one who keeps a counter after an innkeeper, or says it has closed), or only while
+		// the NPC is (whenFaction) or is not (unlessFaction) in a faction (a quest that changes who someone is)
 		struct BioNote
 		{
-			RE::TESNPC* whenDead{ nullptr };
-			std::string text;
+			RE::TESNPC*     whenDead{ nullptr };
+			RE::TESFaction* faction{ nullptr };
+			bool            inFaction{ true };
+			std::string     text;
 		};
 		std::unordered_multimap<RE::FormID, BioNote> g_notes;
 		std::string                                  g_wandererNote;
@@ -213,20 +225,49 @@ namespace AG::Adventurers
 			return static_cast<std::uint32_t>((z ^ (z >> 31)) % 100);
 		}
 
+		// the records an actor was made from: its base, the leveled pick it came from, and each template that pick and its
+		// templates use (TPLT), at most 16 deep; the face chain (GetRootFaceNPC) is not this, and may skip the record that
+		// gives the name (vanilla's road adventurers: the leaf is named after its race, "Adventurer" is WEAdventurerTemplate's)
+		std::vector<RE::TESNPC*> MadeFrom(RE::Actor* a_actor)
+		{
+			std::vector<RE::TESNPC*> out;
+			auto walk = [&](RE::TESForm* a_form) {
+				for (int i = 0; a_form && i < 16; ++i) {
+					auto* npc = a_form->As<RE::TESNPC>();
+					if (!npc || std::ranges::find(out, npc) != out.end()) return;
+					out.push_back(npc);
+					a_form = npc->baseTemplateForm;
+				}
+			};
+			walk(a_actor->GetActorBase());
+			if (const auto* lc = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>()) walk(lc->templateBase);
+			return out;
+		}
+
 		// caller holds g_lock. a_rule receives a short reason for Describe().
 		// g_lock held
 		bool WandererLocked(RE::Actor* a_actor)
 		{
 			auto* base = a_actor ? a_actor->GetActorBase() : nullptr;
 			if (!base) return false;
-			if (g_wanderers.bases.contains(base->GetFormID())) return true;
-			// a levelled actor's base is made at run time: the record it was made from says who it is
+			const auto from = MadeFrom(a_actor);
+			// a levelled actor's base is made at run time: the records it was made from say who it is (another mod's adventurers
+			// built on vanilla's WEAdventurer records too, Elemental Destruction's mages in a test install)
+			if (std::ranges::any_of(from, [](RE::TESNPC* n) { return g_wanderers.bases.contains(n->GetFormID()); })) return true;
 			if (auto* root = base->GetRootFaceNPC(); root && g_wanderers.bases.contains(root->GetFormID())) return true;
+			// the Guild's own visitors and road adventurers, by their faction
+			if (Visitors::IsVisitor(a_actor)) return true;
 			if (g_wanderers.names.empty() || base->IsUnique()) return false;
-			const char* n = a_actor->GetDisplayFullName();
-			const auto  name = Lower(n ? n : "");
-			if (std::ranges::none_of(g_wanderers.names, [&](const std::string& w) { return name.find(w) != std::string::npos; })) return false;
-			if (std::ranges::any_of(g_wanderers.notNames, [&](const std::string& w) { return name.find(w) != std::string::npos; })) return false;
+			// the name: the one shown, and the records' own names, which a Real Names mod never changes (it sets only the shown
+			// name: Real Names Extended's SetDisplayName); a match in any of them, and none of the names says it is not one
+			std::vector<std::string> names;
+			if (const char* n = a_actor->GetDisplayFullName()) names.push_back(Lower(n));
+			for (auto* f : from)
+				if (const char* n = f->GetFullName(); n && *n) names.push_back(Lower(n));
+			auto has = [&](const std::vector<std::string>& a_words) {
+				return std::ranges::any_of(names, [&](const std::string& n) { return std::ranges::any_of(a_words, [&](const std::string& w) { return n.find(w) != std::string::npos; }); });
+			};
+			if (!has(g_wanderers.names) || has(g_wanderers.notNames)) return false;
 			return !InAny(a_actor, g_wanderers.notFactions);
 		}
 
@@ -385,6 +426,25 @@ namespace AG::Adventurers
 			if (j.contains("joinOnRecruit"))
 				for (auto& k : j.at("joinOnRecruit").value("npcs", nlohmann::json::array()))
 					if (auto* f = FormOfKey(k.get<std::string>())) g_joinOnRecruitNpcs.insert(f->GetFormID());
+			g_questCompanions.clear();
+			for (auto& qc : j.value("questCompanions", nlohmann::json::array())) {
+				auto* f = FormOfKey(qc.value("quest", ""));
+				auto* q = f ? f->As<RE::TESQuest>() : nullptr;
+				if (!q) continue;  // another plugin's quest, not loaded
+				QuestCompanions entry{ q, {} };
+				for (auto& n : qc.value("aliases", nlohmann::json::array())) {
+					const auto name = n.get<std::string>();
+					bool found = false;
+					for (auto* a : q->aliases)
+						if (a && _stricmp(a->aliasName.c_str(), name.c_str()) == 0) {
+							entry.aliasIDs.push_back(a->aliasID);
+							found = true;
+						}
+					if (!found) SKSE::log::warn("Adventurers: quest companion alias '{}' not in quest {:08X}", name, q->GetFormID());
+				}
+				if (!entry.aliasIDs.empty()) g_questCompanions.push_back(std::move(entry));
+			}
+			SKSE::log::info("Adventurers: {} quest(s) with quest companions", g_questCompanions.size());
 			g_wanderers = {};
 			if (j.contains("wanderers")) {
 				auto& w = j.at("wanderers");
@@ -404,6 +464,12 @@ namespace AG::Adventurers
 					for (auto& k : n.at("whenDead").value("npcs", nlohmann::json::array()))
 						if (auto* f = FormOfKey(k.get<std::string>())) bn.whenDead = f->As<RE::TESNPC>();
 					if (!bn.whenDead) continue;  // names someone this game does not have: the line never applies
+				}
+				if (n.contains("whenFaction") || n.contains("unlessFaction")) {
+					bn.inFaction = n.contains("whenFaction");
+					auto* f = FormOfKey(n.value(bn.inFaction ? "whenFaction" : "unlessFaction", ""));
+					bn.faction = f ? f->As<RE::TESFaction>() : nullptr;
+					if (!bn.faction && bn.inFaction) continue;  // a faction this game does not have: nobody is in it
 				}
 				for (auto& k : n.value("npcs", nlohmann::json::array()))
 					if (auto* f = FormOfKey(k.get<std::string>())) g_notes.emplace(f->GetFormID(), bn);
@@ -480,6 +546,28 @@ namespace AG::Adventurers
 		}
 	}
 
+	bool QuestCompanion(RE::Actor* a_actor)
+	{
+		if (!a_actor) return false;
+		std::vector<QuestCompanions> list;
+		{
+			std::lock_guard l(g_lock);
+			list = g_questCompanions;
+		}
+		for (auto& qc : list) {
+			// Papyrus Quest.IsRunning(): CommonLib's TESQuest::IsRunning() is only "not stopping", true for idle quests
+			if (!qc.quest->IsEnabled() || qc.quest->IsStopping()) continue;
+			for (const auto id : qc.aliasIDs)
+				if (qc.quest->GetAliasedRef(id).get().get() == a_actor) return true;
+		}
+		return false;
+	}
+
+	bool TravellingWithPlayer(RE::Actor* a_actor)
+	{
+		return a_actor && a_actor->IsPlayerTeammate() && !QuestCompanion(a_actor);
+	}
+
 	namespace
 	{
 		// A member's rank from their level. S is for those at the player's side (a follower, and so every party member
@@ -488,8 +576,9 @@ namespace AG::Adventurers
 		{
 			const int rank = FromLevel(a_actor->GetLevel());
 			if (rank < kRankCount - 1) return rank;
+			const bool atSide = TravellingWithPlayer(a_actor);  // before g_lock: it takes it
 			std::lock_guard l(g_lock);
-			if (a_actor->IsPlayerTeammate()) {
+			if (atSide) {
 				if (g_heldS.insert(a_actor->GetFormID()).second) SKSE::log::info("Adventurers: {} holds rank S at the player's side", a_actor->GetDisplayFullName());
 				return rank;
 			}
@@ -528,6 +617,7 @@ namespace AG::Adventurers
 		Kind kind;
 		bool joined = false, travelled = false;
 		int  pinned = -1;
+		const bool atSide = TravellingWithPlayer(a_actor);  // a quest companion's teammate flag is the quest's, not a recruitment
 		{
 			std::lock_guard l(g_lock);
 			const auto key = StableKey(a_actor);
@@ -536,12 +626,12 @@ namespace AG::Adventurers
 				kind = nm->second.Retired() ? Kind::kRetired : Kind::kMember;  // asked each time: the world can change it
 				pinned = nm->second.rank;
 				if (pinned >= 0) {
-					if (a_actor->IsPlayerTeammate()) Recruit(key);
+					if (atSide) Recruit(key);
 					travelled = g_recruited.contains(key);   // with the player now, or once: from then on they rise with their level
 				}
 			} else if (g_recruited.contains(key)) {
 				kind = Kind::kMember;
-			} else if (a_actor->IsPlayerTeammate() && !GuildHall::FollowersByHand()) {
+			} else if (atSide && !GuildHall::FollowersByHand()) {
 				// Anyone travelling with the player is an adventurer. Those who were not already a
 				// member (story followers, custom followers with no vanilla faction) register now. Not while followers are
 				// registered by hand (MCM > Guild Hall, the 2.0 default): then they are registered at a counter (Party).
@@ -597,6 +687,26 @@ namespace AG::Adventurers
 		SKSE::GetTaskInterface()->AddTask([name, h = a_actor->GetHandle()] {
 			RE::SendHUDMessage::ShowHUDMessage(Loc::F("$AG_Hud_Recruited", "{} has registered with the Adventurers Guild.", name).c_str());
 			if (auto ref = h.get(); ref) SkyrimNetData::Mark(ref->As<RE::Actor>());  // SkyrimNet knows them as a member at once
+		});
+		Guild::Notify("AG_AdventurerJoined", name, static_cast<float>(rank));
+		return "joined";
+	}
+
+	std::string JoinByQuest(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsPlayerRef() || a_actor->IsDead() || a_actor->IsChild() || IsSummon(a_actor)) return "refused: invalid";
+		if (Of(a_actor).kind == Kind::kMember) return "member";  // takes g_lock itself
+		{
+			std::lock_guard l(g_lock);
+			Recruit(StableKey(a_actor));
+			g_cache.erase(a_actor->GetFormID());
+		}
+		const std::string name = a_actor->GetDisplayFullName();
+		const int rank = MemberRank(a_actor);
+		SKSE::log::info("Adventurers: {} joined the guild through a quest (rank {})", name, rank);
+		SKSE::GetTaskInterface()->AddTask([name, h = a_actor->GetHandle()] {
+			RE::SendHUDMessage::ShowHUDMessage(Loc::F("$AG_Hud_Recruited", "{} has registered with the Adventurers Guild.", name).c_str());
+			if (auto ref = h.get(); ref) SkyrimNetData::Mark(ref->As<RE::Actor>());
 		});
 		Guild::Notify("AG_AdventurerJoined", name, static_cast<float>(rank));
 		return "joined";
@@ -745,7 +855,9 @@ namespace AG::Adventurers
 		if (auto it = g_named.find(base->GetFormID()); it != g_named.end()) add(it->second.Retired() ? it->second.retiredNote : it->second.note);
 		const auto range = g_notes.equal_range(base->GetFormID());
 		for (auto n = range.first; n != range.second; ++n)
-			if (!n->second.whenDead || HasDied(n->second.whenDead)) add(n->second.text);
+			if ((!n->second.whenDead || HasDied(n->second.whenDead)) &&
+				(!n->second.faction || a_actor->IsInFaction(n->second.faction) == n->second.inFaction))
+				add(n->second.text);
 		if (out.empty() && !g_wandererNote.empty() && WandererLocked(a_actor)) add(g_wandererNote);
 		return out;
 	}
@@ -781,9 +893,11 @@ namespace AG::Adventurers
 	{
 		if (!a_actor) return "no actor";
 		std::string rule;
+		const bool questCompanion = a_actor->IsPlayerTeammate() && QuestCompanion(a_actor);  // before g_lock: it takes it
 		{
 			std::lock_guard l(g_lock);
 			if (g_recruited.contains(StableKey(a_actor))) rule = "recruited (co-save)";
+			else if (questCompanion) rule = "quest companion";
 			else if (a_actor->IsPlayerTeammate()) rule = "current teammate";
 			else Decide(a_actor, &rule);
 		}

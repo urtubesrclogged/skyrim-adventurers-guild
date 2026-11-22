@@ -14,10 +14,15 @@
 #include "hall/hall.h"
 #include "Party.h"
 #include "Loc.h"
+#include "PluginRefs.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
 
+#include <array>
+#include <chrono>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -105,6 +110,7 @@ namespace AG::Dungeons
 
 		// ---- intel: every dungeon's encounter zone (from its interior cells) and its map marker
 		std::unordered_map<const RE::BGSLocation*, RE::BGSEncounterZone*> g_zoneOf;
+		std::unordered_map<const RE::BGSLocation*, std::vector<RE::TESObjectCELL*>> g_cellsOf;   // every interior cell of a dungeon
 		// Markers that start switched off in the game's records (the Katariah, the Wreck of the Icerunner, a civil war
 		// camp): a quest puts them on the map, the Guild does not. Noted at kDataLoaded, before a save can change them.
 		std::unordered_set<RE::FormID> g_questMarkers;
@@ -118,11 +124,13 @@ namespace AG::Dungeons
 			if (!dh) return;
 			for (auto* cell : dh->interiorCells) {
 				if (!cell) continue;
+				auto* d = DungeonOf(cell->GetLocation());
+				if (!d) continue;
+				g_cellsOf[d].push_back(cell);
 				auto* z = cell->extraList.GetEncounterZone();
-				auto* d = z ? DungeonOf(cell->GetLocation()) : nullptr;
-				if (d && !g_zoneOf.contains(d)) g_zoneOf[d] = z;
+				if (z && !g_zoneOf.contains(d)) g_zoneOf[d] = z;
 			}
-			SKSE::log::info("Dungeons: {} dungeon encounter zones indexed for intel", g_zoneOf.size());
+			SKSE::log::info("Dungeons: {} dungeon encounter zones indexed for intel, {} dungeons with interior cells", g_zoneOf.size(), g_cellsOf.size());
 		}
 
 		// The level of the dungeon the player is in: the zone of the cell they stand in, and where that cell has none (an
@@ -298,6 +306,308 @@ namespace AG::Dungeons
 			PrismaToast::Show(a_title, a_sub, a_rank >= 0 ? std::format("tex/rank_{}.png", Letter(a_rank)) : std::string{}, a_p, a_cue);
 		}
 
+		// ---- the foes of a dungeon (Appraisal II): how many, and what they are
+		// Read from the plugins: the game holds a cell's actors only while it is loaded, and the notice comes at the
+		// door. Counted: the actors placed in every interior cell of the dungeon, as the load order leaves them (the
+		// reader: PluginRefs.h, checked against xEdit by tools/DungeonCensusGate), that start alive and enabled and would
+		// fight; plus the actors of its exterior part that are loaded now. Not counted: what a script brings in later.
+
+		// kinds of foe, in the order a foe is sorted (the first that fits). Labels translate as $AG_Foe_<id> (several)
+		// and $AG_Foe1_<id> (one); tools/make_translations.py reads this table.
+		struct FoeKind
+		{
+			const char* id;
+			const char* several;
+			const char* one;
+		};
+		constexpr FoeKind kFoeKinds[] = {
+			{ "Dragons", "dragons", "dragon" }, { "Vampires", "vampires", "vampire" }, { "Undead", "undead", "undead" },
+			{ "Daedra", "daedra", "daedra" }, { "Automatons", "automatons", "automaton" }, { "Falmer", "Falmer", "Falmer" },
+			{ "Giants", "giants", "giant" }, { "Monsters", "monsters", "monster" }, { "Beasts", "beasts", "beast" },
+			{ "Bandits", "bandits", "bandit" }, { "Forsworn", "Forsworn", "Forsworn" }, { "Mages", "mages", "mage" },
+			{ "People", "people", "person" },
+		};
+		enum FoeKindIndex : int { kDragons, kVampires, kUndead, kDaedra, kAutomatons, kFalmer, kGiants, kMonsters, kBeasts, kBandits, kForsworn, kMages, kPeople, kFoeKindCount };
+		static_assert(std::size(kFoeKinds) == kFoeKindCount);
+
+		// The record a base form takes one part of its data from: down its template while it uses the template's, and
+		// from a leveled actor to its highest-level entry (a list's entries are nearly always one kind of foe).
+		RE::TESNPC* Source(RE::TESForm* a_base, RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG a_part)
+		{
+			auto* f = a_base;
+			for (int depth = 0; f && depth < 12; ++depth) {
+				if (auto* lev = f->As<RE::TESLevCharacter>()) {
+					RE::TESForm* best = nullptr;
+					int          bestLevel = -1;
+					for (auto& e : lev->entries)
+						if (e.form && static_cast<int>(e.level) >= bestLevel) {
+							best = e.form;
+							bestLevel = e.level;
+						}
+					f = best;
+					continue;
+				}
+				auto* npc = f->As<RE::TESNPC>();
+				if (!npc) return nullptr;
+				if (npc->baseTemplateForm && npc->actorData.templateUseFlags.any(a_part)) {
+					f = npc->baseTemplateForm;
+					continue;
+				}
+				return npc;
+			}
+			return nullptr;
+		}
+
+		struct KindForms
+		{
+			RE::TESFaction* player{ nullptr };
+			RE::TESFaction *bandit{ nullptr }, *forsworn{ nullptr }, *warlock{ nullptr }, *necromancer{ nullptr };
+			std::unordered_set<const RE::TESRace*> falmer, giants, ashSpawn, lurkers;
+		};
+
+		const KindForms& Forms()
+		{
+			static const KindForms k = [] {
+				KindForms  r;
+				auto*      dh = RE::TESDataHandler::GetSingleton();
+				const auto race = [&](std::unordered_set<const RE::TESRace*>& a_set, RE::FormID a_id, std::string_view a_file) {
+					if (auto* f = dh ? dh->LookupForm<RE::TESRace>(a_id, a_file) : nullptr) a_set.insert(f);
+				};
+				const auto faction = [&](RE::FormID a_id) { return dh ? dh->LookupForm<RE::TESFaction>(a_id, "Skyrim.esm") : nullptr; };
+				r.player = faction(0x000DB1);   // PlayerFaction
+				r.bandit = faction(0x01BCC0);
+				r.forsworn = faction(0x043599);
+				r.warlock = faction(0x026724);
+				r.necromancer = faction(0x034B74);
+				race(r.falmer, 0x0131F4, "Skyrim.esm");       // FalmerRace
+				race(r.falmer, 0x01AACC, "Dawnguard.esm");    // FalmerFrozenVampRace
+				race(r.giants, 0x0131F9, "Skyrim.esm");       // GiantRace (it carries no ActorTypeGiant)
+				race(r.giants, 0x0CAE13, "Skyrim.esm");       // C00GiantOutsideWhiterunRace
+				race(r.giants, 0x01CAD8, "Dragonborn.esm");   // DLC2GhostFrostGiantRace
+				race(r.ashSpawn, 0x01B637, "Dragonborn.esm"); // DLC2AshSpawnRace: tagged ActorTypeDwarven, no machine
+				race(r.lurkers, 0x014495, "Dragonborn.esm");  // DLC2LurkerRace: Hermaeus Mora's, untagged
+				return r;
+			}();
+			return k;
+		}
+
+		bool InFaction(const RE::TESNPC* a_npc, const RE::TESFaction* a_faction)
+		{
+			if (!a_npc || !a_faction) return false;
+			for (auto& f : a_npc->factions)
+				if (f.faction == a_faction && f.rank >= 0) return true;
+			return false;
+		}
+
+		// Would it fight the player on sight: Very Aggressive or worse; or it guards its ground (an aggro radius, as
+		// wolves, bears and spriggans do) and is not a coward (foxes and deer have one too, and flee); or one of its
+		// factions counts the player an enemy (dragons). Captives, prisoners and quest people are none of these.
+		bool Hostile(RE::TESNPC* a_ai, RE::TESNPC* a_factions)
+		{
+			if (a_ai) {
+				const auto& ai = a_ai->aiData;
+				const int   aggression = static_cast<int>(ai.aggression1) | (static_cast<int>(ai.aggression2) << 1);
+				const int   confidence = static_cast<int>(ai.confidence1) | (static_cast<int>(ai.confidence2) << 1) | (static_cast<int>(ai.confidence3) << 2);
+				if (aggression >= static_cast<int>(RE::ACTOR_AGGRESSION::kVeryAggressive)) return true;
+				if (ai.aggroRadiusBehaviour && confidence >= 2) return true;   // 2 = Average
+			}
+			if (const auto* player = Forms().player; a_factions && player)
+				for (auto& f : a_factions->factions) {
+					if (!f.faction || f.rank < 0) continue;
+					for (auto* r : f.faction->reactions)
+						if (r && r->form == player && r->fightReaction == RE::FIGHT_REACTION::kEnemy) return true;
+				}
+			return false;
+		}
+
+		// the kind of foe a base is, or -1 when it would not fight. a_race: a loaded actor's own (else the record's).
+		int KindOf(RE::TESForm* a_base, RE::TESRace* a_race = nullptr)
+		{
+			using Part = RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG;
+			auto* traits = Source(a_base, Part::kTraits);
+			auto* keywords = Source(a_base, Part::kKeywords);
+			auto* factions = Source(a_base, Part::kFactions);
+			if (!traits || !Hostile(Source(a_base, Part::kAIData), factions)) return -1;
+			auto*       race = a_race ? a_race : traits->race;
+			const auto& k = Forms();
+			const auto  has = [&](std::string_view a_kw) { return (race && race->HasKeywordString(a_kw)) || (keywords && keywords->HasKeywordString(a_kw)); };
+			if (has("ActorTypeDragon")) return kDragons;
+			if (has("Vampire")) return kVampires;
+			if (k.ashSpawn.contains(race)) return kMonsters;
+			if (has("ActorTypeUndead")) return kUndead;
+			if (has("ActorTypeDaedra") || k.lurkers.contains(race)) return kDaedra;
+			if (has("ActorTypeDwarven")) return kAutomatons;
+			if (k.falmer.contains(race)) return kFalmer;
+			if (k.giants.contains(race) || has("ActorTypeGiant")) return kGiants;
+			if (has("ActorTypeNPC")) {
+				if (InFaction(factions, k.bandit)) return kBandits;
+				if (InFaction(factions, k.forsworn)) return kForsworn;
+				if (InFaction(factions, k.warlock) || InFaction(factions, k.necromancer)) return kMages;
+				return kPeople;
+			}
+			if (has("ActorTypeAnimal")) return kBeasts;
+			return kMonsters;
+		}
+
+		// "Many foes: undead, bandits, beasts": the band (Single 1, Few 2-6, Handful 7-15, Many 16+) and up to three kinds,
+		// the largest first. Empty when nothing would fight.
+		std::string FoesLine(const std::array<int, kFoeKindCount>& a_counts)
+		{
+			int total = 0;
+			for (int n : a_counts) total += n;
+			if (total <= 0) return {};
+			std::vector<int> kinds;
+			for (int i = 0; i < kFoeKindCount; ++i)
+				if (a_counts[i] > 0) kinds.push_back(i);
+			std::stable_sort(kinds.begin(), kinds.end(), [&](int a, int b) { return a_counts[a] > a_counts[b]; });
+			if (kinds.size() > 3) kinds.resize(3);
+			std::vector<std::string> names;
+			for (int i : kinds) {
+				const auto& f = kFoeKinds[i];
+				names.push_back(total == 1 ? Loc::T(std::format("$AG_Foe1_{}", f.id), f.one) : Loc::T(std::format("$AG_Foe_{}", f.id), f.several));
+			}
+			// the whole list is one key, so a language words and orders it as it needs
+			const std::string list = names.size() == 1 ? names[0]
+			                         : names.size() == 2 ? Loc::F("$AG_List2", "{}, {}", names[0], names[1])
+			                                             : Loc::F("$AG_List3", "{}, {}, {}", names[0], names[1], names[2]);
+			if (total == 1) return Loc::F("$AG_Toast_Foes1", "Single foe: {}", list);
+			if (total <= 6) return Loc::F("$AG_Toast_FoesFew", "Few foes: {}", list);
+			if (total <= 15) return Loc::F("$AG_Toast_FoesHandful", "Handful of foes: {}", list);
+			return Loc::F("$AG_Toast_FoesMany", "Many foes: {}", list);
+		}
+
+		// One plugin to read for a census: the in-file IDs of the dungeon's cells it writes, and the origin of each top
+		// byte of an ID written in it (its masters, then itself) as an index into the census's table of plugins.
+		struct CensusFile
+		{
+			std::string                     name, path;
+			std::unordered_set<std::uint32_t> cells;
+			std::vector<std::uint32_t>      origins;
+		};
+
+		struct Census
+		{
+			RE::BGSLocation*                                        dungeon{ nullptr };
+			std::vector<RE::TESFile*>                               table;   // origin index -> plugin
+			std::vector<CensusFile>                                 files;   // in load order
+			std::unordered_map<PluginRefs::Key, PluginRefs::Placed> placed;
+			std::vector<std::string>                                errors;
+			double                                                  ms{ 0.0 };
+		};
+
+		// On the game's thread: which plugins write the dungeon's interior cells, and the cells' IDs as each writes them.
+		std::shared_ptr<Census> PlanCensus(RE::BGSLocation* a_dungeon)
+		{
+			auto c = std::make_shared<Census>();
+			c->dungeon = a_dungeon;
+			BuildZones();
+			const auto it = g_cellsOf.find(a_dungeon);
+			if (it == g_cellsOf.end()) return c;
+			auto origin = [&](RE::TESFile* a_file) {
+				const auto at = std::ranges::find(c->table, a_file);
+				if (at != c->table.end()) return static_cast<std::uint32_t>(at - c->table.begin());
+				c->table.push_back(a_file);
+				return static_cast<std::uint32_t>(c->table.size() - 1);
+			};
+			std::unordered_map<RE::TESFile*, std::size_t> fileAt;
+			for (auto* cell : it->second) {
+				auto* own = cell->GetFile(0);
+				const auto* files = cell->sourceFiles.array;
+				if (!own || !files) continue;
+				const std::uint32_t object = cell->GetFormID() & (own->IsLight() ? 0xFFFu : 0xFFFFFFu);
+				for (std::uint32_t i = 0; i < files->size(); ++i) {
+					auto* file = (*files)[i];
+					if (!file) continue;
+					std::uint32_t hi = file->masterCount;   // the cell is the file's own
+					if (file != own) {
+						hi = UINT32_MAX;
+						for (std::uint32_t m = 0; m < file->masterCount && file->masterPtrs; ++m)
+							if (file->masterPtrs[m] == own) hi = m;
+						if (hi == UINT32_MAX) continue;
+					}
+					auto [slot, added] = fileAt.try_emplace(file, c->files.size());
+					if (added) {
+						CensusFile f;
+						f.name = std::string(file->GetFilename());
+						f.path = "Data\\" + f.name;
+						for (std::uint32_t m = 0; m < file->masterCount; ++m) f.origins.push_back(file->masterPtrs ? origin(file->masterPtrs[m]) : 0);
+						f.origins.push_back(origin(file));
+						c->files.push_back(std::move(f));
+					}
+					c->files[slot->second].cells.insert((hi << 24) | object);
+				}
+			}
+			// the game's load order, which the merge follows: the data handler's list of files (a light plugin's index does
+			// not say where it stands among the others)
+			std::unordered_map<const RE::TESFile*, int> position;
+			if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+				int n = 0;
+				for (auto* f : dh->files) position[f] = n++;
+			}
+			auto at = [&](const CensusFile& a_f) {
+				const auto p = position.find(c->table[a_f.origins.back()]);
+				return p != position.end() ? p->second : INT_MAX;
+			};
+			std::ranges::stable_sort(c->files, [&](const CensusFile& a, const CensusFile& b) { return at(a) < at(b); });
+			return c;
+		}
+
+		// Off the game's thread: read and merge. Touches nothing of the game's.
+		void ReadCensus(Census& a_c)
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			for (auto& f : a_c.files) {
+				std::vector<PluginRefs::Actor> actors;
+				std::string                    error;
+				if (!PluginRefs::ReadInteriorActors(f.path, f.cells, actors, error)) {
+					a_c.errors.push_back(std::format("{}: {}", f.name, error));
+					continue;
+				}
+				PluginRefs::Merge(actors, f.origins, a_c.placed);
+			}
+			a_c.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		}
+
+		// On the game's thread again: what each placed actor is, whether it starts alive and enabled (the game's own state
+		// for one in memory), and the loaded actors of the dungeon's exterior part.
+		std::array<int, kFoeKindCount> CountFoes(const Census& a_c, int& a_compressed)
+		{
+			std::array<int, kFoeKindCount> counts{};
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			auto form = [&](PluginRefs::Key a_key) -> RE::TESForm* {
+				const auto o = PluginRefs::Origin(a_key);
+				return dh && o < a_c.table.size() ? dh->LookupForm(PluginRefs::Object(a_key), a_c.table[o]->GetFilename()) : nullptr;
+			};
+			for (const auto& [key, p] : a_c.placed) {
+				if (p.flags & PluginRefs::kCompressed) {
+					++a_compressed;
+					continue;
+				}
+				if (auto* ref = form(key) ? form(key)->AsReference() : nullptr) {   // in memory: its state now
+					if (ref->IsDisabled() || ref->IsDead()) continue;
+				} else {
+					if (p.flags & (PluginRefs::kStartsDead | PluginRefs::kInitiallyDisabled)) continue;
+					if (auto* parent = p.parent && form(p.parent) ? form(p.parent)->AsReference() : nullptr)
+						if (parent->IsDisabled() != p.opposite) continue;   // switched off with its enable parent
+				}
+				if (const int k = KindOf(p.base ? form(p.base) : nullptr); k >= 0) ++counts[k];
+			}
+			if (auto* tes = RE::TES::GetSingleton()) {
+				tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+					auto* a = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+					auto* cell = a ? a->GetParentCell() : nullptr;
+					if (!a || !cell || cell->IsInteriorCell() || a->IsPlayerRef() || a->IsDead() || a->IsDisabled() || a->IsPlayerTeammate())
+						return RE::BSContainer::ForEachResult::kContinue;
+					if (DungeonOf(a->GetEditorLocation()) != a_c.dungeon) return RE::BSContainer::ForEachResult::kContinue;
+					if (const int k = KindOf(a->GetActorBase(), a->GetRace()); k >= 0) ++counts[k];
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			// a dragon lair's dragon is brought by a quest, not placed: the lair itself says one is there
+			if (counts[kDragons] == 0 && a_c.dungeon->HasKeywordString("LocTypeDragonLair")) counts[kDragons] = 1;
+			return counts;
+		}
+
 		void OnEntered(RE::BGSLocation* a_dungeon)
 		{
 			// Reading a dungeon's threat rank is Appraisal (the Guild skill bought at the counter), as it is for the ranks
@@ -324,8 +634,29 @@ namespace AG::Dungeons
 			if (first) {
 				std::string sub = Loc::F("$AG_Toast_DungeonSub", "{} · Threat Rank {}", name, Letter(rank));
 				if (guild >= 0 && rank > guild) sub += Loc::T("$AG_Toast_BeyondRank", " · beyond your guild rank");
-				Toast(cleared ? Loc::T("$AG_Toast_DungeonCleared2", "DUNGEON (CLEARED)") : Loc::T("$AG_Toast_Dungeon", "DUNGEON"), sub, rank,
-					PrismaToast::Priority::kImportant, PrismaToast::Cue::kDungeonEntered);
+				auto title = cleared ? Loc::T("$AG_Toast_DungeonCleared2", "DUNGEON (CLEARED)") : Loc::T("$AG_Toast_Dungeon", "DUNGEON");
+				const auto key2 = key;
+				const int  level = LevelHere();
+				// Appraisal II also tells how many foes hold it and what they are: counted off the game's thread, then the
+				// notice (a fraction of a second later than without it). A cleared dungeon has nothing left to count.
+				if (Guild::AppraisalLevel() >= 2 && !cleared) {
+					auto census = PlanCensus(a_dungeon);
+					std::thread([census, title = std::move(title), sub = std::move(sub), rank, name, key2, level]() mutable {
+						ReadCensus(*census);
+						SKSE::GetTaskInterface()->AddTask([census, title = std::move(title), sub = std::move(sub), rank, name, key2, level]() {
+							int        compressed = 0;
+							const auto line = FoesLine(CountFoes(*census, compressed));
+							for (auto& e : census->errors) SKSE::log::warn("Dungeons: {} could not be read for its foes ({}) - its notice has no count", e, name);
+							std::vector<std::string> lines;
+							if (!line.empty() && census->errors.empty()) lines.push_back(line);
+							PrismaToast::Show(title, sub, std::format("tex/rank_{}.png", Letter(rank)), PrismaToast::Priority::kImportant, PrismaToast::Cue::kDungeonEntered, lines);
+							SKSE::log::info("Dungeons: entered {} [{}] rank {} (level {}) - first visit; foes from {} plugins in {:.0f} ms: {}{}", name, key2, Letter(rank),
+								level, census->files.size(), census->ms, line.empty() ? "none" : line, compressed ? std::format(" ({} compressed records not read)", compressed) : "");
+						});
+					}).detach();
+					return;
+				}
+				Toast(title, sub, rank, PrismaToast::Priority::kImportant, PrismaToast::Cue::kDungeonEntered);
 			} else {
 				RE::SendHUDMessage::ShowHUDMessage((cleared ? Loc::F("$AG_Hud_DungeonCleared", "{} - Threat Rank {} (cleared)", name, Letter(rank))
 				                                             : Loc::F("$AG_Hud_Dungeon", "{} - Threat Rank {}", name, Letter(rank))).c_str());
@@ -903,11 +1234,25 @@ namespace AG::Dungeons
 		auto* d = DungeonOf(loc);
 		auto* z = ZoneHere();
 		std::string key = d ? Adventurers::StableKey(d) : "";
+		// the foes the notice would count here, whatever the Appraisal (read on this thread: a debug call may wait)
+		std::string foes = "none";
+		if (d) {
+			auto census = PlanCensus(d);
+			ReadCensus(*census);
+			int        compressed = 0;
+			const auto counts = CountFoes(*census, compressed);
+			std::string each;
+			for (int i = 0; i < kFoeKindCount; ++i)
+				if (counts[i]) each += std::format("{}{} {}", each.empty() ? "" : ", ", kFoeKinds[i].id, counts[i]);
+			foes = std::format("'{}' ({}; {} placed from {} plugins in {:.0f} ms{}{})", FoesLine(counts), each.empty() ? "no foes" : each, census->placed.size(),
+				census->files.size(), census->ms, compressed ? std::format(", {} compressed", compressed) : "",
+				census->errors.empty() ? "" : ", errors: " + census->errors.front());
+		}
 		std::lock_guard l(g_lock);
-		return std::format("location={} dungeon={} [{}] zone={} min={} max={} zoneLevel={} level={} rank={} cleared={} visited={} reported={}",
+		return std::format("location={} dungeon={} [{}] zone={} min={} max={} zoneLevel={} level={} rank={} cleared={} visited={} reported={} foes={}",
 			loc ? Name(loc) : "none", d ? Name(d) : "none", key,
 			z ? std::format("{:08X}", z->GetFormID()) : "none", z ? z->data.minLevel : 0, z ? z->data.maxLevel : 0, z ? z->gameData.zoneLevel : 0,
-			LevelHere(), Letter(FromLevel(LevelHere())), d && d->IsCleared(), g_visited.contains(key), g_reported.contains(key));
+			LevelHere(), Letter(FromLevel(LevelHere())), d && d->IsCleared(), g_visited.contains(key), g_reported.contains(key), foes);
 	}
 
 	std::string DebugClear()

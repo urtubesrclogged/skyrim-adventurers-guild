@@ -6,6 +6,8 @@
 #pragma once
 
 #include <functional>
+#include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -30,8 +32,8 @@
 // Quests are found by shape, not by FormID: any quest with the aliases the four have (Bounty, BountyLocation, Letter,
 // Hold, Jarl, Steward, Innkeeper). A mod that adds a bounty built on the game's own would be taken in with them.
 //
-// The Guild Hall's "A new bounty?" (2.0): the hall hands out a bounty for a hold that has none,
-// the target unseen until the letter is read, as the steward's "I'm looking for work" does. AdventurersGuild.esp carries
+// A requested bounty (2.0): a counter asks a hold's Jarl for a bounty when the hold has none (the hall any hold's, an inn
+// its own hold's), the target unseen until the letter is read, as the steward's "I'm looking for work" does. AdventurersGuild.esp carries
 // copies of the four for it (EspGen's HallBounties.cs says why copies, and what of the game's they keep): they start
 // through the Story Manager for a hold's capital, and share the game's mark of a hold with a bounty running, so neither
 // the game nor the hall posts two in one hold. Found by shape like the game's, they are watched, ranked and paid the same.
@@ -53,11 +55,15 @@ namespace AG::BountyWatch
 	// Take the bounty from the counter: exactly what the innkeeper's line does (stage 10).
 	std::string    Accept(const std::string& a_formIdHex);
 
-	// The Guild Hall's "A new bounty?": a member, a hold with no bounty running, and one of the hall's four not running.
-	bool NewBountyPossible();
-	// Start one for a hold picked at random, and take it (the letter, the objective, the marker). Papyrus answers later:
-	// a_done is called on the game thread with the line for the page ("Bounty taken: ..." or why there was none).
-	void NewBounty(std::function<void(const std::string&)> a_done);
+	// The counter cities of the holds a bounty can be requested for: a member, the hold with no bounty running, and one
+	// of the Guild's four copies not running. Empty while a request is being answered.
+	std::vector<std::string> RequestCities();
+	// A member with all four copies out (taken, or slain and not collected): no bounty can be requested until one is.
+	bool AllKindsHeld();
+	// Request one for the hold whose counter is in a_city, and take it (the letter, the objective, the marker). Papyrus
+	// answers later: a_done is called on the game thread with the line for the page ("Bounty taken: ..." or why there was
+	// none, a_holdName naming the hold).
+	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done);
 	// Prepare to Uninstall: the hall's running bounties stop and their holds are freed for the game's own.
 	void StopHallBounties();
 }

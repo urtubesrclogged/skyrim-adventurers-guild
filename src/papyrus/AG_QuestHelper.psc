@@ -197,7 +197,13 @@ EndFunction
 
 ; A Jarl's bounty (the game's own BQ01-BQ04) taken from the guild counter: exactly what the innkeeper's and the
 ; steward's line does (TIF__00095123: GetOwningQuest().SetStage(10)). The stage gives the letter and the map marker.
+; A bounty just requested from a Jarl is still starting when this runs (IsRunning is false until it is up): wait for it.
 Function AcceptBounty(Quest akQuest) Global
+	Int tries = 0
+	While akQuest && akQuest.IsStarting() && tries < 50
+		Utility.Wait(0.1)
+		tries += 1
+	EndWhile
 	If akQuest && akQuest.IsRunning() && akQuest.GetStage() < 10
 		akQuest.SetStage(10)
 	EndIf

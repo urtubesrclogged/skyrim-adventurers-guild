@@ -40,7 +40,9 @@ namespace AG::PrismaToast
 	enum class Cue { kNone, kPromoted, kDungeonEntered, kRegistered, kPromotionReady, kComplete, kStamped, kReputationLost };
 
 	// a_seal: image in the view's folder shown in place of the guild emblem, e.g. "tex/rank_C.png" ("" = emblem).
-	void Show(std::string_view a_title, std::string_view a_subtitle, std::string_view a_seal = {}, Priority a_priority = Priority::kImportant, Cue a_cue = Cue::kNone);
+	// a_lines: details under the subtitle, one line each (a dungeon's foes, with Appraisal II).
+	void Show(std::string_view a_title, std::string_view a_subtitle, std::string_view a_seal = {}, Priority a_priority = Priority::kImportant, Cue a_cue = Cue::kNone,
+		const std::vector<std::string>& a_lines = {});
 	// A Guild Ware bought (1.6.0): a strongbox rattles, bursts open and gives up its item (index.html, agLootBox).
 	// a_ware: {tierId, tier, name, lines: [{text, curse}], price}. a_sounds: the sound records to play on its timeline, as
 	// (ms from the start, FormID, dB below the file at the default volume step); none when the notices' sounds are off.

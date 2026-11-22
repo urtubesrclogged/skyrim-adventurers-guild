@@ -21,8 +21,8 @@ eval "$(python -c "
 import json, sys
 d = json.load(open(r'$HALL_GEN/sites.json')).get('$HALL_SITE')
 if d is None: print('echo \"no site $HALL_SITE in sites.json\" >&2; exit 2'); sys.exit()
-print('HALL_SITE_PLACE=%d HALL_SITE_APPROACH=%s HALL_SITE_AG=%s HALL_SITE_MAP=%s HALL_SITE_NAVDUMPS=%s HALL_SITE_MARKER=%s HALL_SITE_DOOR=%s HALL_SITE_GLOW=%s HALL_SITE_HELIOS=%s' % (
-    d['place'], d['approach'], d['site'], d['map'], d['navdumps'], ','.join(str(v) for v in d['marker']), d['door'], repr(d['glow']), repr(d['helios'])))
+print('HALL_SITE_PLACE=%d HALL_SITE_APPROACH=%s HALL_SITE_AG=%s HALL_SITE_MAP=%s HALL_SITE_NAVDUMPS=%s HALL_SITE_MARKER=%s HALL_SITE_DOOR=%s HALL_SITE_GLOW=%s HALL_SITE_HELIOS=%s HALL_SITE_SKY=%s HALL_SITE_PARENT=%s' % (
+    d['place'], d['approach'], d['site'], d['map'], d['navdumps'], ','.join(str(v) for v in d['marker']), d['door'], repr(d['glow']), repr(d['helios']), repr(d.get('sky', '')), repr(d.get('parent', ''))))
 ")"
 # each site's build its own folder (riverwood's build/hall, as before; solitude's build/hall-solitude), so package.sh has both
 [ "$HALL_SITE" != riverwood ] && [ "$HALL_BUILD" = "$AG_ROOT/build/hall" ] && HALL_BUILD="$AG_ROOT/build/hall-$HALL_SITE"

@@ -13,6 +13,8 @@
 #include "GuildHall.h"
 #include "Loc.h"
 #include "RankCore.h"
+#include "Visitors.h"
+#include "Roads.h"
 
 #include <fstream>
 #include <mutex>
@@ -64,7 +66,7 @@ namespace AG::Party
 			int beasts{ 0 };       // of the kills, dragons and giants
 			int wild{ 0 };         // of the kills, wildlife (mammoths too; bears, trolls and sabre cats are fights)
 			int fame{ 0 };         // a party from before 2.0: the Renown level it had then (0-2), never lost on the update
-			float debugRenown{ 0.0f };  // DevBench only (AG_Native.DebugPartyRenown): added to Renown so a test can reach a set value
+			float debugRenown{ 0.0f };  // added to Renown so it reaches a value set by hand: DevBench (AG_Native.DebugPartyRenown) and the console command "ag"
 		};
 
 		struct Member
@@ -229,7 +231,8 @@ namespace AG::Party
 			return out;
 		}
 
-		// Followers at the player's side who are people and could be registered (Adventurers::JoinStatus "can_join"): only
+		// Followers at the player's side who are people and could be registered (Adventurers::JoinStatus "can_join"; not a
+		// quest companion, who is with the player for that quest only): only
 		// while followers are registered by hand, else everyone at the player's side is a member already
 		std::vector<RE::Actor*> FollowersToRegister()
 		{
@@ -237,7 +240,8 @@ namespace AG::Party
 			if (!GuildHall::FollowersByHand()) return out;
 			if (auto* pl = RE::ProcessLists::GetSingleton())
 				for (auto& h : pl->highActorHandles)
-					if (auto a = h.get(); a && Following(a.get()) && Adventurers::IsPerson(a.get()) && Adventurers::JoinStatus(a.get()) == "can_join") out.push_back(a.get());
+					if (auto a = h.get(); a && Following(a.get()) && Adventurers::IsPerson(a.get()) && !Adventurers::QuestCompanion(a.get()) &&
+						Adventurers::JoinStatus(a.get()) == "can_join") out.push_back(a.get());
 			return out;
 		}
 
@@ -734,6 +738,8 @@ namespace AG::Party
 					const Diag::Timed timed("the five-second check (party field time, bounties, successors, augments)");
 					Tick();
 					Guild::ConductTick();  // the player's bounties, on the same beat
+					Visitors::Tick();      // the Guild Hall's visiting adventurers
+					Roads::Tick();         // ... and the same adventurers met on the road
 				});
 			}
 		}).detach();
@@ -1028,6 +1034,8 @@ namespace AG::Party
 	std::string RegisterFollower(RE::Actor* a_actor)
 	{
 		if (!a_actor || !Following(a_actor) || !Adventurers::IsPerson(a_actor)) return Loc::T("$AG_Party_RegNotHere", "Only a follower at your side can be registered.");
+		if (Adventurers::QuestCompanion(a_actor))
+			return Loc::F("$AG_Party_RegQuest", "{} is with you for one task, not as a follower, and cannot be registered while it lasts.", a_actor->GetDisplayFullName());
 		if (Adventurers::JoinStatus(a_actor) != "can_join") return Loc::F("$AG_Party_RegCannot", "{} cannot be registered with the Guild.", a_actor->GetDisplayFullName());
 		const int fee = Guild::RegistrationFee();
 		if (!Guild::PayGold(fee)) return Loc::F("$AG_Party_RegGold", "Registering a follower costs {} gold.", fee);
@@ -1311,6 +1319,36 @@ namespace AG::Party
 		p->stats.debugRenown = a_target - earned;
 		SKSE::log::info("Party: debug Renown of {} set to {} (earned {}, offset {})", p->name, a_target, earned, p->stats.debugRenown);
 		return std::format("{}: Renown {} (earned {}, debug offset {})", p->name, RenownPoints(*p), earned, p->stats.debugRenown);
+	}
+
+	bool ActiveRenown(float& a_points, std::string& a_name)
+	{
+		std::lock_guard l(g_lock);
+		auto* p = ActiveLocked();
+		if (!p) return false;
+		a_points = RenownPoints(*p);
+		a_name = p->name;
+		return true;
+	}
+
+	// the console command "ag": the same offset as DebugSetRenown, never below 0, and a line in the records
+	bool SetRenown(float a_value)
+	{
+		std::string name;
+		float       points;
+		{
+			std::lock_guard l(g_lock);
+			auto* p = ActiveLocked();
+			if (!p) return false;
+			p->stats.debugRenown = 0.0f;
+			const float earned = RenownPoints(*p);
+			p->stats.debugRenown = std::max(0.0f, a_value) - earned;
+			points = RenownPoints(*p);
+			name = p->name;
+			SKSE::log::info("Party: Renown of {} set to {} (console; earned {}, offset {})", name, points, earned, p->stats.debugRenown);
+		}
+		Guild::Record(Loc::F("$AG_Log_ConsoleSetRenown", "Guild records amended: Renown of \"{}\" set to {:.0f}.", name, points));
+		return true;
 	}
 
 	nlohmann::json Standings()

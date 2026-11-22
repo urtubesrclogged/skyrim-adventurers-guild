@@ -1,5 +1,5 @@
 {
- "_comment": "The hall's banter. Written by banter_export.py from drafting/banter_approved.json: edit that.",
+ "_comment": "The hall's banter. Written by banter_export.py from drafting/banter_approved.json: edit that. Since 2026-11-18 Zhasim and Nessa's exchanges carry whenGlobal (before and after her quest), and new exchanges are appended at the end by hand so no recorded ID moves: banter_export.py would reorder them.",
  "pairs": [
   {
    "npcs": [
@@ -542,24 +542,166 @@
     "AGHallClerkEvening"
    ],
    "exchanges": [
-    [
-     [
-      "AGHallClerkEvening",
-      "Where would you start, if you were me?"
+    {
+     "lines": [
+      [
+       "AGHallClerkEvening",
+       "Where would you start, if you were me?"
+      ],
+      [
+       "AGHallResidentScout",
+       "Somewhere close, well known, with the draugr slow and few."
+      ],
+      [
+       "AGHallClerkEvening",
+       "Really?"
+      ],
+      [
+       "AGHallResidentScout",
+       "About places, Zhasim does not joke."
+      ]
      ],
-     [
-      "AGHallResidentScout",
-      "Somewhere close, well known, with the draugr slow and few."
+     "whenGlobal": {
+      "AGHallNessaQuestDoneGlobal": 0
+     }
+    },
+    {
+     "lines": [
+      [
+       "AGHallClerkEvening",
+       "Zhasim, you fight with daggers?"
+      ],
+      [
+       "AGHallResidentScout",
+       "Why does my friend ask?"
+      ],
+      [
+       "AGHallClerkEvening",
+       "No reason. I just wonder what it's like to be so close. Does it feel different when you can see the light fade from their eyes?"
+      ],
+      [
+       "AGHallResidentScout",
+       "This one liked it better when you asked about travels."
+      ]
      ],
-     [
-      "AGHallClerkEvening",
-      "Really?"
+     "whenGlobal": {
+      "AGHallNessaQuestDoneGlobal": 1
+     }
+    }
+   ]
+  },
+  {
+   "npcs": [
+    "AGHallClerkEvening",
+    "AGHallAssistant"
+   ],
+   "exchanges": [
+    {
+     "lines": [
+      [
+       "AGHallClerkEvening",
+       "Merila, why does nobody write down the good parts in the reports?"
+      ],
+      [
+       "AGHallAssistant",
+       "Which part would that be?"
+      ],
+      [
+       "AGHallClerkEvening",
+       "You know, the exciting stuff. But they just write 'died', 'fell', or 'defeated'."
+      ],
+      [
+       "AGHallAssistant",
+       "Because that is all the Guild needs to know."
+      ]
      ],
-     [
-      "AGHallResidentScout",
-      "About places, Zhasim does not joke."
-     ]
-    ]
+     "whenGlobal": {
+      "AGHallNessaQuestDoneGlobal": 1
+     }
+    }
+   ]
+  },
+  {
+   "npcs": [
+    "AGHallResidentNoble",
+    "AGHallAssistant"
+   ],
+   "exchanges": [
+    {
+     "lines": [
+      [
+       "AGHallResidentNoble",
+       "You write our name so small, Merila."
+      ],
+      [
+       "AGHallAssistant",
+       "It's the same size as everyone's."
+      ],
+      [
+       "AGHallResidentNoble",
+       "Exactly my complaint."
+      ]
+     ],
+     "near": "AGHallLeaderBoardWriteMarker"
+    },
+    {
+     "lines": [
+      [
+       "AGHallResidentNoble",
+       "Who put those upstarts above the Golden Hand?"
+      ],
+      [
+       "AGHallAssistant",
+       "They put themselves there. I only wrote it down."
+      ]
+     ],
+     "near": "AGHallLeaderBoardWriteMarker",
+     "whenGlobal": {
+      "AG_LB_PassedRival": 1
+     }
+    },
+    {
+     "lines": [
+      [
+       "AGHallResidentNoble",
+       "Round it up. A gentleman's tally is always rounded up."
+      ],
+      [
+       "AGHallAssistant",
+       "I don't round up. Earn the point like everyone else."
+      ],
+      [
+       "AGHallResidentNoble",
+       "Like yourself, your math should know its place, dark elf."
+      ]
+     ],
+     "near": "AGHallLeaderBoardWriteMarker"
+    },
+    {
+     "lines": [
+      [
+       "AGHallResidentNoble",
+       "Count the Golden Hand again, and try to keep up this time."
+      ],
+      [
+       "AGHallAssistant",
+       "I've already counted it twice."
+      ],
+      [
+       "AGHallResidentNoble",
+       "Then do it properly, clerk. Perhaps if someone were to pay you better, your numbers might look a little better."
+      ],
+      [
+       "AGHallAssistant",
+       "I don't take bribes if that's what you're suggesting."
+      ],
+      [
+       "AGHallResidentNoble",
+       "You wound me. As if I would give you anything."
+      ]
+     ],
+     "near": "AGHallLeaderBoardWriteMarker"
+    }
    ]
   }
  ]

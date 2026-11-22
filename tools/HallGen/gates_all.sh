@@ -68,7 +68,8 @@ gate "$L/roof_poke.log" "$BL" -b -P roof_poke_check.py -- "$E" &   # nothing of 
 gate "$L/seams_interior.log" "$BL" -b -P seam_check.py -- "$E/hall2_interior.json" "$E/baseboards_W.json" &
 for c_ in basement lookout; do gate "$L/seams_$c_.log" "$BL" -b -P seam_check.py -- "$E/hall2_$c_.json" & done
 [ -n "${BUILD:-}" ] && gate "$L/fresh.log" python fresh_check.py "$E" "$BUILD/meshes/AdventurersGuild/Hall2" &
-[ -n "${BUILD:-}" ] && gate "$L/door_body.log" python door_body_check.py "$BUILD/meshes/AdventurersGuild/Hall2" &
+# (door_body_check.py retired 2026-11-19: it flattened the doors' collision bodies for a third-party prompt mod; the load doors keep
+# vanilla's animation and bodies untouched now, checked by door_nif_check.py in the build)
 [ -n "${BUILD:-}" ] && gate "$L/banner.log" python banner_check.py "$BUILD/meshes/AdventurersGuild/Hall2" &
 [ -n "${BUILD:-}" ] && gate "$L/window_emit.log" python window_emit_check.py "$BUILD/AdventurersGuild - Guild Hall.esp" "$BUILD/meshes/AdventurersGuild/Hall2" &
 [ -n "${BUILD:-}" ] && gate "$L/plaster.log" python plaster_check.py "$BUILD/AdventurersGuild - Guild Hall.esp" "$BUILD/meshes/AdventurersGuild/Hall2" &
@@ -77,11 +78,11 @@ gate "$L/light_basement.log" python light_check.py "$E/hall2_basement.json" --ro
 # (allowed without a fixture of their own: the hearth's soft glow out before it; the tavern's fill, between its two chandeliers; the board's light, by design: a chandelier there hung between the board and its readers)
 gate "$L/light_interior.log" python light_check.py "$E/hall2_interior.json" --allow "-760,530;432,640;0,775" --rooms tavern:-1080,190,-420,860,0 &
 gate "$L/light_lookout.log" python light_check.py "$E/hall2_lookout.json" &   # (2026-11-05: the strongroom had no light gate; its lights went in unchecked)
-gate "$L/leak_interior.log" "$BL" -b -P leak_check.py -- "$E/hall2_interior.json" --seed 0,500,0 --json "$L/leak_int.json" &
+gate "$L/leak_interior.log" "$BL" -b -P leak_check.py -- "$E/hall2_interior.json" --seed 0,500,0 --json "$L/leak_int.json" --kit "$C" &
 gate "$L/leak_lookout.log" "$BL" -b -P leak_check.py -- "$E/hall2_lookout.json" --seed 510,950,1080 &
 # (2026-11-06: Henriette's room's first cut left a slot under the cellar's wall into the void; the basement had no leak gate, and the
 # seal check's rays missed it) the basement too, from the main hallway
-gate "$L/leak_basement.log" "$BL" -b -P leak_check.py -- "$E/hall2_basement.json" --seed -600,860,-256 &
+gate "$L/leak_basement.log" "$BL" -b -P leak_check.py -- "$E/hall2_basement.json" --seed -600,860,-256 --kit "$C" &
 # (the tavern's ivy stood 34 off its wall; the ivy gate had looked at the site's alone) every cell's ivy on its wall
 for c_ in interior basement lookout; do gate "$L/ivy_$c_.log" "$BL" -b -P ivy_fit_check.py -- "$E/hall2_$c_.json" "$C" & done
 wait
@@ -102,7 +103,7 @@ PY
 grep -h -E "FAIL|BAD |UNUSABLE|DOORWAY|SWING|POCKET|PINCH|FACING|UNKNOWN " "$L"/*.log | sed 's/[[:space:]]\+/ /g' | sort -u > "$L/fails.txt"
 # (a gate that fell over is no pass: hall2bz's placement gate died on an empty file and 90 failures left this list without a word)
 for f_ in "$L"/*.log; do grep -q -E "^Traceback|Error: |Error.*No such file" "$f_" && echo "FAIL GATE DID NOT RUN $(basename "$f_"): $(tail -1 "$f_" | cut -c1-120)" >> "$L/fails.txt"; done
-for f_ in ${BUILD:+door_body} ${BUILD:+banner} ${BUILD:+window_emit} ${BUILD:+plaster} ${BUILD:+lock} ${BUILD:+fresh} frame roof_poke hearth place_interior place_basement place_lookout through_interior through_basement through_lookout centre_interior centre_basement hang contact_interior contact_basement contact_lookout inside_interior inside_basement inside_lookout connect_interior connect_basement connect_lookout routes_interior routes_basement routes_lookout seams_interior seams_basement seams_lookout place_site coplanar coplanar_outside leak_interior leak_lookout leak_basement ivy_interior ivy_basement ivy_lookout; do gate_in_set "$f_" || continue; [ -s "$L/$f_.log" ] || echo "FAIL GATE DID NOT RUN $f_: no log" >> "$L/fails.txt"; done
+for f_ in ${BUILD:+banner} ${BUILD:+window_emit} ${BUILD:+plaster} ${BUILD:+lock} ${BUILD:+fresh} frame roof_poke hearth place_interior place_basement place_lookout through_interior through_basement through_lookout centre_interior centre_basement hang contact_interior contact_basement contact_lookout inside_interior inside_basement inside_lookout connect_interior connect_basement connect_lookout routes_interior routes_basement routes_lookout seams_interior seams_basement seams_lookout place_site coplanar coplanar_outside leak_interior leak_lookout leak_basement ivy_interior ivy_basement ivy_lookout; do gate_in_set "$f_" || continue; [ -s "$L/$f_.log" ] || echo "FAIL GATE DID NOT RUN $f_: no log" >> "$L/fails.txt"; done
 sort -u -o "$L/fails.txt" "$L/fails.txt"
 grep -h "^HANG" "$L/hang.log" | cut -c1-90
 for f in hearth seams_interior contact_interior contact_basement contact_lookout through_interior through_lookout through_basement centre_interior centre_basement physics routes_interior routes_basement routes_lookout light_interior light_basement light_lookout; do

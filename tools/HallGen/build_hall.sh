@@ -34,6 +34,9 @@ cp "$TX"/AGH2BannerCloth*.dds "$TD/"
 # the tavern's panelling (textures/make_wainscot.py, from the bar's AGH2Bar): in the data root before the meshes are made, which check every texture
 [ -f "$W/materials/built/AGH2Wainscot.dds" ] || python "$HG/textures/make_wainscot.py" "$W/materials/built" "$W/materials/built" > "$L/wainscot.log" 2>&1 || fail "the panelling's textures"
 cp "$W/materials/built/"AGH2Wainscot*.dds "$TD/"
+# the basement's dressed stone (textures/make_dressed.py, the blocks a step darker): made every build, from the blocks it ships with
+python "$HG/textures/make_dressed.py" "$TX" "$W/materials/built" > "$L/dressed.log" 2>&1 || fail "the dressed stone's texture"
+cp "$W/materials/built/"AGH2Dressed*.dds "$TD/"
 cp "$W/materials/glass/"* "$TD/"; cp "$W/materials/glass/"* "$TX/"
 
 # ---- export
@@ -103,7 +106,7 @@ grep -h -E "exit [1-9]" "$L"/nif_*.log 2>/dev/null | head -3
 python check_hall_nif.py "$O"/*.nif > "$L/check_nif.log" 2>&1; grep -E "BAD [1-9]" "$L/check_nif.log" | head -3 && fail "a NIF check"
 cp "$W/materials/built/"*.dds "$TX/"; cp "$W/materials/built/"*.dds "$TD/"
 python own_copies.py "$C" "$O" > "$L/own_copies.log" 2>&1 || fail "own copies"
-python door_nif_check.py "$O" > "$L/doors.log" 2>&1 || fail "the load doors' meshes"
+python door_nif_check.py "$O" "$C" > "$L/doors.log" 2>&1 || fail "the load doors' meshes"
 stamp meshes
 
 wait $GX || fail "the export checks could not make the gates' records and measures (log: gates_export.log)"
@@ -111,7 +114,7 @@ wait $GX || fail "the export checks could not make the gates' records and measur
 python "$B/vanilla_lights.py" "$E" "$HG/textures/light_levels.json" > "$L/vanilla_lights.log" 2>&1 || { cat "$L/vanilla_lights.log"; fail "vanilla_lights"; }
 
 # ---- the plugin: navmeshes, the plugin (IDs carried by number from the ledger), the NPCs merged in, verified
-cd "$HG"; export HALL2_DIR="$E" HALL2_PREV_ESP="$W/ledger/$ESP" HALL2_PLACE="$HALL_SITE_PLACE" HALL2_MARKER="$HALL_SITE_MARKER" HALL2_DOOR="$HALL_SITE_DOOR" HALL2_GLOW="$HALL_SITE_GLOW" HALL2_HELIOS="$HALL_SITE_HELIOS"; unset EXTRA_PLUGINS
+cd "$HG"; export HALL2_DIR="$E" HALL2_PREV_ESP="$W/ledger/$ESP" HALL2_PLACE="$HALL_SITE_PLACE" HALL2_MARKER="$HALL_SITE_MARKER" HALL2_DOOR="$HALL_SITE_DOOR" HALL2_GLOW="$HALL_SITE_GLOW" HALL2_HELIOS="$HALL_SITE_HELIOS" HALL2_SKY="$HALL_SITE_SKY" HALL2_PARENT="$HALL_SITE_PARENT" HALL2_YAW="${HALL_SITE_AG##*,}"; unset EXTRA_PLUGINS
 rm -f "$HALL_BUILD/$ESP" "$HALL_BUILD/$ESP.unmerged"
 for c_ in interior lookout basement; do python blender/navgen.py "$E/hall2_$c_.json" "$E/nav_$c_.json" --plot "$L/nav_$c_.png" --records "$E/records.json" > "$L/nav_$c_.log" 2>&1 || fail "navgen $c_"; done
 timeout 910 dotnet run -c Release --no-build -- build "$HALL_BUILD" blender/variants/hill.json > "$L/plugin.log" 2>&1 || { grep -E "rror|xception" "$L/plugin.log" | head -3; fail "plugin"; }
@@ -138,13 +141,13 @@ done
 # ---- the hall's own scripts, from a folder of their own (Caprica also searches the compiled file's folder, where other stubs would
 # shadow the full headers), each .pex header scrubbed (a compiled script records the source path, user and computer: none may ship)
 pap="$AG_ROOT/src/hall/papyrus"; stage="$W/pex-stage"; rm -rf "$stage"; mkdir -p "$stage/src" "$W/pex"
-cp "$pap"/AGHallTravel.psc "$pap"/AGHallDoor.psc "$pap"/AGHallBackOfficeDoor.psc "$pap"/AGHallBannerLock.psc "$pap"/AGHallNative.psc "$stage/src/"
+cp "$pap"/AGHallTravel.psc "$pap"/AGHallDoor.psc "$pap"/AGHallBackOfficeDoor.psc "$pap"/AGHallBannerLock.psc "$pap"/AGHallNative.psc "$pap"/AGHallDoorBlocked.psc "$pap"/AGHallWard.psc "$stage/src/"
 (cd "$stage/src" && "$CAPRICA" --game skyrim --import "$PRIV/papyrus/headers-full" --import "$AG_ROOT/src/papyrus" --import "$pap/headers" --flags "$PAPYRUS_FLAGS" --output "$W/pex" \
-  AGHallTravel.psc AGHallDoor.psc AGHallBackOfficeDoor.psc AGHallBannerLock.psc AGHallNative.psc > "$L/papyrus.log" 2>&1) || { tail -3 "$L/papyrus.log"; fail "the hall's scripts"; }
+  AGHallTravel.psc AGHallDoor.psc AGHallBackOfficeDoor.psc AGHallBannerLock.psc AGHallNative.psc AGHallDoorBlocked.psc AGHallWard.psc > "$L/papyrus.log" 2>&1) || { tail -3 "$L/papyrus.log"; fail "the hall's scripts"; }
 mkdir -p "$HALL_BUILD/Scripts"
 python - "$W/pex" "$HALL_BUILD/Scripts" <<'PY' || fail "script scrub"
 import os, struct, sys
-for f in ("AGHallBackOfficeDoor.pex", "AGHallDoor.pex", "AGHallTravel.pex", "AGHallBannerLock.pex", "AGHallNative.pex"):
+for f in ("AGHallBackOfficeDoor.pex", "AGHallDoor.pex", "AGHallTravel.pex", "AGHallBannerLock.pex", "AGHallNative.pex", "AGHallDoorBlocked.pex", "AGHallWard.pex"):
     d = open(os.path.join(sys.argv[1], f), "rb").read(); assert d[:4] == bytes.fromhex("fa57c0de"), f
     pos = 16
     for _ in range(3): pos += 2 + struct.unpack(">H", d[pos:pos + 2])[0]

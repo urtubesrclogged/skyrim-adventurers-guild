@@ -43,7 +43,7 @@ if HEARTH:   # W, the fit-out (palette C): the renders in Solitude's interior ki
     # (since the hall2t walk, 2026-10-26: our own graded copies, palette 1 with palette 2's woods; hall_nif.py's INT_MAP)
     FILES.update({k_: "../../adventurersguild/hall2/" + v_ for k_, v_ in (
         ("stucco", "AGH2Plaster"), ("wood", "AGH2Beam"), ("planks", "AGH2Boards"), ("floor", "AGH2Blocks"), ("stone", "AGH2Blocks"),
-        ("trim", "AGH2Trim"), ("base", "AGH2Panel"), ("wood2", "AGH2Beam2"), ("planks2", "AGH2Planks2"))})
+        ("trim", "AGH2Trim"), ("dressed", "AGH2Dressed"), ("base", "AGH2Panel"), ("wood2", "AGH2Beam2"), ("planks2", "AGH2Planks2"))})
 FILES.update(json.loads(os.environ.get("AG_FILES", "{}")))         # (renders only: a palette study's textures, by key)
 FIX_FACES = True                                                   # poly's outline normal, beam's outward faces (guildhall_gen)
 _wall_beam_ext = wall_beam
@@ -311,7 +311,8 @@ DOOR_W, DOOR_H = 96, 176   # vanilla's Solitude interior door (SSingleDoorInt01L
                            # the leaf's own size, 96 x 176, the leaf shut flush to the posts and the head (the MGO walk, 2026-11-04:
                            # a small gap in the closed door on the hinge side: ours were 98 x 178, the leaf hung 1 in, a slit each side)
 INT_CS = 70                # the wings' casements' sill over the first floor, inside (outside: guildhall_gen's CS)
-DOOR_HW, DOOR_TOP = 182 * DSC / 2 + 0.5, 175 * DSC + 0.5   # the front doors' half width and top, inside, with 0.5 to spare
+DOOR_HW, DOOR_TOP = 182 * DSC / 2 + 0.5, 175 * DSC + 0.5   # the front doorway's half width and top, inside, with 0.5 to spare (drawn round
+                                                         # the old 1.3 Solitude door; the dragon door's stone surround fills it, 2026-11-19)
 FAN_IN = os.environ.get("AG_FANLIGHT_IN", "1") == "1"     # (2026-11-14) the door's fanlight from inside; FAN_DZ: inside only, under the
 FAN_DZ = -11.0                                            # joists' ledge (the chosen one of the rendered options)
 def door_leaf(a, b, z, swing, name=None, right=False, **extra):
@@ -659,15 +660,18 @@ def shut_door(W, u0, u1, z0, z1, kind="archdoor"):
     quad_on(W, u0, z0, u1, z1, 1.0, *ATLAS[kind], kind=kind)
     door_head(W, u0, u1, z0, z1)
 
-def opening_frame(W, u0, u1, z0, z1, depth, key="wood", timbers=True, rev="stucco", both=False, near=True):
+def opening_frame(W, u0, u1, z0, z1, depth, key="wood", timbers=True, rev="stucco", both=False, near=True, back=None):
     """a doorway through a wall `depth` thick: its reveals, a lintel and two posts on the room side (timbers=False: the
-    reveals only, where the wall's own posts already frame it)"""
+    reveals only, where the wall's own posts already frame it). back: a face closing its far end, facing the room, in that
+    key (2026-11-19: a load door's doorway, its black card the leaves' size and the doorway 1 wider: the rim round the card
+    showed the void)"""
     o, r, n = W
     for ua in (u0, u1):                                           # the jambs, facing into the opening (until 2026-10-25
         p = [o + r * ua + UP * z0, o + r * ua + UP * z0 - n * depth, o + r * ua + UP * z1 - n * depth, o + r * ua + UP * z1]
         poly(rev, p if ua == u0 else p[::-1])                     # they faced into the wall: one-sided, one saw through them)
     p = [o + r * u0 + UP * z1, o + r * u0 + UP * z1 - n * depth, o + r * u1 + UP * z1 - n * depth, o + r * u1 + UP * z1]
     poly(rev, p)                                                  # its head, facing down (rev: stone through a stone wall, the tower's)
+    if back: poly(back, [o + r * u0 + UP * z0 - n * depth, o + r * u1 + UP * z0 - n * depth, o + r * u1 + UP * z1 - n * depth, o + r * u0 + UP * z1 - n * depth])
     if not timbers: return
     if near: door_head(W, u0, u1, z0, z1, key)                      # (near=False: the far face's alone, 2026-11-07)
     # (the test walk of 2026-11-06: many doorways were framed on one side only; a doorway's casing
@@ -1070,6 +1074,8 @@ for side, (W, L) in RW.items():                                              # s
         to_u = (lambda y_: y_ - YF) if side == "left" else (lambda y_: YB - y_)
         holes = [tuple(sorted((to_u(a_), to_u(b_)))) + (0, zt_) for a_, b_, zt_ in side_holes[side]]
         arched = [(side, a_, b_) in ARCHED for a_, b_, zt_ in side_holes[side]]
+    elif HEARTH and side == "front":                                        # (2026-11-19) the front door's doorway, the door set back in it
+        holes, arched = [(XG - FD_W / 2 - FD_GAP, XG + FD_W / 2 + FD_GAP, 0, FD_H + FD_GAP)], [None]
     else:
         holes, arched = [], []
     u0_, u1_ = (YB - TY0, L) if (TOWER3 and side == "right") else ((0, XG + TX0) if (TOWER3 and side == "back") else (0, L))
@@ -1077,13 +1083,16 @@ for side, (W, L) in RW.items():                                              # s
     if HEARTH and side == "back": u0_ = XG - TX0                             # solid: the walls stop at it)
     face("stone", W, u0_, u1_, 0, ZG - 18, holes)                            # (V: the tower's foot stands in its corner)
     for h, ar in zip(holes, arched or [False] * len(holes)):
-        if ar: arch_head(W, h[0], h[1], h[3], TS)                            # (W: stone arches, no timber posts in front)
+        if ar is None: opening_frame(W, h[0], h[1], 0, h[3], FD_NICHE, timbers=False, rev="stone", back="stone")   # (its stone frame: below)
+        elif ar: arch_head(W, h[0], h[1], h[3], TS)                          # (W: stone arches, no timber posts in front)
         else: opening_frame(W, h[0], h[1], 0, h[3], TS, both=True)
     if side in ("left", "right"):                                            # a stone threshold through each opening
         for a_, b_, zt_ in side_holes[side]:
             box("floor", ((-XG - TS, a_, -12) if side == "left" else (XG, a_, -12)), ((-XG, b_, 0) if side == "left" else (XG + TS, b_, 0)))
         PLAN += [{"t": "opening", "level": 0, "x": (-1 if side == "left" else 1) * (XG + TS / 2), "y": [a_, b_], "z": [0, zt_]}
                  for a_, b_, zt_ in side_holes[side]]
+    elif HEARTH and side == "front":                                        # (2026-11-19) and through the front doorway, under the
+        box("floor", (-FD_W / 2 - FD_GAP, YF - FD_NICHE, -12), (FD_W / 2 + FD_GAP, YF, 0))   # door's leaves, to its black card and on
 XB_ = TX0 if TOWER3 else XG                     # V: the hall's back wall and its ledge stop at the tower's foot
 ZL_ = ZG - 19 if HEARTH else ZG - 18           # (W: the ledges' tops 1 under the floors over them, out of their plane)
 # the ledge where the jetty steps out. Each run stops at the next one's face, not on it (2026-10-27, coplanar_check on
@@ -1540,7 +1549,8 @@ if HEARTH:
                 ("AGHallSpotHearth", "XMarkerHeading", (-120, 680, 0), 0),         # the hearth's side of the hall (~300)
                 ("AGHallSpotTavern", "XMarkerHeading", (-720, 616, 0), 0),         # the tavern's aisle beside its long tables (~450; between
                                                                                     # them until 2026-11-12, where the re-laid tables now stand)
-                ("AGHallSpotCardTable", "XMarkerHeading", (-571, 320, 0), 180),    # by the round table under the window (~120)
+                # (AGHallSpotCardTable dropped 2026-11-20: its round table and chairs were retired in the 2026-11-12 tavern
+                # re-lay, so the residents who used it stood at a disabled table; their evening is in the tavern now)
                 ("AGHallSpotCommonRoom", "XMarkerHeading", (916, 520, ZG), 180),   # the first floor's common room (~250)
                 ("AGHallSpotAtticTable", "XMarkerHeading", (590, 480, T1 + 14), 270),   # by the attic's table (~250)
                 ("AGHallSpotGallery", "XMarkerHeading", (-300, 520, ZG), 90)]      # the left gallery, at its rail (~250)
@@ -2543,7 +2553,7 @@ if TOWER_STAIR:
         STAFF_DOOR = (900, 1000)
         walls_ = [((Vector((LB[2], LB[1], 0)), Vector((-1, 0, 0)), Vector((0, 1, 0))), LB[2] - LB[0], [(LB[2] - STAFF_DOOR[1], LB[2] - STAFF_DOOR[0], ZG, ZG + 202)]),
                   ((Vector((LB[2], LB[3], 0)), Vector((0, -1, 0)), Vector((-1, 0, 0))), LB[3] - LB[1], []),
-                  ((Vector((TX1, LB[3], 0)), Vector((1, 0, 0)), Vector((0, -1, 0))), LB[2] - TX1, [(REAR_X - 100 - TX1, REAR_X + 100 - TX1, ZG, ZG + 196)]),
+                  ((Vector((TX1, LB[3], 0)), Vector((1, 0, 0)), Vector((0, -1, 0))), LB[2] - TX1, [(REAR_X - BD_W / 2 - 9 - TX1, REAR_X + BD_W / 2 + 9 - TX1, ZG, ZG + BD_H + 21)]),
                   ((Vector((LB[0], LB[1], 0)), Vector((0, 1, 0)), Vector((1, 0, 0))), TY0 - LB[1], [(604 - LB[1], 724 - LB[1], ZG, ZG + 202)]),
                   ((Vector((LB[0], TY0, 0)), Vector((1, 0, 0)), Vector((0, -1, 0))), TX1 - LB[0],      # the tower's front (V: the
                    [(V_OPEN[0] - LB[0], V_OPEN[1] - LB[0], ZG, ZG + 202)] if TOWER3 else []),         # stair's opening)
@@ -2551,15 +2561,16 @@ if TOWER_STAIR:
                    [] if TOWER3 else [(LOBBY_DOOR[0] - TY0, LOBBY_DOOR[1] - TY0, ZG, ZG + 202)])]
         R5D = (786, 882)                                       # W: room 5's door, off the lobby (2026-10-26); in its back   # (the trim walk of 2026-11-07: 10 toward the front, its frame clear of the back door's in the corner and its lintel short of the back wall)
                                                                # corner since 2026-11-06, its post flush with the back wall
-        if HEARTH:   # W: the patio door shut, on a whole wall (the first walk: holes into the void); the staff door open into the
-                     # staff quarters' common room since they were built (2026-10-26), and room 5's door in the lobby's right wall
-            walls_[2] = walls_[2][:2] + ([],)
-            walls_[1] = walls_[1][:2] + ([(LB[3] - R5D[1], LB[3] - R5D[0], ZG, ZG + DOOR_H)],)
         PD_U = REAR_X - TX1                                    # W: the back door's middle along the lobby's back wall
-        shut_ = {2: [(PD_U - 91.5, PD_U + 91.5, ZG, ZG + 175.5)]} if HEARTH else {}
+        if HEARTH:   # W: the patio door's doorway (shut on a whole wall from the first walk, holes into the void, until 2026-11-19:
+                     # the real load door stands set back in it, as the front's, its leaves and black card filling it); the staff
+                     # door open into the staff quarters' common room since they were built (2026-10-26), and room 5's door in
+                     # the lobby's right wall
+            walls_[2] = walls_[2][:2] + ([(PD_U - BD_W / 2 - FD_GAP, PD_U + BD_W / 2 + FD_GAP, ZG, ZG + BD_H + FD_GAP)],)
+            walls_[1] = walls_[1][:2] + ([(LB[3] - R5D[1], LB[3] - R5D[0], ZG, ZG + DOOR_H)],)
         for k_, (W, L, hs) in enumerate(walls_):
             face("stucco", W, 0, L, ZG, T1, hs)
-            for zz in (ZG + 12, T1 - 12): wall_rail(W, 0, L, zz, list(hs) + shut_.get(k_, []), w=22)
+            for zz in (ZG + 12, T1 - 12): wall_rail(W, 0, L, zz, list(hs), w=22)
             if HEARTH and k_ in (0, 1):                        # their reveals through to the quarters' side (12)
                 for h in hs: opening_frame(W, h[0], h[1], h[2], h[3], 12)   # (their far sides framed by the quarters' own walls: both=False)
         if HEARTH:   # W: the gallery door's threshold through the hall's wall, on the wing's ceiling (a 4 deep pit until 2026-10-25)
@@ -2569,11 +2580,19 @@ if TOWER_STAIR:
                      # door stands, under a timber frame as the front door's; it takes one out in front of the outside one
                      # (Hall2.cs: AGHall2PatioDoorOut), and one coming in by the outside one lands 90 before it, facing the lobby
             WPD = walls_[2][0]
-            piece("meshes/architecture/solitude/doors/sdoubledoorint01.nif", "AGHall2PatioDoorOut", (REAR_X, LB[3] - 2, ZG), 0, 1.0)
-            for sx_ in (-1, 1): wall_beam(WPD, (PD_U + sx_ * 101.5, ZG), (PD_U + sx_ * 101.5, ZG + 205), w=21, deep=12)
-            wall_beam(WPD, (PD_U - 112, ZG + 190), (PD_U + 112, ZG + 190), w=30, deep=14)
+            # (2026-11-19) the dragon door, as the front; its frame round it as round the old door: posts 10.5 out from its edges,
+            # the lintel 15 over its head
+            # (2026-11-19) a real load door (plans/DOORS.md): its inside half, paired with the patio's; one coming in lands 90 before it
+            # (its face FD_SET back in its doorway)
+            piece(FD_MESH, "WRDragonDoor01", (REAR_X, LB[3] + FD_SET + BD_FRONT, ZG + BD_Z0), 0 + FD_TURN, BD_S, name="AGHall2PatioDoorIn", role="patio_in", pair="patio_out",
+                  arrive=(REAR_X, LB[3] - 90, ZG), arrive_yaw=180)
+            # its doorway through the wall, FD_NICHE deep as the front's, lined in wood (the wing's timber), a threshold under it
+            opening_frame(WPD, PD_U - BD_W / 2 - FD_GAP, PD_U + BD_W / 2 + FD_GAP, ZG, ZG + BD_H + FD_GAP, FD_NICHE, timbers=False, rev="wood", back="wood")
+            box("planks", (REAR_X - BD_W / 2 - FD_GAP, LB[3], ZG - 4), (REAR_X + BD_W / 2 + FD_GAP, LB[3] + FD_NICHE, ZG))
+            for sx_ in (-1, 1): wall_beam(WPD, (PD_U + sx_ * (BD_W / 2 + FD_GAP + 10.5), ZG), (PD_U + sx_ * (BD_W / 2 + FD_GAP + 10.5), ZG + BD_H + FD_GAP + 30), w=21, deep=12)
+            wall_beam(WPD, (PD_U - BD_W / 2 - FD_GAP - 21, ZG + BD_H + FD_GAP + 15), (PD_U + BD_W / 2 + FD_GAP + 21, ZG + BD_H + FD_GAP + 15), w=30, deep=14)
             PATIO_LAND = ((REAR_X, LB[3] - 90, ZG), 180)            # (hall frame, the yaw facing -y)
-            PLAN.append({"t": "frame", "level": 1, "a": [REAR_X - 112, LB[3]], "b": [REAR_X + 112, LB[3]]})
+            PLAN.append({"t": "frame", "level": 1, "a": [REAR_X - BD_W / 2 - FD_GAP - 21, LB[3]], "b": [REAR_X + BD_W / 2 + FD_GAP + 21, LB[3]]})
         else:
             quad_on(walls_[2][0], REAR_X - 100 - TX1, ZG, REAR_X + 100 - TX1, ZG + 196, 1.0, *ATLAS["archdoor"], kind="archdoor")   # the patio door
             quad_on(walls_[0][0], LB[2] - STAFF_DOOR[1], ZG, LB[2] - STAFF_DOOR[0], ZG + 202, 1.0, *ATLAS["archdoor"], kind="archdoor")
@@ -3262,6 +3281,11 @@ if HEARTH:
     # was on a counter 74 tall, 4 under vanilla's; it is 78 since)
     MARKERS += [(n_, "CounterBarLeanMarker", (CT[0] + 32 * CS_ * 2 + 22, y_, 0), 270)
                 for n_, y_ in (("AGHallClerkDayLeanMarker", CLERK_Y["Day"]), ("AGHallClerkEveLeanMarker", CLERK_Y["Eve"]))]
+    # (the NPC session's request, 2026-11-20, the visiting adventurers; spots A and B on the navmesh plan) a customer's spot
+    # facing each clerk across the counter: the same marker, the same 22 out from the top's edge on the public side, facing
+    # the counter. The day spot is where the party board's second reading spot stood (it was dropped for it)
+    MARKERS += [(n_, "CounterBarLeanMarker", (CT[0] - 22, y_, 0), 90)
+                for n_, y_ in (("AGHallVisitorCounterDayLean", CLERK_Y["Day"]), ("AGHallVisitorCounterEveLean", CLERK_Y["Eve"]))]
     # the other staff's spots (the NPC session's request, 2026-10-26; the marker faces its local +y, as the clerks'): the
     # guild master behind the office desk facing the door, the assistant at the library's case run, the cook at the
     # kitchen's work line, the server in the tavern by the kitchen arch
@@ -3333,10 +3357,11 @@ if HEARTH:
     for ed_ in ("Slip", "Strike"):
         piece(f"meshes/adventurersguild/leaderboard/agleader{ed_.lower()}.nif", "AGHall2Leader" + ed_, (728, 210.2, 100), 180)
     # (2026-11-04: Merila updating the board, others reading it; RENOWN_PLAN F) vanilla's idle markers square before it, the bench moved
-    # out from under it: Merila's ledger in the middle, a reader to each side turned in toward it (each faces its local +y)
+    # out from under it: Merila's ledger in the middle, a reader to its side turned in toward it (each faces its local +y)
+    # (2026-11-20: the second reader's spot, at (780, 272), dropped: one reader at a time is enough, and the counter's day
+    # customer spot stands there now)
     MARKERS += [("AGHallLeaderBoardWriteMarker", "WritingLedgerIdleMarker", (728, 262, 0), 180),
-                ("AGHallLeaderBoardReadMarker1", "DBExamineIdleMarker", (676, 272, 0), 160),
-                ("AGHallLeaderBoardReadMarker2", "StudyMarker", (780, 272, 0), 200)]
+                ("AGHallLeaderBoardReadMarker1", "DBExamineIdleMarker", (676, 272, 0), 160)]
     # the backroom: the desk under the front window (since the hall2ak review, 2026-10-27: moved for more room coming in
     # through the doorway: it stood on the back wall, across the way in; the back
     # wall stays clear). Since the hall2bd walk (2026-10-28: a shelf blocked the window and stood empty, and nothing in the
@@ -3403,12 +3428,17 @@ if HEARTH:
                                                                            # raised, at 606 its horns met the first, the clip check)
         NEW_LIGHTS.append((432, 640, 330, 0.9e6, (1.0, 0.75, 0.5), "candle"))   # the board's light, from above (a chandelier there
                                                                            # hung between the board and its readers)
-        # the counter: a clerk's writing things at each clerk's spot, a candlestick between them (as the Arcanaeum's counter)
-        for y_ in (250, 460): writing(872, y_ - 18, CTOP + 0.2)
-        ware("meshes/clutter/silver/silvercandlestick02.nif", "SilverCandleStick02", (880, 355, CTOP + 0.2), 90)
-        # (the lived-in pass, 2026-11-17) the cards of members found dead, which the counter takes in, kept in a locked box on the
-        # clerks' side between the day clerk and the candlestick (empty: a card in it could be taken and handed in again)
-        piece("meshes/clutter/common/strongbox01.nif", "AGHall2CardBox", (878, 320, CTOP + 0.2), 266, owner="guild", lock="Expert")   # (as the back counter's)
+        # the counter: a clerk's writing things for each clerk, a candlestick between them (as the Arcanaeum's counter)
+        # (2026-11-20: talking to a clerk across the counter brought up her things' take prompts) each clerk's things on the
+        # counter's end beyond her, all at least 40 to her side: the roll and the quill along the counter's depth, the inkwell
+        # nearest her on her side of the top; the evening clerk's past the journal and the ledger, at the pen wall
+        for yr_, yq_, yw_ in ((213.5, 222, 237), (564, 555.5, 541)):
+            ware("meshes/clutter/quest/tgparchment01.nif", "PaperRoll", (864, yr_, CTOP + 0.2 + 3), 0)
+            ware("meshes/clutter/common/quill01.nif", "Quill01", (874, yq_, CTOP + 0.2 + QUILL_LIE_Z), 98, rx=90)
+            ware("meshes/clutter/common/inkwell01.nif", "Inkwell01", (884, yw_, CTOP + 0.2), 0)
+        ware("meshes/clutter/silver/silvercandlestick02.nif", "SilverCandleStick02", (880, sum(CLERK_Y.values()) / 2, CTOP + 0.2), 90)   # (centred between the clerks, 2026-11-20)
+        # (nothing else on the counter: 2026-11-20, a strongbox placed between the day clerk and the candlestick took the
+        # crosshair from the clerk across the counter, and was removed)
         # the back counter (its top x 992..1054): the business ledger, its strongbox and a purse,
         # as Windhelm's offices keep them
         piece("meshes/clutter/quest/tgrbusinessledger.nif", "TGRFOBusinessLedger", (1007, 522, 78 + 3.2), 90)
@@ -3472,11 +3502,13 @@ if HEARTH:
         standing(C_[4], T_[2], 5)
         books(1041, 400, 256.3, ("BookLarge", "Book03"))               # on the top board
         ware("meshes/clutter/quest/tgparchment01.nif", "PaperRoll", (1040, 522, 256.3 + 3), 92)
-        # the public counter (its top CTOP, the clerks' writing things at 232 and 442, the candelabra at 355): a pile of
-        # notices for the board, a ledger, a journal; on the back counter's free top a stack of letters
+        # the public counter (its top CTOP, the clerks' writing things at its two ends, y 210..240 and 537..567, the candelabra
+        # at 359.5, between the clerks): a pile of notices for the board, a ledger, a journal; on the back counter's free top a stack of letters
+        # (2026-11-20: the journal and the ledger next to the evening clerk, her loose things on past them at the counter's end;
+        # the notices, the journal and the ledger are baked into the services' clutter, so they show no prompt)
         notes(866, 298, CTOP + 0.1, 4, 95)
-        piece("meshes/clutter/books/book02lowpoly02.nif", "AGHall2BookLarge", (874, 532, CTOP + 0.1 + 3), 82, exact=True, bake="services")
-        piece("meshes/clutter/books/journallowpoly01.nif", "AGHall2Journal", (866, 500, CTOP + 0.1 + 1), 70, exact=True, bake="services")
+        piece("meshes/clutter/books/book02lowpoly02.nif", "AGHall2BookLarge", (874, 514, CTOP + 0.1 + 3), 82, exact=True, bake="services")
+        piece("meshes/clutter/books/journallowpoly01.nif", "AGHall2Journal", (866, 488, CTOP + 0.1 + 1), 70, exact=True, bake="services")
         notes(1008, 400, 78.2, 3, 0)
         # the back counter's own shelves under its top, open to the room (BarStraight01's: at 16, x 997..1049, and at 55,
         # x 997..1032; 2026-10-27: the bottom shelf looked empty and wanted a small box or container, the shelf above
@@ -4115,7 +4147,10 @@ for op in OPENINGS:
             yc_ = sum(c_[1] for c_ in op["c"]) / 4; dy_ = STAFF_WIN.get(round(yc_), yc_) - yc_
             window_inside(dict(op, c=[[c_[0], c_[1] + dy_, c_[2]] for c_ in op["c"]]) if abs(dy_) > 0.01 else op, 1452)
 
-PLACE = [("meshes/architecture/solitude/doors/sdoubledoorint01.nif", (0, YF + 2, 0), 180, DSC)]
+# (set back FD_SET in its doorway, behind its stone frame) a real load door (plans/DOORS.md): its inside half, paired with the
+# outside's; one coming in lands 70 before it, facing into the great hall
+PLACE = [(FD_MESH, (0, YF - FD_SET - FD_FRONT, FD_Z0), 180 + FD_TURN, FD_S,
+          dict(ed="WRDragonDoor01", name="AGHall2FrontDoorIn", role="front_in", pair="front_out", arrive=(0, YF + 70, 0), arrive_yaw=0))]
 if HEARTH:   # W: the front doors' frame inside (after the hall2t walk, 2026-10-26): two
              # posts and a lintel, clear of the doors' leaves (vanilla's 182 x 175, here 1.3: 237 x 228)
     WFr = RW["front"][0]
@@ -4128,13 +4163,17 @@ if HEARTH:   # W: the front doors' frame inside (after the hall2t walk, 2026-10-
     # not look right and came off: the posts stop at the lintel's top again and the rail is gone; the fanlight sits in the plaster
     LH_ = 30 + FAN_DZ                                          # the lintel's height, under the fanlight
     FZ_ = [min(p_[2] for p_ in op_["c"]) for op_ in OPENINGS if op_["kind"] == "fan"] if FAN_IN else []
-    for sx in (-1, 1): wall_beam(WFr, (XG - sx * (DOOR_HW + 10.5), 0), (XG - sx * (DOOR_HW + 10.5), DOOR_TOP + LH_), w=21, deep=12)
-    wall_beam(WFr, (XG - DOOR_HW - 21, DOOR_TOP + LH_ / 2), (XG + DOOR_HW + 21, DOOR_TOP + LH_ / 2), w=LH_, deep=14)
+    # (2026-11-19: stone, not the timber frame, matching the outside) a stone surround after the outside's: jambs 20 wide, 5 proud; a heavier head, 32 tall and 7 proud, run 6 past the
+    # jambs each end as the outside lintel runs past its pilasters
+    IJ_, IJD_, IH_, IHD_, IHX_ = 20.0, 5.0, 32.0, 7.0, 6.0
+    XO_ = FD_W / 2 + FD_GAP                                # the doorway's half width (1 round the door, as outside)
+    for sx in (-1, 1): wall_beam(WFr, (XG - sx * (XO_ + IJ_ / 2), 0), (XG - sx * (XO_ + IJ_ / 2), FD_H + FD_GAP), w=IJ_, deep=IJD_, key="stone")
+    wall_beam(WFr, (XG - XO_ - IJ_ - IHX_, FD_H + FD_GAP + IH_ / 2), (XG + XO_ + IJ_ + IHX_, FD_H + FD_GAP + IH_ / 2), w=IH_, deep=IHD_, key="stone")
     if FZ_:
         fop_ = next(op_ for op_ in OPENINGS if op_["kind"] == "fan")
         fz0_, fz1_ = min(p_[2] for p_ in fop_["c"]) + FAN_DZ, max(p_[2] for p_ in fop_["c"]) + FAN_DZ   # its frame's foot and crown, inside
         print("FANLIGHT inside", round(fz0_, 1), round(fz1_, 1), "lintel top", round(DOOR_TOP + LH_, 1), "gap", round(fz0_ - (DOOR_TOP + LH_), 1))
-    PLAN.append({"t": "frame", "level": 0, "a": [-DOOR_HW - 21, YF], "b": [DOOR_HW + 21, YF]})
+    PLAN.append({"t": "frame", "level": 0, "a": [-FD_W / 2 - 26, YF], "b": [FD_W / 2 + 26, YF]})
 if HEARTH:   # W: the hearth's fire (vanilla FireplaceWood01Burning); the tower's: its sconces and its ladder (a load door, with
              # where one arriving through it stands: role, arrive). (The dragon's skull on the hood went in the fit-out,
              # 2026-10-26: the shield rack on the breast took its place, with the hearth above)

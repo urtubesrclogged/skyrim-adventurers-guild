@@ -57,7 +57,7 @@ namespace AG::GuildBoard
 			nlohmann::json data;
 			data["registered"] = Guild::Registered();
 			data["regHallOnly"] = GuildHall::OnlyAtHall(GuildHall::Only::kRegistration);  // who signs the unregistered up: the hall alone, or the inns too
-			data["letter"] = Guild::Registered() ? LetterStr(Guild::Rank()) : std::string("-");
+			data["letter"] = !Guild::Registered() ? std::string("-") : Guild::IsHero() ? std::string("SS") : LetterStr(Guild::Rank());   // a Hero of the Guild: SS, as the card
 			GuildHall::CounterData(data);
 			data["notices"] = NoticeWatch::Active() ? NoticeWatch::Postings() : nlohmann::json(nullptr);
 			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() } };
@@ -76,11 +76,14 @@ namespace AG::GuildBoard
 					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
 					return;
 				}
-				if (arg == "newbounty") {  // "A new bounty?", as at the hall counter: Papyrus answers later
-					BountyWatch::NewBounty([](const std::string& a_msg) {
-						SKSE::log::debug("GuildBoard: action 'newbounty' -> '{}'", a_msg);
-						Refresh();
-						Status(a_msg);
+				if (arg.starts_with("newbounty:")) {  // a bounty requested from a hold's Jarl
+					const auto city = arg.substr(10);
+					// The Jarl answers through the Story Manager, which runs only while the game does, and the board pauses
+					// it: the board closes and the answer comes on the HUD, as at the counter.
+					Close();
+					BountyWatch::NewBounty(city, GuildHall::HoldNameOfCity(city), [](const std::string& a_msg) {
+						SKSE::log::info("GuildBoard: bounty request -> '{}'", a_msg);
+						if (!a_msg.empty()) RE::SendHUDMessage::ShowHUDMessage(a_msg.c_str());
 					});
 					return;
 				}

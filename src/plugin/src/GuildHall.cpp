@@ -37,6 +37,8 @@ namespace AG::GuildHall
 		// npcgen's "Promotion trials" section makes them first, in this order): the global that conditions their dialogue,
 		// the five quests (D ... S) and the five creatures' actor bases
 		constexpr RE::FormID kTrialGlobal = 0x9800, kTrialQuests = 0x9802, kTrialCreatures = 0x9807;
+		constexpr RE::FormID kSteadyHandsQuest = 0x9AC0;   // Nessa's Steady Hands (npcgen, her block's first record)
+		constexpr RE::FormID kGuildSecretsQuest = 0x9C00;  // Guild Secrets, AGHallGuildSecretsQuest (npcgen, its block's first record)
 		constexpr std::string_view          kBusinessTopic = "AGHallClerkTopicBusiness";
 
 		template <class T>
@@ -179,6 +181,31 @@ namespace AG::GuildHall
 		return ok;
 	}
 
+	void SteadyHandsHit(RE::Actor* a_attacker, RE::TESObjectREFR* a_target, RE::FormID a_source)
+	{
+		static bool s_called = false;   // once per session; the quest's script also says it only once
+		if (s_called || !a_attacker || !a_target) return;
+		auto* q = HallForm<RE::TESQuest>(kSteadyHandsQuest);
+		if (!q || !q->IsEnabled() || q->IsStopping()) return;
+		const auto stage = q->GetCurrentStageID();
+		if (stage < 10 || stage >= 30) return;
+		auto* nessa = q->GetAliasedRef(0).get().get();
+		if (!nessa || nessa != a_attacker) return;
+		auto* target = a_target->As<RE::Actor>();
+		auto* weapon = RE::TESForm::LookupByID<RE::TESObjectWEAP>(a_source);
+		if (!target || target->IsDead() || !weapon || !weapon->IsBow()) return;
+		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm) return;
+		const auto handle = vm->GetObjectHandlePolicy()->GetHandleForObject(static_cast<RE::VMTypeID>(RE::TESQuest::FORMTYPE), q);
+		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+		auto* args = RE::MakeFunctionArguments();
+		s_called = vm->DispatchMethodCall(handle, "AGHallSteadyHandsQuestScript", "FirstHit", args, cb);
+		delete args;
+		SKSE::log::info("GuildHall: Nessa's first hit in Steady Hands{}", s_called ? "" : " - not called");
+	}
+
+	RE::TESQuest* GuildSecretsQuest() { return HallForm<RE::TESQuest>(kGuildSecretsQuest); }
+
 	bool Allows(Only a_what, const std::string& a_branch) { return IsBranch(a_branch) || !OnlyAtHall(a_what); }
 
 	std::string AtHallNote() { return Loc::T("$AG_UI_AtGuildHall", "At the Guild Hall"); }
@@ -273,8 +300,27 @@ namespace AG::GuildHall
 			bounties.push_back(std::move(b));
 		}
 		a_data["bounties"] = std::move(bounties);
-		// "A new bounty?": a bounty for a hold with none, its target unseen until it is taken
-		a_data["newBounty"] = BountyWatch::NewBountyPossible();
+		BountyRequests(a_data, {});  // every hold with none running may be asked for one
+	}
+
+	void BountyRequests(nlohmann::json& a_data, const std::string& a_onlyCity)
+	{
+		auto rows = nlohmann::json::array();
+		for (const auto& city : BountyWatch::RequestCities()) {
+			if (!a_onlyCity.empty() && city != a_onlyCity) continue;
+			if (const auto* h = HoldByCity(city)) rows.push_back({ { "city", city }, { "hold", h->key }, { "holdName", HoldName(*h) } });
+		}
+		a_data["requests"] = std::move(rows);
+		// the reason only where a bounty could be requested at all (Solstheim posts none)
+		const auto* only = a_onlyCity.empty() ? nullptr : HoldByCity(a_onlyCity);
+		if (BountyWatch::AllKindsHeld() && (a_onlyCity.empty() || (only && std::string_view(only->key) != "Solstheim")))
+			a_data["requestWhy"] = Loc::T("$AG_Bounty_AllKinds", "You already have a bounty of every kind the Jarls post. Collect one before you request another.");
+	}
+
+	std::string HoldNameOfCity(const std::string& a_city)
+	{
+		const auto* h = HoldByCity(a_city);
+		return h ? HoldName(*h) : a_city;
 	}
 
 	void NameHold(nlohmann::json& a_row)
@@ -497,6 +543,27 @@ namespace AG::GuildHall
 			++n;
 		}
 		SKSE::log::info("GuildHall: Helios loaded: {} of the hall's cells follow the sky ({})", n, region->GetFormEditorID());
+	}
+
+	// The basement's acoustic space is the hall plugin's own copy of vanilla's stone cellar space (IntRoomStoneMediumAcousticSpace)
+	// with no sound region, so no weather mod's rain reaches the cellar. Its reverb and ambient loop are taken from vanilla's
+	// space as the load order leaves it, so a reverb mod's cellar sound (Reverb Interior Sounds Expansion) applies here too.
+	void BasementAcoustics()
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto* cell = dh ? HallCell(dh, kBasementCell) : nullptr;
+		auto* stone = dh ? dh->LookupForm<RE::BGSAcousticSpace>(0x0C5B6D, "Skyrim.esm") : nullptr;
+		if (!cell || !stone) return;
+		auto* x = cell->extraList.GetByType<RE::ExtraCellAcousticSpace>();
+		auto* ours = x ? x->space : nullptr;
+		if (!ours || ours == stone) {
+			SKSE::log::warn("GuildHall: the basement has no acoustic space of its own ({:08X}): its sound stays as the plugin set it", ours ? ours->GetFormID() : 0);
+			return;
+		}
+		ours->reverbType = stone->reverbType;
+		ours->loopingSound = stone->loopingSound;
+		ours->soundRegion = nullptr;
+		SKSE::log::info("GuildHall: the basement's acoustic space takes vanilla's stone cellar reverb ({:08X}), no sound region", stone->reverbType ? stone->reverbType->GetFormID() : 0);
 	}
 
 	namespace

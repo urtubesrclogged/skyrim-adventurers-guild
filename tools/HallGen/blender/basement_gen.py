@@ -23,6 +23,38 @@ def bplace(rel, ed, pos, yaw, scale=1.0, **extra):
 def bfloor(x0, y0, x1, y1, z): box("floor", (x0, y0, z - 12), (x1, y1, z))
 
 
+def bslab_xz(key, pts, y0, y1, sides=None):
+    """a slab across y (y0 < y1) from a convex outline in x-z (counter-clockwise, x right, z up): its two faces, and the sides
+    whose edge index is in `sides` (all when None), wound outward"""
+    for y_, o_ in ((y0, pts), (y1, pts[::-1])):
+        poly(key, [Vector((x_, y_, z_)) for x_, z_ in o_])
+    for i_ in range(len(pts)):
+        if sides is not None and i_ not in sides: continue
+        (ax_, az_), (bx_, bz_) = pts[i_], pts[(i_ + 1) % len(pts)]
+        poly(key, [Vector((ax_, y0, az_)), Vector((ax_, y1, az_)), Vector((bx_, y1, bz_)), Vector((bx_, y0, bz_))])
+
+
+def bstep(x0, y0, x1, y1, z, rise=16.0):
+    """a tread or the floor at a stair's head: one riser thick, so its face closes the riser down to the next tread (a 12 floor left
+    a 4 slit under each riser on to the void)"""
+    box("floor", (x0, y0, z - rise), (x1, y1, z))
+
+
+def bflight3(x0, x1):
+    """the three steps down from the hallway's floor (its edge, HY0) to F1, toward -y: the first tread the doorway's floor through the wall,
+    colliding; the two below drawn only, and their collision one ramp through the nosings from the first riser to the floor, with its
+    two sides (the flight stands free in the room), as vanilla's stairs collide (the in-game walk of 2026-11-19: tread boxes bumped
+    the player over every riser)"""
+    for k in range(3):
+        y1 = HY0 - k * B_TREAD
+        if k == 0: box("stone", (x0, y1 - B_TREAD, F1), (x1, y1, F0))
+        else: drawn_only(box, "stone", (x0, y1 - B_TREAD, F1), (x1, y1, F0 - k * B_RISE))
+    ya, yb = HY0 - B_TREAD, HY0 - 4 * B_TREAD
+    coll_only([(x0, ya, F0), (x0, yb, F1), (x1, yb, F1), (x1, ya, F0)])                       # (wound up: its normal +z)
+    for tri in ([(x0, ya, F0), (x0, ya, F1), (x0, yb, F1)], [(x1, ya, F0), (x1, yb, F1), (x1, ya, F1)]):   # (wound out: -x, +x)
+        COLL_ONLY.setdefault(PART, []).append(tri); COLL_ONLY_KEY.setdefault(PART, []).append("stone")
+
+
 def bwall(axis, at, a0, a1, z0, z1, gaps=(), finish="stone", th=B_T):
     """a wall centred on the line (axis "x": its plane x = at, running along y; "y": along x), th thick, with doorways
     (a, b, head over z0); stone (the upstairs wall did not suit the basement: the plaster over the hall's panelled base
@@ -99,12 +131,26 @@ if NEWEL and os.environ.get("AG_BASEMENT", "1") == "1":
     PART = "basement"
     F0, F1, CEIL, T = B_F0, B_F1, B_CEIL, B_T
     HY0, HY1 = B_HY0, B_HY1
+    # the secret door's opening (below, at the door): its doorway, 0.5 wider each side than the unit's (48.3), over its leaf (181)
+    SD_W, SD_H = 48.8, 182.0
     # ---------------------------------------------------------------- floors and the timber ceilings
     bfloor(-1100, HY0, 256, HY1, F0); btimber(-1100, HY0, 256, HY1)          # the main hallway
     bfloor(0, HY1, 256, 1060, F0); btimber(0, HY1, 256, 1060)                # the gaoler's post
     bfloor(B_CX0, 200, -1100, 940, F0)                                        # the cellar
     bfloor(-266, HY1, 0, HY1 + 320, F0)                                       # the prison cell
-    bfloor(-760, HY1, -420, 1260, F0)                                         # the secret room
+    # the secret room (Hero quest, 2026-11-18, plans/HERO_QUEST.md): a landing inside its door, twelve steps down, the room run back
+    # to the gate's wall (SR_Y1). Its floor is SR_DROP down, so the barrow's big hall beyond the gate (434 tall, Vahlok's Tomb's run
+    # from the gate's floor) stays under the basement's ceiling: its ceiling at -14
+    SR_Y1, SR_DROP, SR_LAND, SR_STEPS = 1772.0, 192.0, 140.0, 12
+    bstep(-760, HY1, -420, HY1 + T + SR_LAND, F0)
+    # (the in-game walk of 2026-11-19: each tread colliding as its box, the player bumped over every riser going up; followers walk
+    # the navmesh) the treads drawn only, and under them one ramp through their nosings, from the landing's edge to the room's
+    # floor, as vanilla's stairs and the tower stair collide
+    for i_ in range(SR_STEPS):
+        drawn_only(bstep, -760, HY1 + T + SR_LAND + 32 * i_, -420, HY1 + T + SR_LAND + 32 * (i_ + 1), F0 - 16 * (i_ + 1))
+    coll_only([(-760, HY1 + T + SR_LAND, F0), (-420, HY1 + T + SR_LAND, F0), (-420, HY1 + T + SR_LAND + 32 * SR_STEPS, F0 - 16 * SR_STEPS),
+               (-760, HY1 + T + SR_LAND + 32 * SR_STEPS, F0 - 16 * SR_STEPS)])
+    bfloor(-760, HY1 + T + SR_LAND + 32 * SR_STEPS, -420, SR_Y1 + T / 2 - 64, F0 - SR_DROP)   # (to the gate wall's room face)
     bfloor(-412, 318, -280, HY0, F1)                                          # the steps' strip, at its foot
     bfloor(-280, 51, 336, 759, F1); bfloor(336, 215, 1400, 759, F1)          # the training room
     btimber(-412, 51, 336, HY0 - T)
@@ -113,7 +159,7 @@ if NEWEL and os.environ.get("AG_BASEMENT", "1") == "1":
     DH = 176                                                                  # (doorways 176 high under the 230 clear)
     # (the cell barred across its whole front, as the town jails' are: the kit's frame at 0.9 runs -266..-32 and is 230 tall,
     # wall to wall)
-    bwall("y", HY1 + T / 2, -1100, 256, F0, CEIL, gaps=[(-266, -32, 999), (-685, -495, 230), (0, 256, 999)])
+    bwall("y", HY1 + T / 2, -1100, 256, F0, CEIL, gaps=[(-266, -32, 999), (-590 - SD_W, -590 + SD_W, SD_H), (0, 256, 999)])
     bwall("y", HY0 - T / 2, -1100, 256, F1, CEIL, gaps=[(-902, -806, 176 + 48), (-412, -280, DH + 48)])
     bwall("x", -1100 - T / 2, HY0, HY1, F0, CEIL, gaps=[(812, 920, DH)], finish="stone")
     bwall("x", 256 + T / 2, HY0, 1060, F0, CEIL)
@@ -174,24 +220,175 @@ if NEWEL and os.environ.get("AG_BASEMENT", "1") == "1":
     bplace("meshes/clutter/dining set/basicwoodenplate01.nif", "BasicWoodenPlate01", (-168 + rcl_.uniform(-4, 4), 970, F0 + 0.15),
            rcl_.uniform(-30, 30), owner="guild", settled=True)
     # ---------------------------------------------------------------- the secret room: big, obvious and locked
-    bwall("x", -760 - T / 2, HY1 + T, 1260, F0, CEIL); bwall("x", -420 + T / 2, HY1 + T, 1260, F0, CEIL)
-    bwall("y", 1260 + T / 2, -760, -420, F0, CEIL, finish="stone")
-    bvault(-760, HY1 + T, -420, 1260, F0, "y")
+    # (2026-11-20, the pick of three mock-ups) the ward's pedestal in a round-headed niche in the west wall, not standing in
+    # the narrow floor at the stairs' foot: 112 wide, 48 deep from the wall's face, its arch springing 150 over the floor (NICHE)
+    NICHE = (1544.0, 1656.0, 48.0, 150.0)
+    NR_ = (NICHE[1] - NICHE[0]) / 2; NTOP_ = NICHE[3] + NR_ + 8          # (the arch's radius; the wall over it resumes 8 over its crown)
+    bwall("x", -760 - T / 2, HY1 + T, SR_Y1, F0 - SR_DROP, CEIL, gaps=((NICHE[0], NICHE[1], NTOP_),))
+    bwall("x", -420 + T / 2, HY1 + T, SR_Y1, F0 - SR_DROP, CEIL)
+    # the back wall holds the gate: vanilla's Nordic portcullis in its stone frame (NorHallExSmPortcullis01, 216 x 128 x 257, its
+    # gate the NorPortcullis activator, as vanilla pairs them), straddling the wall; opened by vanilla's pull chain beside it, the
+    # gate's activate parent (Saarthal's and Blind Cliff Cave's wiring)
+    SR_FL = F0 - SR_DROP
+    # the frame is a short arched passage with the gate's chamber in its middle (216 wide there, 128 deep) and no outer faces: vanilla
+    # butts its hall pieces against its two mouths. So the gate wall is its full depth, flush with both mouths, and in the wall's
+    # outer 16 each side stone closes round the mouth's arch. GATE_MOUTH: the mouth's half-width in each 8 band from its floor (its
+    # mesh's edges at 48..64 from its middle, the band's widest). Per band a slab whose inner edge runs straight from that band's
+    # width to the next (stepped boxes showed their corners as teeth where the arch flattens: 15 to 30 wide a step)
+    GT_, GM_IN = 128.0, 0.1
+    GATE_MOUTH = (80.0, 79.6, 78.7, 78.3, 77.6, 77.9, 76.3, 75.7, 75.0, 75.4, 73.9, 73.3, 72.8, 72.8, 71.6, 70.9, 70.2, 70.2, 68.8, 68.3,
+                  67.8, 67.6, 66.6, 64.8, 61.7, 58.1, 46.8, 33.2, 0.0, 0.0, 0.0, 0.0, 0.0)
+    bwall("y", SR_Y1 + T / 2, -760, -420, SR_FL, CEIL, gaps=((-698, -482, 256),), finish="stone", th=GT_)
+    for i_ in range(32):
+        za_, zb_, wa_, wb_ = SR_FL + 8 * i_, SR_FL + 8 * (i_ + 1), GATE_MOUTH[i_], GATE_MOUTH[i_ + 1]
+        # (the in-game walk of 2026-11-19: the slabs' arch-side faces lay in the frame's own inside faces at the band's widest and
+        # fought them, pale jagged strips up both of the frame's inner sides. The slabs' faces stay flush with the frame's edge
+        # (set back 2 whole, they left a slit the eye saw past it), and each arch-side face is drawn alone, GM_IN behind the
+        # frame's inside face: it still closes the band where the frame is narrower than its widest, out of the frame's plane)
+        for y0_, y1_ in ((SR_Y1 + T / 2 - GT_ / 2, SR_Y1 + T / 2 - GT_ / 2 + 16), (SR_Y1 + T / 2 + GT_ / 2 - 16, SR_Y1 + T / 2 + GT_ / 2)):
+            if wa_ == 0:          # (over the arch's crown: one slab across)
+                bslab_xz("stone", [(-698.0, za_), (-482.0, za_), (-482.0, zb_), (-698.0, zb_)], y0_, y1_, sides=())
+                continue
+            # left of the mouth and right of it (their other edges meet the wall, the floor and the slabs over and under)
+            bslab_xz("stone", [(-698.0, za_), (-590.0 - wa_, za_), (-590.0 - wb_, zb_), (-698.0, zb_)], y0_, y1_, sides=())
+            bslab_xz("stone", [(-590.0 + wa_, za_), (-482.0, za_), (-482.0, zb_), (-590.0 + wb_, zb_)], y0_, y1_, sides=())
+            la_, lb_, ra_, rb_ = -590.0 - wa_ - GM_IN, -590.0 - wb_ - GM_IN, -590.0 + wa_ + GM_IN, -590.0 + wb_ + GM_IN
+            poly("stone", [Vector((la_, y0_, za_)), Vector((la_, y1_, za_)), Vector((lb_, y1_, zb_)), Vector((lb_, y0_, zb_))])   # (facing
+            poly("stone", [Vector((rb_, y0_, zb_)), Vector((rb_, y1_, zb_)), Vector((ra_, y1_, za_)), Vector((ra_, y0_, za_))])   # the arch)
+    bvault(-760, HY1 + T, -420, SR_Y1, F0, "y")
     # (vanilla's Imperial dungeon door, at 0.74 under the hallway's 244; locked, its key for the later quest). Its mesh is a
     # whole stone doorway, not a leaf: a wall section 256 x 310 x 37 with its sill and a 138-wide leaf, for the kit's 256
     # opening (the placement gate: hall2bi's opening, 120 wide, buried its stone 35 into the wall each side). The opening its
     # size at 0.74 (190 x 230), the unit in the wall's middle, its stone (6 over its origin) on the floor
+    # (2026-11-21: the player's followers walked through it locked. The basement is the guild's (AGHall2GuildFaction), and AG's DLL
+    # puts a registered player in it, so the door was the player's and a teammate opens what the leader owns: it is the guild
+    # master's, as his strongroom is, until he unlocks it)
     bplace("meshes/dungeons/imperial/door/impwooddoorsingle01.nif", "ImpDoorSingle01", (-590, HY1 + T / 2, F0 - 6 * 0.74), 0, 0.74,
-           name="AGHall2SecretDoor", lock="key")
-    # (gaps on each side of the door frame showed right into the unfinished room: Glorious
-    # Doors of Skyrim's mesh has vanilla's bounds but not its stone to the edges) the opening backed with stone behind the
+           name="AGHall2SecretDoor", lock="key", owner="gm")
+    # (gaps on each side of the door frame showed right into the unfinished room: the unit's stone is narrower under its lintel
+    # than its bounds, below) the opening backed with stone behind the
     # unit (its back 14 behind the wall's middle), the leaf's way (138 at 0.74) left clear, whatever door mesh an install has
-    for a_, b_ in ((-685, -641), (-539, -495)): box("stone", (a_, HY1 + T - 1.5, F0), (b_, HY1 + T + 0.5, F0 + 230))
-    box("stone", (-641, HY1 + T - 1.5, F0 + 190), (-539, HY1 + T + 0.5, F0 + 230))
-    bsconce(-590, 1260, F0 + 150, (0, -1), lamp=280)   # (hang_check.py: under 228 of ceiling nothing hangs clear of a head)
-    # (a single note in the secret room, reading that the room is still to be done: Hall2.cs's
-    # AGHall2SecretRoomNote, vanilla's note with that text; on the floor, a little off the room's middle)
-    bplace("meshes/clutter/books/note01.nif", "AGHall2SecretRoomNote", (-583, 1128, F0 + 0.3 + 0.15), 23, owner="guild", settled=True)
+    # (2026-11-22: a door set in this wall, with a stone frame) the door unit is an Imperial dungeon piece with its own wall
+    # section, T-shaped: its posts reach 104.4 from its middle under its lintel (77.3 here) and its lintel 128 (94.7), so the
+    # opening once cut for its lintel (190) showed a slot down each side. The wall's opening is its doorway (SD_W, SD_H), the
+    # unit's stone round it buried in the wall (the placement gate's WALL cut, accepted), and a frame of dressed stone (AGH2Dressed), 18 wide and 6 proud,
+    # runs up both sides and over the top, its inner edge 1.5 inside the opening's (no face shares a plane with the wall's).
+    # The leaf swings behind the unit's posts: nothing here is in its way
+    FI_ = SD_W - 1.5
+    box("dressed", (-590 - FI_ - 18, HY1 - 6, F0 - 0.5), (-590 - FI_, HY1 + 0.5, SD_H + F0 - 0.5 + 18))
+    box("dressed", (-590 + FI_, HY1 - 6, F0 - 0.5), (-590 + FI_ + 18, HY1 + 0.5, SD_H + F0 - 0.5 + 18))
+    box("dressed", (-590 - FI_, HY1 - 6, F0 + SD_H - 0.5), (-590 + FI_, HY1 + 0.5, F0 + SD_H - 0.5 + 18))
+    bplace("meshes/dungeons/nordic/bghalls/norhallexsmportcullis01.nif", "NorHallExSmPortcullis01", (-590, SR_Y1 + T / 2, SR_FL), 0)
+    bplace("meshes/dungeons/nordic/doors/animated/portcullis/norportcullisgate01.nif", "NorPortcullis", (-590, SR_Y1 + T / 2, SR_FL), 0,
+           name="AGHall2BarrowGate", activate_by="AGHall2BarrowGateChain", persistent=True)
+    # (the chain hangs 77 under its origin and stands off its wall toward its local +y: on the back wall, turned to face the room,
+    # centred between the gate's edge as it is seen from the room (the frame's mouth at the chain's height, x -526, measured on the
+    # render from the door) and the side wall (-420))
+    bplace("meshes/dungeons/nordic/levers/pullchain/norpullchain01.nif", "NorPullChain01", (-473, SR_Y1 + T / 2 - GT_ / 2, SR_FL + 175), 180,
+           name="AGHall2BarrowGateChain", persistent=True)
+    # (Guild Secrets, 2026-11-20, plans/HERO_QUEST.md "The ward") the ward over the gate: vanilla's Labyrinthian ward (the dome that
+    # held Morokei, 280 x 311 x 282) on our own record, centred on the gate so it envelops it and bulges into the room by about
+    # 90; the way through the frame's room mouth shut by a collision box, its child: both go when the quest disables the ward
+    # (not the dome; a ward in the passage that reads as part of a far larger one round the tomb) Nightcaller
+    # Temple's door ward (FXDA16BarrierDoor, a flat sheet 280 x 330, its middle 5 off its origin) at its own size in the gate's
+    # passage between the room's mouth and the gate, so every edge runs into the frame's stone and the floor
+    bplace("meshes/effects/fxda16barrierdoor.nif", "AGHall2Ward", (-595, SR_Y1 + T / 2 - 38, SR_FL + 45), 0, name="AGHall2Ward", persistent=True)
+    BASE_MARKERS.append(("AGHall2WardCollision", "CollisionMarker", (-590, SR_Y1 + T / 2 - GT_ / 2 - 14, SR_FL + 128), 0,
+                         {"box": [232, 20, 256], "parent": "AGHall2Ward", "walk": False}))
+    # its source: the Kilkreath crystal in its stone hands on High Hrothgar's light pedestal at half its size (64 square, its top
+    # 200.4, so 100 here: chosen after Solstheim's Nordic pedestal), standing in the niche; a violet glow in
+    # the niche that goes out with the ward. The crystal's mesh is its stand's: its hands' foot 59.7 over its origin, centred on it
+    # (the first build read its shape's own vertices without the shape's offset, 52.8, and stood it off the pedestal's edge)
+    NX0_, NX1_ = -760 - NICHE[2], -760.0
+    YC_ = (NICHE[0] + NICHE[1]) / 2; ZS_ = SR_FL + NICHE[3]
+    box("stone", (NX0_ - 16, NICHE[0] - 16, SR_FL - 12), (NX0_, NICHE[1] + 16, SR_FL + NTOP_))          # its back
+    box("stone", (NX0_, NICHE[0] - 16, SR_FL - 12), (-760 - T, NICHE[0], SR_FL + NTOP_))              # its sides past the wall's
+    box("stone", (NX0_, NICHE[1], SR_FL - 12), (-760 - T, NICHE[1] + 16, SR_FL + NTOP_))              # back face
+    box("floor", (NX0_, NICHE[0], SR_FL - 12), (NX1_, NICHE[1], SR_FL))
+    # the arch's head: per segment of its half circle, a slab through the niche's depth from the arch up to the wall over it,
+    # its face to the room and its underside drawn (its other faces lie in stone)
+    N_ = 16
+    arc_ = [(YC_ - NR_ * math.cos(math.pi * k_ / N_), ZS_ + NR_ * math.sin(math.pi * k_ / N_)) for k_ in range(N_ + 1)]
+    for (ya_, za_), (yb_, zb_) in zip(arc_, arc_[1:]):
+        zt_ = SR_FL + NTOP_
+        poly("stone", [Vector((NX1_, ya_, za_)), Vector((NX1_, yb_, zb_)), Vector((NX1_, yb_, zt_)), Vector((NX1_, ya_, zt_))])
+        poly("stone", [Vector((NX0_, ya_, za_)), Vector((NX0_, yb_, zb_)), Vector((NX1_, yb_, zb_)), Vector((NX1_, ya_, za_))])
+    WP = (NX0_ + NICHE[2] / 2 - 4, YC_)
+    bplace("meshes/furniture/highhrothgar/hhlightpedestal01.nif", "AGHall2WardPedestal", (WP[0], WP[1], SR_FL), 90, 0.5, name="AGHall2WardPedestal")
+    bplace("meshes/clutter/dawnbreakerpedestal/crystalholder.nif", "AGHall2WardCrystal", (WP[0], WP[1], SR_FL + 200.4 * 0.5 - 59.7), 0,
+           name="AGHall2WardCrystal", persistent=True)
+    # (it cast light but did not glow) the crystal above is the lit one, with a soft violet halo round it
+    # (vanilla's glow fill, a billboard, at 0.12: 61 across) and the niche's violet light, its children; the plain one shows while
+    # it is gone. (the crystal goes dark before the barrier comes down, not after) the lit crystal is its
+    # own switch, not the ward's child: the quest turns it off, then drops the ward (AGHallGuildSecretsQuestScript.DropWard)
+    bplace("meshes/clutter/dawnbreakerpedestal/crystalholder.nif", "AGHall2WardCrystalDark", (WP[0], WP[1], SR_FL + 200.4 * 0.5 - 59.7), 0,
+           name="AGHall2WardCrystalDark", parent="AGHall2WardCrystal", opposite=True)
+    bplace("meshes/effects/ambient/fxglowfillrndlitmid.nif", "AGHall2WardHalo", (WP[0], WP[1], SR_FL + 200.4 * 0.5 + 15), 0, 0.12,
+           name="AGHall2WardHalo", parent="AGHall2WardCrystal")
+    BASE_MARKERS.append(("AGHall2WardLight", "DefaultViolet01NS", (-772, WP[1], SR_FL + 150), 0, {"parent": "AGHall2WardCrystal", "walk": False}))
+    # over the gate, the barrow's own warning: vanilla's tattooed Nordic face (NorSculptureHead01, 163 x 186
+    # x 239) at 0.55, between the gate's frame (257) and the vault, facing the stairs, sunk 30 into the gate wall and 10 lower (it
+    # stood proud of the wall)
+    bplace("meshes/dungeons/nordic/clutter/norsculpturehead01.nif", "AGHall2GateFace", (-590, SR_Y1 + T / 2 - GT_ / 2 - 21, SR_FL + 252 + 117.6 * 0.55),
+           0, 0.55, name="AGHall2GateFace")
+    # age (a room shut for years, "not a lot of decor"): one cobweb, up in the corner where the east wall meets the gate
+    # wall, under the vault's springing. Vanilla's corner web (FXcobwebCorner01) is made for a wall's foot:
+    # its line along local x on the wall (local +y to it), its sag out along local -y onto the floor (local z ~ -35). In a
+    # corner of two walls vanilla turns it so its line runs upright (Solitude's Hall of the Dead): here the game angles (-90, 0, -90)
+    # put its line up the corner, its old wall on the gate wall (4 * scale from its origin) and its old floor on the east wall
+    # (35 * scale), its top under the springing (-110); at 0.7 (0.5 was lost in the corner's dark) it reaches
+    # 85 along the gate wall and 102 along the east wall, 164 down the corner: its foot (-274) over the pull chain's mount (-273)
+    bplace("meshes/effects/fxcobwebcorner01.nif", "FXcobwebCorner01", (-420 - 35 * 0.7, SR_Y1 + T / 2 - GT_ / 2 - 4 * 0.7, -110 - 117 * 0.7), 0, 0.7,
+           ga=[-90, 0, -90])
+    # grit at two walls' feet: vanilla's small Imperial rubble at 0.3 (70 x 54, 9 tall; its record's box, off its origin, kept 2 inside
+    # the walls and the stairs' foot)
+    for gx_, gy_, gyw_ in ((-713, 1673, 35), (-467, 1541, 200)):
+        bplace("meshes/dungeons/imperial/clutterkits/imprubblepilesmall03.nif", "AGHall2Grit", (gx_, gy_, SR_FL), gyw_, 0.3)
+    # damp run-off from under the vault (the room is under a hill: the hall's own wear decal, wear_quad, 0.6 off the face), each
+    # stain's top 4 behind the edge it runs from, so it starts at that edge (tops short of the edge read as
+    # fake): on the side walls the vault's springing (F0 + 150); on the gate wall the vault's arch itself, bvault's segment (crown
+    # B_CEIL - 16 over the room's 340), so that stain's top follows the curve. No crack decals: the block texture has its own cracks,
+    # on its joints (the added ones crossed the blocks' faces)
+    for wx_, wy_, wn_, wl_, ww_ in ((-420.6, 1180, -1, 140, 38), (-420.6, 1690, -1, 170, 46), (-759.4, 1420, 1, 160, 42)):
+        wt_ = F0 + 150 + 4
+        q_ = [(wx_, wy_ - ww_ / 2 * wn_, wt_), (wx_, wy_ + ww_ / 2 * wn_, wt_), (wx_, wy_ + ww_ / 2 * wn_, wt_ - wl_), (wx_, wy_ - ww_ / 2 * wn_, wt_ - wl_)]
+        wear_quad(PART, "wearstain", q_, [(0, 1), (1, 1), (1, 0), (0, 0)], (wn_, 0, 0))
+    VH_ = (B_CEIL - 16) - (F0 + 150); VR_ = (VH_ * VH_ + 170.0 * 170.0) / (2 * VH_)
+    arch_z_ = lambda x_: (B_CEIL - 16) - VR_ + math.sqrt(VR_ * VR_ - (x_ + 590) ** 2)
+    za_, zb_ = arch_z_(-530) + 4, arch_z_(-490) + 4
+    wear_quad(PART, "wearstain", [(-530, 1723.4, za_), (-490, 1723.4, zb_), (-490, 1723.4, zb_ - 130), (-530, 1723.4, za_ - 130)], [(0, 1), (1, 1), (1, 0), (0, 0)], (0, -1, 0))
+    # Willem's spots in Guild Secrets: before the secret door (where he unlocks it), before the niche (where he drops the ward,
+    # facing it) and by the stairs' foot facing the gate (where he waits)
+    BASE_MARKERS.append(("AGHallGSDoorMarker", "XMarkerHeading", (-590, 875, F0), 0))
+    # (closer to the crystal) 42 before the pedestal's face (its face at x -772), 58 from the crystal
+    BASE_MARKERS.append(("AGHallGSWardMarker", "XMarkerHeading", (-730, WP[1], SR_FL), 270))
+    BASE_MARKERS.append(("AGHallGSWaitMarker", "XMarkerHeading", (-500, 1560, SR_FL), 0))
+    bsconce(-760, 1300, F0 + 110, (1, 0), lamp=280)   # (on the west wall over the steps: the back wall is the gate's now)
+    bsconce(-420, 1560, F0 - SR_DROP + 150, (-1, 0), lamp=280)   # (and on the east wall before the gate, across from the niche, the room twelve steps deeper)
+    # ---------------------------------------------------------------- the barrow's way down: Vahlok's Tomb's own run from this gate
+    # (DLC2VahloksTomb01: the portcullis in its frame, the big hall's end with its small exit against the frame's mouth, big stairs
+    # down), each piece where Vahlok's stands from its frame; cut after two of its four stairs and closed by the big end with its big
+    # exit, as Frostmere Crypt's run ends (stair, then the end 512 on, turned as the stair), the load door 128 past it in the small
+    # room's wall that frames it, as Frostmere's. Vahlok's dressing along it (lights, sconces, rubble, vines, mist, its sound, the second pull chain) is
+    # copied whole by Hall2.cs onto these pieces from AGHall2BarrowRunEnd. Under their floors, walk-only collision for navgen (the
+    # pieces bring their own)
+    FCY = SR_Y1 + T / 2; EY = FCY + GT_ / 2; BX = -590.0; BZ = SR_FL - 512
+    END_Y = EY + 1536; DOOR_Y = END_Y + 128
+    bplace("meshes/dungeons/nordic/bghalls/norhallbg1wayendexsm01.nif", "NorHallBg1wayEndExSm01", (BX, EY, SR_FL), 0, name="AGHall2BarrowRunEnd")
+    bplace("meshes/dungeons/nordic/bghalls/norhallbg1waystairs256.nif", "NorHallBg1wayStairs256", (BX, EY + 512, SR_FL - 256), 180)
+    bplace("meshes/dungeons/nordic/bghalls/norhallbg1waystairs256.nif", "NorHallBg1wayStairs256", (BX, EY + 1024, SR_FL - 512), 180)
+    bplace("meshes/dungeons/nordic/bghalls/norhallbg1wayendexbg01.nif", "NorHallBg1wayEndExBg01", (BX, END_Y, BZ), 180)
+    # (the small room's wall with the big exit, as Frostmere Crypt frames its run's end: 320 tall from the floor; the big room's,
+    # 1216 tall, rose 268 over the basement's ceiling)
+    bplace("meshes/dungeons/nordic/smrooms/norrmsmwallfrontexbg01.nif", "NorRmSmWallFrontExBg01", (BX, DOOR_Y, BZ), 180)
+    bplace("meshes/dungeons/nordic/doors/animated/mediumdoor/ruinsmediumdoorload01.nif", "NorDoorMediumLoad01", (BX, DOOR_Y, BZ), 270,
+           name="AGHall2BarrowDoorDown", role="barrow_down", pair="barrow_up", arrive=(BX, END_Y - 150, BZ + 4), arrive_yaw=180)
+    coll_only([(BX - 72, FCY - GT_ / 2, SR_FL), (BX + 72, FCY - GT_ / 2, SR_FL), (BX + 72, EY, SR_FL), (BX - 72, EY, SR_FL)])   # (through the frame)
+    coll_only([(BX - 200, EY, SR_FL), (BX + 200, EY, SR_FL), (BX + 200, EY + 256, SR_FL), (BX - 200, EY + 256, SR_FL)])
+    for k_ in range(2):
+        y0_, z0_ = EY + 256 + 512 * k_, SR_FL - 256 * k_
+        coll_only([(BX - 200, y0_, z0_), (BX + 200, y0_, z0_), (BX + 200, y0_ + 512, z0_ - 256), (BX - 200, y0_ + 512, z0_ - 256)])
+    coll_only([(BX - 200, EY + 1280, BZ), (BX + 200, EY + 1280, BZ), (BX + 200, DOOR_Y - 40, BZ), (BX - 200, DOOR_Y - 40, BZ)])
     # ---------------------------------------------------------------- the cellar, its ladder and the shaft through its vault
     bwall("x", B_CX0 - T / 2, 200, 940, F0, CEIL, finish="stone")
     # (2026-11-06) the front wall's left end open: the entryway to Henriette's room (below)
@@ -354,9 +551,8 @@ if NEWEL and os.environ.get("AG_BASEMENT", "1") == "1":
     bwall("y", 200 - T / 2, -1060, -444, F1, CEIL)
     bwall("x", -428, 200 - T, HY0 - T, F1, CEIL)              # (the bath's east wall and the steps' strip's west wall are one)
     bvault(-1060, 200, -444, HY0 - T, F1, "y", spring=170)
-    for k in range(3):                                        # (from the hallway's floor's edge: the first tread is the doorway's
-        y1 = HY0 - k * B_TREAD                                # floor through the wall, as the strip's; navgen found the bath cut off)
-        box("stone", (-903, y1 - B_TREAD, F1), (-805, y1, F0 - k * B_RISE))
+    bflight3(-903, -805)                                      # (from the hallway's floor's edge: the first tread is the doorway's
+                                                              # floor through the wall, as the strip's; navgen found the bath cut off)
     # (the door stood out of its doorway, placed by its middle; its origin is its hinge. As interior_gen's
     # door_leaf hangs it: the leaf along its local +x from the hinge, 8 thick over local y 0..8, opening toward local -y, so
     # hinged at the end that makes it open into the bath (-y), at that jamb, 4 toward the swing; the doorway the leaf's size,
@@ -423,9 +619,7 @@ if NEWEL and os.environ.get("AG_BASEMENT", "1") == "1":
         BASE_LIGHTS.append((bx_, by_, F1 + 140, 1.0e6, (1.0, 0.65, 0.35), "fire_small", -300, 0.0))
     # ---------------------------------------------------------------- the training room
     bwall("y", 318 - T / 2, -412, -280, F1, CEIL)
-    for k in range(3):
-        y1 = HY0 - k * B_TREAD
-        box("stone", (-412, y1 - B_TREAD, F1), (-280, y1, F0 - k * B_RISE))
+    bflight3(-412, -280)
     bwall("x", -280, 51, 318 - T, F1, CEIL, th=28)
     bwall("y", 51 - T / 2, -280, 1400, F1, CEIL)
     box("stone", (336, 51, F1), (1400, 215, CEIL))             # (no room under the range's front: marked out on the plan)

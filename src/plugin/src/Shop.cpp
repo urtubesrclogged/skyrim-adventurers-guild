@@ -580,7 +580,7 @@ namespace AG::Shop
 			const int t = a_appraisal;  // next tier index
 			// the trophy bonus is worded, not numbered ("more", "much more"): its figure lives in guild.json and can change
 			const auto what = t == 0 ? Loc::T("$AG_Svc_Appraisal1", "Read an adventurer's guild rank at a glance, the threat rank of people and wildlife, and the threat rank of a dungeon as you enter it. Without it, no ranks are shown.")
-			                 : t == 1 ? Loc::T("$AG_Svc_Appraisal2", "Read the threat rank of trolls, draugr, vampires, dragons and other creatures of legend. Merchants pay 5% more, and trophies earn more Merit.")
+			                 : t == 1 ? Loc::T("$AG_Svc_Appraisal2", "Read the threat rank of trolls, draugr, vampires, dragons and other creatures of legend. A dungeon's notice also says roughly how many foes hold it, and what they are. Merchants pay 5% more, and trophies earn more Merit.")
 			                          : Loc::T("$AG_Svc_Appraisal3", "Read threats of rank A and S, which are beyond measure until now, and see through hidden ranks. Merchants pay 10% more, and trophies earn much more Merit.");
 			add("Guild Skills", "appraisal", Loc::F("$AG_Svc_AppraisalName", "Appraisal {}", kRoman[t]), what, g_appMerit[t], g_appRank[t]);
 		}

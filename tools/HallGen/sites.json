@@ -1,5 +1,5 @@
 {
- "_doc": "The Guild Hall's sites: one hall build per site (HALL_SITE=riverwood | solitude; riverwood when unset), each an installer option. place: AG_GuildHallSiteGlobal's value for it. approach: the site file (blender/). site: AG_SITE (x, y, floor, yaw). map: the map data (hall-private/). navdumps: the test installs' ground navmesh dumps the outdoor navmesh is replayed on (hall-private/). marker: the map marker on the forecourt, where fast travel lands (x, y, z, facing). door: what the hall's inside doors say they lead to (vanilla's town name where the hall stands by a town, as at Riverwood; Skyrim, as vanilla's doors out to the open land say, where it stands out in the hold, as site B north of Solitude, which is not in the city). glow: the light region its windows' night glow follows (vanilla's per town). helios: the Helios sky region its windowed cells take when Helios is loaded (as Helios gives the nearest vanilla houses: Riverwood's pine forest; at site B, in the Embassy's snowy hills, its snow).",
+ "_doc": "The Guild Hall's sites: one hall build per site (HALL_SITE=riverwood | solitude; riverwood when unset), each an installer option. place: AG_GuildHallSiteGlobal's value for it. approach: the site file (blender/). site: AG_SITE (x, y, floor, yaw). map: the map data (hall-private/). navdumps: the test installs' ground navmesh dumps the outdoor navmesh is replayed on (hall-private/). marker: the map marker on the forecourt, where fast travel lands (x, y, z, facing). door: what the hall's inside doors say they lead to (vanilla's town name where the hall stands by a town, as at Riverwood; Skyrim, as vanilla's doors out to the open land say, where it stands out in the hold, as site B north of Solitude, which is not in the city). glow: the light region its windows' night glow follows (vanilla's per town). helios: the Helios sky region its windowed cells take when Helios is loaded (as Helios gives the nearest vanilla houses: Riverwood's pine forest; at site B, in the Embassy's snowy hills, its snow). sky: the vanilla weather region its windowed cells take the outside weather from (Show Sky + Sky/Weather from Region, as vanilla's town houses): the region over the site, the higher priority where two overlap (Riverwood: WeatherPineForest; site B: WeatherMountains, priority 90, over WeatherTundra, 50). parent: the location the hall's own location sits in, as vanilla buildings sit in their town or hold (Riverwood: RiverwoodLocation; site B, out in the hold: HaafingarHoldLocation).",
  "riverwood": {
   "place": 1,
   "approach": "variants/site5_v4/approach_curve.json",
@@ -14,7 +14,9 @@
   ],
   "door": "Riverwood",
   "glow": "Skyrim.esm|0x08277B",
-  "helios": "Helios.esp|0x000E4F"
+  "helios": "Helios.esp|0x000E4F",
+  "sky": "Skyrim.esm|0x02A72D",
+  "parent": "Skyrim.esm|0x013163"
  },
  "solitude": {
   "place": 2,
@@ -30,6 +32,8 @@
   ],
   "door": "Skyrim",
   "glow": "Skyrim.esm|0x05ED99",
-  "helios": "Helios.esp|0x000E53"
+  "helios": "Helios.esp|0x000E53",
+  "sky": "Skyrim.esm|0x04D7FD",
+  "parent": "Skyrim.esm|0x016770"
  }
 }

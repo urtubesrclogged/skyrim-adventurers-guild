@@ -109,7 +109,7 @@ A well-travelled guild card carries more than the wax seal of the region that is
 
 Aliases: threat rank, sizing up a foe
 
-Adventurers Guild members learn Appraisal: the skill of sizing up what stands in front of them and analyzing the threat it poses, measured as a rank. The Guild teaches it, for Merit, in three levels. The first reads fellow adventurers, ordinary folk, the beasts of the wild and how dangerous a barrow or cave is. The second reads the things of legend: trolls, draugr, vampires, dragons, Dwemer machines. The third is rare, and it alone can measure the deadliest threats, those of rank A and S; to anyone less practised such a foe is simply beyond measure, which is warning enough. No one states the rank of a foe they could not read.
+Adventurers Guild members learn Appraisal: the skill of sizing up what stands in front of them and analyzing the threat it poses, measured as a rank. The Guild teaches it, for Merit, in three levels. The first reads fellow adventurers, ordinary folk, the beasts of the wild and how dangerous a barrow or cave is. The second reads the things of legend: trolls, draugr, vampires, dragons, Dwemer machines. The second also tells, from the signs at a barrow's or a cave's door, roughly how many foes lie within and what they are. The third is rare, and it alone can measure the deadliest threats, those of rank A and S; to anyone less practised such a foe is simply beyond measure, which is warning enough. No one states the rank of a foe they could not read.
 
 ### Guild Augments
 
@@ -199,7 +199,7 @@ Each province has one central hall of the Adventurers Guild. When the Guild came
 
 ### Guild Hall residents
 
-Aliases: Willem, Merila Andalen, Margot Belleau, Elise Varnier, Cassius Varro, Brynja, Old Henriette, Ghrulek, Ylva, Zhasim, Marius Crassus, Caralion of Cloudrest
+Aliases: Willem, Merila Andalen, Margot Belleau, Nessa, Cassius Varro, Brynja, Old Henriette, Ghrulek, Ylva, Zhasim, Marius Crassus, Caralion of Cloudrest
 
 The Guild Hall next to Riverwood is run by its Guild Master, Willem, a scarred Nord and retired A-rank who came home from the Great War with the hall's first company and reopened the hall a year ago. Merila Andalen, a Dunmer, is his assistant and keeps the hall's records and library. Two Breton clerks keep the Guild counter: brisk Margot Belleau from early morning and young Nessa from midday into the evening. Cassius Varro, an Imperial who hears every rumour, keeps the tavern's bar. The hall's counter is the one Guild counter in Skyrim that sees every hold's work, where an inn's counter knows only its own hold's. Brynja, a Nord farm girl, serves the tavern, and Old Henriette, who cooked for the first company, runs the kitchen. Four members live in the attic: Ghrulek, a loud Orc warrior of C-rank; Ylva, a quiet B-rank ranger from the Pale; Zhasim, a Khajiit scout who stays D-rank on purpose; and Marius Crassus, the old company's sergeant, a retired A-rank. The best room belongs to Caralion of Cloudrest, a rich young Altmer of C-rank whom nobody likes and whose gold keeps the roof up.
 

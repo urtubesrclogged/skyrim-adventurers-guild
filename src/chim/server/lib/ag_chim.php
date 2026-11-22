@@ -92,7 +92,8 @@ function agChimState(): ?array
 // loaded. Only rows tagged as ours are written or removed; a topic someone else already owns is left alone. Oghma is
 // kept per playthrough, so this runs on the first report after every load. Returns a one-line summary.
 // hall: whether the game has the Guild Hall (the state's hallInstalled; 2.0, optional): an entry for the other case is left out
-function agChimSyncOghma(array $plugins, bool $hall = true): string
+// site: where the hall stands (the state's hallSite: 1 Riverwood, 2 Solitude): an entry that names the other site is left out
+function agChimSyncOghma(array $plugins, bool $hall = true, int $site = 1): string
 {
     $db = agChimDb();
     if (!$db) {
@@ -103,6 +104,9 @@ function agChimSyncOghma(array $plugins, bool $hall = true): string
     foreach (agChimLore()['oghma'] ?? [] as $e) {
         $needs = (string)($e['plugin'] ?? '');
         if (isset($e['hall']) && (int)$e['hall'] !== ($hall ? 1 : 0)) {
+            continue;
+        }
+        if (isset($e['site']) && (int)$e['site'] !== $site) {
             continue;
         }
         if ($needs === '' || isset($loaded[strtolower($needs)])) {
@@ -205,6 +209,9 @@ function agChimRecordLines(array $state, string $player): array
     } else {
         $line .= '; the highest rank the Guild grants';
     }
+    if (!empty($led['hero'])) {
+        $line .= "; named Hero of the Guild by its Guild Master, the first in the Guild's history";
+    }
     if (!empty($led['workRank'])) {
         $line .= "; the Guild lets $player take work up to " . $led['workRank'] . '-rank, one rank above their own';
     }
@@ -237,8 +244,14 @@ function agChimRecordLines(array $state, string $player): array
     return $lines;
 }
 
+// Where the Guild Hall stands (the state's hallSite, 2.0): 1 Riverwood, 2 Solitude; a game that does not say is Riverwood's
+function agChimSite(array $state): int
+{
+    return (int)($state['hallSite'] ?? 1) === 2 ? 2 : 1;
+}
+
 // The knowledge pack's entries for some factions only, for a speaker in one of them; at most two, the most important
-function agChimFactionLore(array $factions, bool $hall = true): array
+function agChimFactionLore(array $factions, bool $hall = true, int $site = 1): array
 {
     if (!$factions) {
         return [];
@@ -247,6 +260,9 @@ function agChimFactionLore(array $factions, bool $hall = true): array
     $hits = [];
     foreach (agChimLore()['factions'] ?? [] as $e) {
         if (isset($e['hall']) && (int)$e['hall'] !== ($hall ? 1 : 0)) {
+            continue;
+        }
+        if (isset($e['site']) && (int)$e['site'] !== $site) {
             continue;
         }
         foreach ($e['factions'] ?? [] as $f) {
@@ -357,7 +373,7 @@ function agChimInjectPrompt(): void
             $own = array_merge($own, agChimRecordLines($state, $player));
         }
         if ($guildTalk) {
-            $own = array_merge($own, agChimFactionLore($me['factions'] ?? [], (bool)($state['hallInstalled'] ?? true)));
+            $own = array_merge($own, agChimFactionLore($me['factions'] ?? [], (bool)($state['hallInstalled'] ?? true), agChimSite($state)));
         }
     }
     if ($own) {
@@ -379,7 +395,7 @@ function agChimInjectPrompt(): void
     }
     $mine = $me && (int)($me['standing'] ?? -1) >= 0 && (int)($me['standing'] ?? -1) <= 15;
     if ($guildTalk || $mine || count($ranks) > (empty($led['registered']) ? 0 : 1)) {
-        $text = (string)(agChimLore()[($state['hallInstalled'] ?? true) ? 'guidelines' : 'guidelinesNoHall'] ?? '');
+        $text = (string)(agChimLore()[($state['hallInstalled'] ?? true) ? (agChimSite($state) === 2 ? 'guidelinesSolitude' : 'guidelines') : 'guidelinesNoHall'] ?? '');
         if ($ranks) {
             $text .= "\nAdventurers Guild ranks of those here: " . implode(', ', $ranks) . '.';
         }

@@ -240,12 +240,14 @@ namespace AG::PrismaToast
 		}
 	}
 
-	void Show(std::string_view a_title, std::string_view a_subtitle, std::string_view a_seal, Priority a_priority, Cue a_cue)
+	void Show(std::string_view a_title, std::string_view a_subtitle, std::string_view a_seal, Priority a_priority, Cue a_cue, const std::vector<std::string>& a_lines)
 	{
 		if (!Active() || !g_enabled.load(std::memory_order_relaxed)) return;
 		if (a_cue != Cue::kNone && Sounds() != SoundSet::kNone) Play(a_cue);  // only with a notice that is shown: a sound alone says nothing
 
-		std::string json = "{\"title\":\"" + Esc(a_title) + "\",\"subtitle\":\"" + Esc(a_subtitle) + "\",\"seal\":\"" + Esc(a_seal) + "\",\"hold\":" + std::to_string(HoldMs(a_priority) / 1000.0) + ",\"flat\":" + (REL::Module::IsVR() ? "false" : "true") + "}";
+		std::string lines;
+		for (const auto& l : a_lines) lines += std::string(lines.empty() ? "" : ",") + "\"" + Esc(l) + "\"";
+		std::string json = "{\"title\":\"" + Esc(a_title) + "\",\"subtitle\":\"" + Esc(a_subtitle) + "\",\"seal\":\"" + Esc(a_seal) + "\",\"lines\":[" + lines + "],\"hold\":" + std::to_string(HoldMs(a_priority) / 1000.0) + ",\"flat\":" + (REL::Module::IsVR() ? "false" : "true") + "}";
 		Present("window.rkFlourish(" + json + ")", HoldMs(a_priority) + 800 + 200);  // hold + fades + slack
 	}
 

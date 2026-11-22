@@ -13,6 +13,7 @@
 //
 // Checks, first match wins:
 //   already recruited (co-save) -> member
+//   quest companion             -> their teammate flag does not count while their quest runs (questCompanions)
 //   current player teammate     -> joins on the spot (covers custom followers with no vanilla faction)
 //   joinOnRecruit exception     -> no guild rank until recruited (housecarls, Serana, Companions...)
 //   members factions            -> member (anyone who can be a follower or hired)
@@ -39,6 +40,10 @@ namespace AG::Adventurers
 	void        Load();                  // at kDataLoaded
 	Info        Of(RE::Actor* a_actor);  // NPCs only; the player's rank lives in Guild
 	bool        IsPerson(RE::Actor* a_actor);  // a person, not a creature: only people can be adventurers (1.5.0)
+	// adventurers.json questCompanions: in a listed alias of a running quest (Erandur on Waking Nightmare, Nessa on hers).
+	// Their being the player's teammate is the quest's doing, not a recruitment: it registers nobody.
+	bool        QuestCompanion(RE::Actor* a_actor);
+	bool        TravellingWithPlayer(RE::Actor* a_actor);  // a teammate who is not a quest companion. Takes g_lock: never call under it
 	bool        IsGuildMaster(RE::Actor* a_actor);  // adventurers.json "named": guildMaster, shown on the name in place of "retired"
 	const char* KindName(Kind a_kind);
 	std::string Describe(RE::Actor* a_actor);  // debug: kind, rank and the rule that decided it
@@ -52,6 +57,8 @@ namespace AG::Adventurers
 	// they hold a rank from their level from now on. Refused for members, retired adventurers (Neutrality Oath),
 	// children and the Guild reps. A hidden (assassin) membership becomes an open one. Returns a short status.
 	std::string Join(RE::Actor* a_actor);
+	// a quest's own joining (Nessa's Steady Hands): as Join, but a Guild Hall clerk may join (JoinStatus says guild_rep)
+	std::string JoinByQuest(RE::Actor* a_actor);
 	// "can_join", or why not ("member", "retired", "guard", "child", "summoned", "guild_rep", "invalid"). Join() checks it; the
 	// SkyrimNet action's eligibility rule reads the same answer from AG_SkyrimNetStandingFaction (SkyrimNetData).
 	std::string JoinStatus(RE::Actor* a_actor);

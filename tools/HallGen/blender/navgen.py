@@ -107,6 +107,9 @@ REC = json.load(open(RECORDS)) if RECORDS else None
 PAD = float(os.environ.get("NAV_PAD", 12.0))
 NOBLOCK_T = {"Door", "Weapon", "Ammunition", "MiscItem", "Book", "Flora", "Ingestible", "Ingredient", "Key", "SoulGem", "Scroll", "Armor", "Light"}
 NOBLOCK_M = re.compile(r"(?i)^meshes[\\/]effects[\\/]")    # (effects: glows, fog, light shafts; no collision in game)
+NOBLOCK_KIT = re.compile(r"(?i)^meshes[\\/]dungeons[\\/]nordic[\\/](bghalls|bgrooms|smrooms|smhalls|temple)[\\/]")   # (2026-11-18, the barrow's way down: vanilla's
+# dungeon kit is the walls and floors themselves, walked on through the walk-only collision laid under its floors)
+NOBLOCK_ED = {"NorPortcullis"}   # (a gate actors pass once it is raised)
 npieces = nrec = 0; unknown_ = []
 for p in D["pieces"]:
     ed = p.get("ed") or os.path.basename(p["model"])
@@ -121,7 +124,7 @@ for p in D["pieces"]:
             if REC is not None: unknown_.append(ed)
             continue
         if r_.get("type") in NOBLOCK_T or (r_.get("type") == "Activator" and "Water" in ed): continue
-        if NOBLOCK_M.match(p["model"]): continue   # (2026-11-05: an effect, a window's glow card 353 across, has no collision; it cut the rooms' navmesh)
+        if NOBLOCK_M.match(p["model"]) or NOBLOCK_KIT.match(p["model"]) or ed in NOBLOCK_ED: continue   # (2026-11-05: an effect, a window's glow card 353 across, has no collision; it cut the rooms' navmesh)
         bx0, by0, bz0, bx1, by1, bz1 = r_["obnd"]
         if bz1 - bz0 < 6 or bx1 <= bx0 or by1 <= by0: continue
         boxes_ = [(bx0, by0, bx1, by1)]; zr_ = (z + bz0 * s_ + 2, z + bz1 * s_); nrec += 1

@@ -21,6 +21,10 @@ namespace AG::Party
 	std::string Rename(std::string a_name);
 	std::string Disband();
 	std::string DebugSetRenown(float a_target);       // DevBench: the active party's Renown set to this
+	// The console command "ag": the active party's Renown and name (false when there is none), and its Renown set outright
+	// (kept as an offset in its stats, so a deed after this still adds; false when there is no active party)
+	bool ActiveRenown(float& a_points, std::string& a_name);
+	bool SetRenown(float a_value);
 	std::string Add(RE::Actor* a_actor);                // an eligible follower (see Eligible)
 	std::string Remove(const std::string& a_key);       // an active member, by Adventurers::StableKey
 	// A follower at the player's side who is not a Guild member, registered at a counter for the registration fee (2.0:

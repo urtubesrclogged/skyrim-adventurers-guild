@@ -92,6 +92,9 @@
   .lostveil .btn { min-height: 60px; font-size: 24px; padding: 0 30px; }
   .medallion { width: 250px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 18px; }
   .plaque { width: 236px; height: auto; margin-top: -4px; }
+  /* Hero of the Guild's SS badge: tex/rank_SS.png carries a baked glow, 28 px round a badge the other ranks' size (568 for
+     512), so it is drawn 568/512 larger about its centre: the badge itself as large as any rank's, the layout unchanged */
+  .plaque.ss, .paper .rankseal.ss { transform: scale(1.109375); }
   .medallion .cap { font-size: 22px; color: var(--ink); margin-top: -6px; }
   /* the physical card only: field notes, a scrap of parchment at the foot of the medallion column */
   .medallion .todo { width: 100%; margin-top: auto; padding: 12px 16px 14px; color: var(--paper-ink); position: relative;
@@ -156,6 +159,11 @@
   .row { height: 74px; display: flex; align-items: center; gap: 16px; padding: 0 14px;
          border-bottom: 1px solid rgba(194, 154, 91, 0.18); }
   .row.tight { height: 66px; }  /* a paged Party list: four rows above the pager */
+  /* a bounty to request from a hold's Jarl: no rank, no title, the hold and the one sentence */
+  .row.req .hold { flex: none; width: 200px; font-size: 20px; color: var(--bronze); font-variant: small-caps; letter-spacing: 0.05em;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 4px; margin-top: -4px; }
+  .row.req .ask { flex: 1; min-width: 0; font-size: 19px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .reqwhy { text-align: center; font-size: 17px; font-style: italic; color: var(--muted); padding: 18px 40px; }
   .row .body { flex: 1; min-width: 0; }
   .row .title { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .detail { font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -482,8 +490,10 @@ window.agStrings = (json) => {
 const SECTION_NOTES = { "Guild Augments": () => t("$AG_UI_NoteAugments", "A boon for the road. One at a time: a new Augment replaces the one you have."),
   "Guild Boxes": () => t("$AG_UI_NoteBoxes", "A gambler's shortcut: the Guild sells what is in its vaults, but frowns on members who buy their power. Every box costs Reputation."),
   Intel: () => t("$AG_UI_NoteIntel", "Undiscovered locations in this hold. Buy the guild's intel and their scouts will mark it on your map.") };
-const METAL_EN = { E: "Iron", D: "Steel", C: "Dwarven", B: "Orichalcum", A: "Ebony", S: "Dragonbone" };
+const METAL_EN = { E: "Iron", D: "Steel", C: "Dwarven", B: "Orichalcum", A: "Ebony", S: "Dragonplate" };
 const metal = (l) => METAL_EN[l] ? t("$AG_UI_Metal" + l, METAL_EN[l]) : "";
+/* Hero of the Guild (data.hero, the player's own card only): rank S to the plugin, SS wherever the card shows the rank */
+const shownRank = (c) => c.hero && c.letter === "S" ? "SS" : c.letter;
 let data = { registered: false, letter: "-", merit: 0, reputation: 0, reports: [], services: [], history: [],
              missives: [0,0,0,0,0,0], trophies: { items: [], total: 0, bonus: 0 }, appraisal: 0, training: [0,0,0] };
 let tab = "card", section = null, qsec = null, note = null, isec = "dungeon";
@@ -589,10 +599,10 @@ function cardStamps(list) {
    member stats). On another adventurer's card the figures are worked out by the plugin from who they are. */
 function cardFace(c) {
   return `<div class="face">
-      ${c.letter ? `<img class="rankseal" src="tex/rank_${esc(c.letter)}.png" alt=""/>` : ""}
+      ${c.letter ? `<img class="rankseal${shownRank(c) === "SS" ? " ss" : ""}" src="tex/rank_${esc(shownRank(c))}.png" alt=""/>` : ""}
       <div class="who">
         <h2>${esc(c.name || t("$AG_UI_Adventurer", "Adventurer"))}</h2>
-        <div class="line">${esc(c.letter ? t("$AG_UI_CardRankAdventurer", "{0} Rank Adventurer", c.letter) : t("$AG_UI_NotRegistered", "Not registered with the Adventurers Guild"))}${c.registered ? esc(t("$AG_UI_RegisteredOn", " · registered {0}", c.registered)) : ""}</div>
+        <div class="line">${esc(c.letter ? t("$AG_UI_CardRankAdventurer", "{0} Rank Adventurer", shownRank(c)) :t("$AG_UI_NotRegistered", "Not registered with the Adventurers Guild"))}${c.registered ? esc(t("$AG_UI_RegisteredOn", " · registered {0}", c.registered)) : ""}</div>
         ${c.letter ? `<div class="partyline"><span class="lead">${esc(c.partyLead || t("$AG_UI_CardParty", "Party"))}</span> ${c.party ? `<b>${esc(c.party)}</b>${c.partyMeta ? ` <span class="meta">· ${esc(c.partyMeta)}</span>` : ""}` : "—"}</div>` : ""}
       </div></div>`;
 }
@@ -668,7 +678,7 @@ function renderMemberCard() {
 function renderCard() {
   if (data.member) return renderMemberCard();
   const tr = data.training || [], act = (data.party || {}).active, pn = act ? (act.members || []).length : 0;
-  const c = { name: data.name, letter: data.registered ? data.letter : "", registered: data.registered && data.registeredDay >= 0 ? gameDate(data.registeredDay) : "",
+  const c = { name: data.name, letter: data.registered ? data.letter : "", hero: !!data.hero, registered: data.registered && data.registeredDay >= 0 ? gameDate(data.registeredDay) : "",
     partyLead: act ? t("$AG_UI_CardLeader", "Leader of") : "",  // the player leads theirs, said as 1.4 said it; "Party —" without one
     party: act ? act.name : "", partyMeta: act ? (pn === 1 ? t("$AG_UI_NMember", "{0} member", 1) : t("$AG_UI_NMembers", "{0} members", pn)) : "",
     merit: data.merit, reputation: data.reputation, goldEarned: data.goldEarned, level: data.level, next: data.next, ready: data.ready, blocked: data.promotionBlocked, bountyWhere: data.bountyWhere };
@@ -680,8 +690,8 @@ function renderCard() {
       <button class="btn" data-action="replacecard"${data.cardAfford === false ? " disabled" : ""}>${esc(t("$AG_UI_CardReplaceBuy", "Buy a replacement ({0} gold)", data.cardFee))}</button>
       ${data.cardAfford === false ? `<div class="lost-p">${esc(t("$AG_UI_CardReplaceNoGold", "You do not have enough gold."))}</div>` : ""}</div>`;
   return `<div class="card${lost ? " lost" : ""}">${veil}
-    <div class="medallion">${data.registered ? `<img class="plaque" src="tex/rank_${esc(data.letter)}.png" alt=""/>` : ""}
-      <div class="cap caps">${esc(t("$AG_UI_RankX", "Rank {0}", data.letter))}</div><div class="mat">${esc(t("$AG_UI_MetalAdventurer", "{0} Adventurer", metal(data.letter)))}</div>${cardTodo()}${data.stampProgress && !data.cardOnly ? `<div class="stampline">${esc(t("$AG_UI_StampProgress", "{0} stamp · {1} of {2} dungeons reported", data.stampProgress.city, Math.min(data.stampProgress.have, data.stampProgress.need), data.stampProgress.need))}${data.stampProgress.waiting > 0 ? esc(" · " + t("$AG_UI_StampWaiting", "{0} to report", data.stampProgress.waiting)) : ""}</div>` : ""}</div>
+    <div class="medallion">${data.registered ? `<img class="plaque${shownRank(c) === "SS" ? " ss" : ""}" src="tex/rank_${esc(shownRank(c))}.png" alt=""/>` : ""}
+      <div class="cap caps">${esc(t("$AG_UI_RankX", "Rank {0}", data.registered ? shownRank(c) : data.letter))}</div><div class="mat">${esc(shownRank(c) === "SS" ? t("$AG_UI_HeroOfGuild", "Hero of the Guild") : t("$AG_UI_MetalAdventurer", "{0} Adventurer", metal(data.letter)))}</div>${cardTodo()}${data.stampProgress && !data.cardOnly ? `<div class="stampline">${esc(t("$AG_UI_StampProgress", "{0} stamp · {1} of {2} dungeons reported", data.stampProgress.city, Math.min(data.stampProgress.have, data.stampProgress.need), data.stampProgress.need))}${data.stampProgress.waiting > 0 ? esc(" · " + t("$AG_UI_StampWaiting", "{0} to report", data.stampProgress.waiting)) : ""}</div>` : ""}</div>
     <div class="paper">
       ${cardFace(c)}
       ${cardFigures(c)}
@@ -714,6 +724,13 @@ function qfilterRow(have, byHold) {
     have.map((r) => `<button class="r ${qrank === r ? "on" : ""}" data-qrank="${r}">${r}</button>`).join("") + `</div>` +
     `<div class="qsec"><button data-qsort="1">${esc(qsort === "high" ? t("$AG_UI_SortHigh", "Highest rank first") : t("$AG_UI_SortLow", "Lowest rank first"))}</button></div></div>`;
 }
+/* a bounty to request from a hold's Jarl (data.requests: the hall every hold with none running, an inn its own), and
+   why none can be (data.requestWhy: every kind is out already) */
+function reqRow(r) {
+  return `<div class="row tight req"><span class="hold">${esc(r.holdName)}</span><span class="ask">${esc(t("$AG_UI_RequestBounty", "Request a new bounty from the hold's Jarl."))}</span>
+    <button class="btn" data-action="newbounty:${esc(r.city)}">${esc(t("$AG_UI_Request", "Request"))}</button></div>`;
+}
+const reqWhy = () => data.requestWhy ? `<div class="reqwhy">${esc(data.requestWhy)}</div>` : "";
 /* the player's own bounty in the hall's list: taken, or slain and waiting on the reward */
 function hallBountyState(x) {
   return x.state === "slain" ? (x.payer ? t("$AG_UI_HallBountySlain", "Slain: collect the reward from {0}", x.payer) : t("$AG_UI_HallBountySlainJarl", "Slain: collect the reward from the Jarl"))
@@ -763,21 +780,19 @@ function renderQuests() {
     const list = [...sorted.filter((x) => x.state !== "offer"), ...sorted.filter((x) => x.state === "offer")];
     const top = `<div class="bar-top">${tabs}<span class="sum caps"><b>${list.filter((x) => x.state === "offer").length}</b> ${esc(t("$AG_UI_Posted", "posted"))}</span></div>${qfilterRow(have, true)}`;
     if (holdPick) return top + holdGrid(all);
-    /* "A new bounty?": a Jarl's bounty for a hold with none posted, first whatever the
-       filters, and nothing shown before it is taken, as the steward's "I'm looking for work" */
-    const fresh = `<div class="row tight"><span class="tier">?</span><div class="body"><div class="title">${esc(t("$AG_UI_NewBounty", "A new bounty?"))}</div>
-        <div class="detail">${esc(t("$AG_UI_JarlsBounty", "Jarl's Bounty"))} · ${esc(t("$AG_UI_NewBountyDetail", "for a hold with none posted; the letter tells the rest"))}</div></div>
-        <button class="btn" data-action="newbounty">${esc(t("$AG_UI_Take", "Take"))}</button></div>`;
-    if (!list.length) return top + (data.newBounty ? fresh : "") + `<div class="empty">${esc(t("$AG_UI_HallBountyEmpty", "No Jarl has a bounty posted for {0} right now.", holdName(qhold)))}</div>`;
-    const { items, pages } = paged("bounties", data.newBounty ? [{ fresh: true }, ...list] : list, ROWS);
-    return top + items.map((x) => x.fresh ? fresh : `<div class="row tight"><span class="tier">${esc(x.tier)}</span><div class="body"><div class="title">${esc(x.title)}</div>
+    /* after the posted ones, a request for each hold with none running (the Hold filter's alone when one is picked) */
+    const reqs = (data.requests || []).filter((r) => qhold === "@all" || r.hold === qhold).map((r) => ({ req: r }));
+    if (!list.length && !reqs.length) return top + `<div class="empty">${esc(t("$AG_UI_HallBountyEmpty", "No Jarl has a bounty posted for {0} right now.", holdName(qhold)))}</div>` + reqWhy();
+    const { items, pages } = paged("bounties", [...list, ...reqs], ROWS);
+    return top + items.map((x) => x.req ? reqRow(x.req) : `<div class="row tight"><span class="tier">${esc(x.tier)}</span><div class="body"><div class="title">${esc(x.title)}</div>
         <div class="detail">${esc(t("$AG_UI_HallBountyDetail", "Jarl's Bounty · Rank {0} · {1}", x.tier, x.holdName))}${x.state === "offer" ? "" : esc(" · " + hallBountyState(x))}</div></div>
         <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button>${x.state === "offer" ? `<button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button>` : ""}</div>`).join("") +
-      pager("bounties", pages);
+      (page.bounties >= pages - 1 ? reqWhy() : "") + pager("bounties", pages);
   }
   if (isBounties) {
     // One bounty to a hold. Posted and untaken: a row to read and take. Taken already: who has it is the player, and
-    // the line says what is left to do. None: the line every counter shows, Raven Rock's included.
+    // the line says what is left to do. None: the line every counter shows, Raven Rock's included, and below it the
+    // request to this hold's Jarl.
     if (offered) {
       const above = "EDCBAS".indexOf(bounty.tier) > "EDCBAS".indexOf(data.letter || "E");
       return `<div class="bar-top">${tabs}<span class="sum caps"><b>1</b> ${esc(t("$AG_UI_Posted", "posted"))}</span></div>
@@ -786,8 +801,10 @@ function renderQuests() {
         <button class="btn" data-note="${esc(bounty.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(bounty.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>
         <div class="boardhint">${esc(t("$AG_UI_BountyHint", "The hold pays the gold. Bring the Guild your report afterwards for Merit and Reputation."))}</div>`;
     }
-    const line = !bounty ? [t("$AG_UI_BountyEmpty", "No bounty is posted for {0} right now.", where), t("$AG_UI_BountyEmpty2", "A hold posts one bounty at a time. Ask again when you are next in town.")]
-      : bounty.state === "slain" ? [t("$AG_UI_BountySlain", "Your bounty is done: {0}", bounty.title), bounty.payer ? t("$AG_UI_BountySlain2", "Collect the reward from {0}, then submit your report here.", bounty.payer) : t("$AG_UI_BountySlain3", "Collect the reward from the Jarl, then submit your report here.")]
+    // None posted: this hold's Jarl may be asked for one (or the line says why not).
+    if (!bounty) return `<div class="bar-top">${tabs}</div><div class="empty" style="padding:40px 60px 22px">${esc(t("$AG_UI_BountyEmpty", "No bounty is posted for {0} right now.", where))}</div>` +
+      (data.requestWhy ? reqWhy() : (data.requests || []).map(reqRow).join(""));
+    const line = bounty.state === "slain" ? [t("$AG_UI_BountySlain", "Your bounty is done: {0}", bounty.title), bounty.payer ? t("$AG_UI_BountySlain2", "Collect the reward from {0}, then submit your report here.", bounty.payer) : t("$AG_UI_BountySlain3", "Collect the reward from the Jarl, then submit your report here.")]
       : [t("$AG_UI_BountyTaken", "You have this hold's bounty: {0}", bounty.title), t("$AG_UI_BountyTaken2", "No other is posted for {0} until it is collected.", where)];
     return `<div class="bar-top">${tabs}</div><div class="empty">${esc(line[0])}<br/>${esc(line[1])}</div>`;
   }
@@ -878,7 +895,7 @@ function renderServices() {
       <div class="title">${x.tier ? `<span class="chip">${esc(x.tier)}</span>` : ""}${esc(x.name)}</div>${sconfirm === x.id && x.available
         ? `<div class="detail ask">${esc(t("$AG_UI_BuyQ", "Buy {0}?", x.name))}</div>`
         : `<div class="detail">${esc(everyHold && qhold === "@all" && x.holdName ? `${x.holdName} · ${x.desc}` : x.desc)}</div>`}
-      <div class="foot">${x.cost ? `<span class="cost">${esc(t("$AG_UI_NMerit", "{0} merit", x.cost))}</span>` : ""}${x.rep ? `<span class="cost">${esc(t("$AG_UI_NRep", "{0} rep", x.rep))}</span>` : ""}${x.gold ? `<span class="cost">${esc(t("$AG_UI_NGold", "{0} gold", x.gold))}</span>` : ""}<span class="why">${esc(x.note || "")}</span>
+      <div class="foot">${x.free ? `<span class="cost">${esc(t("$AG_UI_PriceFree", "Free"))}</span>` : ""}${x.cost ?`<span class="cost">${esc(t("$AG_UI_NMerit", "{0} merit", x.cost))}</span>` : ""}${x.rep ? `<span class="cost">${esc(t("$AG_UI_NRep", "{0} rep", x.rep))}</span>` : ""}${x.gold ? `<span class="cost">${esc(t("$AG_UI_NGold", "{0} gold", x.gold))}</span>` : ""}<span class="why">${esc(x.note || "")}</span>
         ${!x.available ? "" : sconfirm === x.id
           ? `<button class="btn" data-sconfirm="">${esc(t("$AG_UI_Cancel", "Cancel"))}</button><button class="btn" data-action="service:${esc(x.id)}">${esc(t("$AG_UI_Buy", "Buy"))}</button>`
           : asks(x) ? `<button class="btn" data-sconfirm="${esc(x.id)}">${esc(t("$AG_UI_Buy", "Buy"))}</button>`
@@ -1350,17 +1367,31 @@ function move(dir) {
   const c = current();
   if (!c) { focusFirst(); return; }
   const p = center(c), vert = dir === "up" || dir === "down", inMain = !!c.closest("#main");
-  let best = null, bestScore = Infinity;
+  const cand = [];
   for (const b of targets()) {
     if (b === c) continue;
     if (!vert && !!b.closest("#main") !== inMain) continue;  // left/right stay in the content, or in the tab bar
     const q = center(b), dx = q.x - p.x, dy = q.y - p.y;
     const ahead = dir === "up" ? -dy : dir === "down" ? dy : dir === "left" ? -dx : dx;
     if (ahead <= 4) continue;
-    const score = ahead + 2.5 * (vert ? Math.abs(dx) : Math.abs(dy));
-    if (score < bestScore) { bestScore = score; best = b; }
+    cand.push({ b, ahead, side: vert ? Math.abs(dx) : Math.abs(dy) });
   }
-  if (best) { focusKey = keyOf(best); mark(best); }
+  if (!cand.length) return;
+  /* up and down go by line: the nearest line of buttons that way (a row's buttons share one), then the one in it nearest
+     across. Weighing distance alone let the pager straight below beat the rows, whose buttons stand at their far right */
+  let pool = cand;
+  if (vert) {
+    /* within the column it starts in (the Services side menu, the content beside it, the tab bar), leaving it only when
+       nothing is further that way: the side menu's buttons and the content's rows stand at different heights, so the
+       nearest line was often the other column's */
+    const col = (b) => b.closest(".sections") ? "side" : b.closest("#main") ? "main" : "top";
+    const mine = cand.filter((x) => col(x.b) === col(c));
+    if (mine.length) pool = mine;
+    const near = Math.min(...pool.map((x) => x.ahead)); pool = pool.filter((x) => x.ahead <= near + 12);
+  }
+  const score = (x) => vert ? x.side : x.ahead + 2.5 * x.side;
+  const best = pool.reduce((a, x) => score(x) < score(a) ? x : a).b;
+  focusKey = keyOf(best); mark(best);
 }
 function stepTab(d) {
   if (data && data.cardOnly) return;

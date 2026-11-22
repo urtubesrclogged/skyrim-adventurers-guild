@@ -12,9 +12,16 @@
      AG_SkyrimNetPartyFaction     0..4 an active member of party, at Bond tier bondWords[n]; 10 + n former member of parties[n] #}
 {% if json_file_exists("AdventurersGuild/SkyrimNet/state") %}
     {% set ags = read_json("AdventurersGuild/SkyrimNet/state") %}
+    {# its own section, as SkyrimNet's are, headed only when a line below will show: otherwise the lines read as part of
+       whatever section came before #}
+    {% set agClerk = get_faction_rank(actorUUID, "AGHallClerkFaction") %}
+    {% set agCounter = get_faction_rank(actorUUID, "AG_GuildLiaisonFaction") >= 0 or agClerk >= 0 %}
     {% if is_player(actorUUID) %}
+        {% if ags.ledger.registered or (ags.party.party and ags.party.renown >= 1) %}
+        ## Adventurers Guild
+        {% endif %}
         {% if ags.ledger.registered %}
-        - Adventurers Guild: {{ ags.ledger.rank }}-rank adventurer (background; mention only when it is relevant)
+        - {{ ags.ledger.rank }}-rank adventurer (background; mention only when it is relevant)
         {% endif %}
         {# The player's party is only common knowledge once it has a reputation (renown >= 1); its own members and the
            Guild reps (below) always know it. #}
@@ -23,24 +30,26 @@
         {% endif %}
     {% else %}
         {% set agStanding = get_faction_rank(actorUUID, "AG_SkyrimNetStandingFaction") %}
-        {% if agStanding >= 0 and agStanding <= 5 %}
-        - Adventurers Guild: {{ at(ags.letters, agStanding) }}-rank adventurer (background; mention only when it is relevant)
-        {% elif agStanding >= 10 and agStanding <= 15 %}
-        - Adventurers Guild: retired {{ at(ags.letters, agStanding - 10) }}-rank adventurer, set aside under the Guild's Neutrality Oath when they took up another service; still quietly proud of the old rank (background; mention only when it is relevant)
-        {% endif %}
         {% set agNote = get_faction_rank(actorUUID, "AG_SkyrimNetNoteFaction") %}
+        {% set agTie = get_faction_rank(actorUUID, "AG_SkyrimNetPartyFaction") %}
+        {% if agCounter or (agStanding >= 0 and agStanding <= 5) or (agStanding >= 10 and agStanding <= 15) or (agNote >= 0 and agNote < length(ags.notes)) or (agTie >= 0 and agTie <= 4 and ags.party.party) or (agTie >= 10 and agTie - 10 < length(ags.party.parties)) %}
+        ## Adventurers Guild
+        {% endif %}
+        {% if agStanding >= 0 and agStanding <= 5 %}
+        - {{ at(ags.letters, agStanding) }}-rank adventurer (background; mention only when it is relevant)
+        {% elif agStanding >= 10 and agStanding <= 15 %}
+        - Retired {{ at(ags.letters, agStanding - 10) }}-rank adventurer, set aside under the Guild's Neutrality Oath when they took up another service; still quietly proud of the old rank (background; mention only when it is relevant)
+        {% endif %}
         {% if agNote >= 0 and agNote < length(ags.notes) %}
         - {{ at(ags.notes, agNote) }}
         {% endif %}
-        {% set agTie = get_faction_rank(actorUUID, "AG_SkyrimNetPartyFaction") %}
         {% if agTie >= 0 and agTie <= 4 and ags.party.party %}
         - A sworn member of {{ player.name }}'s adventuring party, {{ ags.party.name }} (its members: {{ ags.party.membersText }}); their bond with {{ player.name }} is {{ at(ags.party.bondWords, agTie) }}. Proud of the party and its name (background; mention only when it is relevant)
         {% elif agTie >= 10 and agTie - 10 < length(ags.party.parties) %}
         - Once travelled with {{ player.name }} in the adventuring party {{ at(ags.party.parties, agTie - 10) }}
         {% endif %}
     {% endif %}
-    {% set agClerk = get_faction_rank(actorUUID, "AGHallClerkFaction") %}
-    {% if get_faction_rank(actorUUID, "AG_GuildLiaisonFaction") >= 0 or agClerk >= 0 %}
+    {% if agCounter %}
         {# the duties in full, and why the ranks are thin: knowledge pack entries ag_liaison_duties, ag_dwindling, ag_ledgers #}
         {% if agClerk >= 0 %}
         - Keeps the counter of the Adventurers Guild Hall as one of its clerks: registration, trophies, reports, the Guild's services and cases for promotion
@@ -51,7 +60,7 @@
         - Knows the Guild's record of {{ player.name }} below, but raises it only when {{ player.name }} brings Guild business or asks about it; never brings it up unprompted while {% if agClerk >= 0 %}off shift{% else %}serving drinks{% endif %} or chatting
             {% set led = ags.ledger %}
             {% if led.registered %}
-        - The Guild's record of {{ player.name }}: {{ led.rank }}-rank adventurer, {{ led.reputation }} Reputation, {{ led.merit }} Merit to spend{% if led.promotionReady %}; eligible for promotion to {{ led.next.rank }}-rank and only needs to ask here and pay the {{ led.promotionFee }} gold promotion fee{% else %}{% if led.next %}; {{ led.next.rank }}-rank needs {{ led.next.reputationShort }} more Reputation{% if led.next.levelShort > 0 %} and more seasoning in the field{% endif %}{% else %}; the highest rank the Guild grants{% endif %}{% endif %}{% if led.workRank %}; the Guild lets {{ player.name }} take work up to {{ led.workRank }}-rank, one rank above their own{% endif %}
+        - The Guild's record of {{ player.name }}: {{ led.rank }}-rank adventurer, {{ led.reputation }} Reputation, {{ led.merit }} Merit to spend{% if led.promotionReady %}; eligible for promotion to {{ led.next.rank }}-rank and only needs to ask here and pay the {{ led.promotionFee }} gold promotion fee{% else %}{% if led.next %}; {{ led.next.rank }}-rank needs {{ led.next.reputationShort }} more Reputation{% if led.next.levelShort > 0 %} and more seasoning in the field{% endif %}{% else %}; the highest rank the Guild grants{% endif %}{% endif %}{% if led.hero %}; named Hero of the Guild by its Guild Master, the first in the Guild's history{% endif %}{% if led.workRank %}; the Guild lets {{ player.name }} take work up to {{ led.workRank }}-rank, one rank above their own{% endif %}
         - {{ player.name }}'s Appraisal: {% if led.appraisal == "none" %}not learned (they cannot read ranks at all; the first level is sold here for Merit){% else %}level {{ led.appraisal }} of III{% endif %}
         - Does all of {{ player.name }}'s Guild business (jobs, missives, reports, trophies, services, the guild card) at the counter: when {{ player.name }} brings Adventurers Guild business, opens the counter for them with the {% if agClerk >= 0 %}AG_HallOpenGuildCounter{% else %}AG_OpenGuildCounter{% endif %} action
             {% set lp = ags.party %}

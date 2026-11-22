@@ -34,6 +34,7 @@
 #include <unordered_set>
 #include <fstream>
 #include <mutex>
+#include <set>
 
 namespace AG::Guild
 {
@@ -106,6 +107,13 @@ namespace AG::Guild
 		// the plugin can be removed without leaving stat changes baked into the save. Cancel restores everything.
 		std::atomic<bool>            g_dormant{ false };
 		std::atomic<SaveData>        g_saveData{ SaveData::kNone };  // set as a save loads; see Guild.h
+		// Hero of the Guild (2.0, the hall's quest "Guild Secrets"): still rank S to the engine; the card shows SS, the
+		// blessing ability is on the player, and the Heroic Guild Box is offered, the first one free (co-save)
+		std::atomic<bool>            g_hero{ false };
+		std::atomic<bool>            g_heroBoxTaken{ false };  // the free first Heroic box has been bought
+		// (2.0) a promotion that unlocks a Guild Box tier (D the Guild Box, C Blessed, B Cursed) gives the first box of that
+		// tier: it is free at the counter until taken (co-save; caller holds g_lock). Only promotions from this version on
+		std::set<int>                g_freeBoxes;
 		std::array<int, 3>           g_training{};      // purchased steps: Health, Stamina, Magicka
 		int                          g_perkPoints{ 0 }; // perk points bought (1.6.0); the points themselves live in the game's save
 		// MCM > System > Reputation for ranks (1.6.3): percent of guild.json's promotion Reputation this game asks for,
@@ -186,6 +194,7 @@ namespace AG::Guild
 		std::vector<RE::SpellItem*>                g_augmentSpells;  // [index in shop.json's list]
 		int                                        g_augment{ -1 };  // the Augment the player has; guarded by g_lock
 		float                                      g_augmentUntil{ 0.0f };  // game days passed at which it ends
+		RE::SpellItem*                             g_heroAbility{ nullptr };  // AG_Ab_HeroOfTheGuild (0xCDD): on the player while a Hero
 
 		void Hud(const std::string& a_msg)
 		{
@@ -196,6 +205,64 @@ namespace AG::Guild
 		{
 			SKSE::ModCallbackEvent ev{ a_name, a_str.c_str(), a_num, RE::PlayerCharacter::GetSingleton() };
 			if (auto* src = SKSE::GetModCallbackEventSource()) src->SendEvent(&ev);
+		}
+
+		// The quest's first step, its script's Begin (the stamps' objectives, or "speak to Willem"): called once Quest.Start has
+		// returned, so the quest is running. (2026-11-21: a quest started by a call runs no OnInit then - that ran once, when the
+		// game first set the quest up - so the script was never told and the quest sat at stage 0.) Begin does nothing past stage 0.
+		void BeginGuildSecrets(RE::TESQuest* a_q, const char* a_why)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm || !a_q) return;
+			const auto handle = vm->GetObjectHandlePolicy()->GetHandleForObject(static_cast<RE::VMTypeID>(RE::TESQuest::FORMTYPE), a_q);
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			auto* args = RE::MakeFunctionArguments();
+			const bool ok = handle && vm->DispatchMethodCall(handle, "AGHallGuildSecretsQuestScript", "Begin", args, cb);
+			delete args;
+			SKSE::log::info("Guild: Guild Secrets begun ({}){}", a_why, ok ? "" : " - the call was not made");
+		}
+
+		class SecretsStarted : public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				const bool started = a_result.IsBool() && a_result.GetBool();
+				SKSE::GetTaskInterface()->AddTask([started] {
+					auto* q = GuildHall::GuildSecretsQuest();
+					if (started && q && q->GetCurrentStageID() == 0) BeginGuildSecrets(q, "started");
+					else if (!started) SKSE::log::warn("Guild: Guild Secrets did not start (Quest.Start returned false)");
+				});
+			}
+			bool CanSave() const override { return false; }
+			void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+		};
+
+		// The hall's quest "Guild Secrets" (2.0) is offered to a rank S member who is not yet a Hero: started right after a
+		// promotion to S, and on every game load while it is neither running nor done; once Quest.Start returns, its script's
+		// Begin (above). A save where it runs still at stage 0 is begun on load. Nothing without the hall's plugin, a hall built
+		// before the quest, or while prepared for uninstall. Started through Papyrus's Quest.Start (on every runtime).
+		void StartGuildSecrets(const char* a_why)
+		{
+			if (g_hero.load() || g_dormant.load()) return;
+			{
+				std::lock_guard l(g_lock);
+				if (!g_registered || g_rank != kRankCount - 1) return;
+			}
+			auto* q = GuildHall::GuildSecretsQuest();
+			if (!q || q->IsCompleted() || q->GetCurrentStageID() >= 100) return;
+			if (QuestBoard::Running(q)) {
+				if (q->GetCurrentStageID() == 0) BeginGuildSecrets(q, std::format("running at stage 0, {}", a_why).c_str());
+				return;
+			}
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) return;
+			const auto handle = vm->GetObjectHandlePolicy()->GetHandleForObject(static_cast<RE::VMTypeID>(RE::TESQuest::FORMTYPE), q);
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new SecretsStarted());
+			auto* args = RE::MakeFunctionArguments();
+			const bool ok = handle && vm->DispatchMethodCall(handle, "Quest", "Start", args, cb);
+			delete args;
+			SKSE::log::info("Guild: the hall's quest Guild Secrets {:08X} started ({}){}", q->GetFormID(), a_why, ok ? "" : " - the call was not made");
 		}
 
 		float Today()
@@ -242,22 +309,36 @@ namespace AG::Guild
 			return it == counts.end() ? 0 : it->second;
 		}
 
+		// The next rank's promotion trial has been started (the clerk sent the player to Willem, stage 10 on): the eligibility
+		// was checked when the player asked for the promotion, and from then on the quest decides; level, Reputation and a
+		// bounty are not asked again until it ends (a Guild Box bought during the trial spends
+		// Reputation, and the passed trial's card was refused for being 75 short, with nothing saying why)
+		bool TrialStarted(int a_rank)
+		{
+			if (!GuildHall::TrialsOn()) return false;
+			auto* q = GuildHall::TrialQuest(a_rank);
+			if (!q || !q->IsRunning()) return false;
+			const auto stage = q->GetCurrentStageID();
+			return stage >= 10 && stage < 100;
+		}
+
 		// caller holds g_lock
 		bool ReadyLocked()
 		{
 			if (!g_registered || g_rank < 0 || g_rank >= kRankCount - 1) return false;
 			auto* pc = RE::PlayerCharacter::GetSingleton();
 			const int next = g_rank + 1;
+			if (TrialStarted(next)) return true;  // checked when the trial began; the quest decides now
 			return pc && !g_bountyActive.load() && g_reputation >= RepNeeded(next) && pc->GetLevel() >= MinLevel(next);
 		}
 
-		// Everything a promotion needs is met, but a bounty has it on hold
+		// Everything a promotion needs is met, but a bounty has it on hold (never during a started trial)
 		bool BlockedLocked()
 		{
 			if (!g_registered || g_rank < 0 || g_rank >= kRankCount - 1 || !g_bountyActive.load()) return false;
 			auto* pc = RE::PlayerCharacter::GetSingleton();
 			const int next = g_rank + 1;
-			return pc && g_reputation >= RepNeeded(next) && pc->GetLevel() >= MinLevel(next);
+			return pc && !TrialStarted(next) && g_reputation >= RepNeeded(next) && pc->GetLevel() >= MinLevel(next);
 		}
 
 		// Placement at registration: highest rank whose level floor the player meets, capped.
@@ -412,6 +493,17 @@ namespace AG::Guild
 			SendModEvent("AG_RankChanged", LetterStr(rank), static_cast<float>(rank));
 			MissiveWatch::MakeBoardsDue("promotion");
 			SKSE::log::info("Guild: promoted to rank {}", Letter(rank));
+			// the Guild Box tier this rank unlocks: its first box is the Guild's gift, free at the counter
+			for (auto& o : Wares::Offers()) {
+				if (o.hero || o.rank != rank) continue;
+				{
+					std::lock_guard l(g_lock);
+					g_freeBoxes.insert(o.tier);
+				}
+				Hud(Loc::F("$AG_Hud_FreeBox", "Your rank opens the {}: the first one is the Guild's gift, waiting at the counter.", o.name));
+				SKSE::log::info("Guild: a free {} owed (rank {} unlocks it)", o.id, Letter(rank));
+			}
+			if (rank == kRankCount - 1) StartGuildSecrets("promoted to rank S");
 		}
 
 		// ---- event sinks ----
@@ -664,6 +756,9 @@ namespace AG::Guild
 				j["cardStamps"] = GuildCard::HoldStamps();
 				j["cardIssuedAt"] = GuildCard::IssuedAt();
 				j["cardStampsEver"] = GuildCard::EverStampedList();
+				j["hero"] = g_hero.load();
+				j["heroBoxTaken"] = g_heroBoxTaken.load();
+				j["freeBoxes"] = g_freeBoxes;
 				j["bounties"] = g_bountySeen;
 				j["bountyKnown"] = g_bountyKnown;
 				j["bountyCarry"] = g_bountyCarry;
@@ -699,6 +794,9 @@ namespace AG::Guild
 			GuildCard::SetIssued(false);
 			GuildCard::SetSeal({});
 			GuildCard::SetHoldStamps({});
+			g_hero = false;
+			g_heroBoxTaken = false;
+			g_freeBoxes.clear();
 			g_bountySeen.clear();
 			g_bountyKnown = false;
 			g_bountyCarry = 0.0;
@@ -778,6 +876,9 @@ namespace AG::Guild
 						GuildCard::SetIssuedAt(j.value("cardIssuedAt", std::string()));
 						// a save from before this was kept: what is on the card now has been stamped before
 						GuildCard::SetEverStamped(j.value("cardStampsEver", j.value("cardStamps", std::vector<std::string>{})));
+						g_hero = j.value("hero", false);
+						g_heroBoxTaken = j.value("heroBoxTaken", false);
+						g_freeBoxes = j.value("freeBoxes", std::set<int>{});
 						g_bountySeen = j.value("bounties", std::map<std::string, int>{});
 						g_bountyKnown = j.value("bountyKnown", false);
 						g_bountyCarry = j.value("bountyCarry", 0.0);
@@ -1016,6 +1117,7 @@ namespace AG::Guild
 				g_trainSpells[st].push_back(sp);
 			}
 		}
+		g_heroAbility = Own<RE::SpellItem>(0xCDD);
 		g_augmentSpells.clear();
 		for (int n = 0; n < 8; ++n) {
 			auto* sp = dh->LookupForm<RE::SpellItem>(0xCC0 + n, kPlugin);
@@ -1079,6 +1181,8 @@ namespace AG::Guild
 		}
 		SyncGlobals();
 		ApplyAbilities();
+		GuildCard::SyncAllStampsGlobal();
+		StartGuildSecrets("game loaded");
 		if (Registered()) DropRegistrationNote();  // a game registered with a 1.5.0 beta still carries it
 		// Once: the count of lines found by their IDs, taken again now that a game is loaded. Said only when it differs
 		// from start-up - which would mean the answer depends on when it is asked (a timing fault, not a renumbering).
@@ -1497,31 +1601,60 @@ namespace AG::Guild
 		const auto it = std::ranges::find(offers, a_tier, &Wares::Offer::tier);
 		if (it == offers.end()) return Loc::T("$AG_Buy_Unknown", "That service is not available yet.");
 		const auto& o = *it;
+		// a Hero's first Heroic box, and the first box of a tier a promotion unlocked, are the Guild's gift: no Merit,
+		// Reputation or gold (taken here, so a second press is priced)
+		bool rankGift = false;
 		{
 			std::lock_guard l(g_lock);
-			if (!g_registered) return Loc::T("$AG_Buy_Unknown", "That service is not available yet.");
-			if (g_rank < o.rank) return Loc::F("$AG_Buy_WareRank", "{} requires Rank {}.", o.name, Letter(o.rank));
-			if (g_merit < o.merit) return Loc::F("$AG_Svc_NeedMerit", "You need {} Merit.", o.merit);
-			if (g_reputation < o.reputation) return Loc::F("$AG_Buy_WareRep", "It costs {} Reputation, and you have less.", o.reputation);
+			rankGift = !o.hero && g_freeBoxes.erase(o.tier) > 0;
 		}
-		if (GoldCount() < o.gold) return Loc::F("$AG_Buy_WareGold", "It costs {} gold.", o.gold);
+		const bool heroGift = !rankGift && o.hero && !g_heroBoxTaken.exchange(true);
+		const bool gift = rankGift || heroGift;
+		const int  merit = gift ? 0 : o.merit, reputation = gift ? 0 : o.reputation, gold = gift ? 0 : o.gold;
+		const auto refuse = [rankGift, heroGift, tier = o.tier](std::string a_msg) {
+			if (heroGift) g_heroBoxTaken = false;  // nothing was bought: the gift is still to come
+			if (rankGift) {
+				std::lock_guard l(g_lock);
+				g_freeBoxes.insert(tier);
+			}
+			return a_msg;
+		};
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return refuse(Loc::T("$AG_Buy_Unknown", "That service is not available yet."));
+			if (g_rank < o.rank) return refuse(Loc::F("$AG_Buy_WareRank", "{} requires Rank {}.", o.name, Letter(o.rank)));
+			if (g_merit < merit) return refuse(Loc::F("$AG_Svc_NeedMerit", "You need {} Merit.", merit));
+			if (g_reputation < reputation) return refuse(Loc::F("$AG_Buy_WareRep", "It costs {} Reputation, and you have less.", reputation));
+		}
+		if (GoldCount() < gold) return refuse(Loc::F("$AG_Buy_WareGold", "It costs {} gold.", gold));
 		std::string err;
 		const auto  made = Wares::Make(a_tier, err);
 		if (!made) {
 			SKSE::log::warn("Guild: no ware of tier {} could be made ({})", a_tier, err);
-			return Loc::T("$AG_Buy_WareNone", "The Guild's vaults have nothing of that kind for you just now.");
+			return refuse(Loc::T("$AG_Buy_WareNone", "The Guild's vaults have nothing of that kind for you just now."));
 		}
-		TrySpendMerit(o.merit, Loc::F("$AG_Log_Ware", "Bought {} ({} Merit, {} gold).", made->name, o.merit, o.gold));
-		if (o.gold > 0 && g_gold) {
-			RE::PlayerCharacter::GetSingleton()->RemoveItem(g_gold, o.gold, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-			Hud(Loc::F("$AG_Hud_GoldRemoved", "{} gold removed.", o.gold));
+		if (heroGift) {
+			std::lock_guard l(g_lock);
+			LogLocked(Loc::F("$AG_Log_WareFree", "Received {}, the Guild's gift to its Hero.", made->name));
+			SKSE::log::info("Guild: the free first Heroic box given");
+		} else if (rankGift) {
+			std::lock_guard l(g_lock);
+			LogLocked(Loc::F("$AG_Log_WareRankGift", "Received {}, the Guild's gift for a new rank.", made->name));
+			SKSE::log::info("Guild: the free {} given", o.id);
+		} else
+			TrySpendMerit(merit, Loc::F("$AG_Log_Ware", "Bought {} ({} Merit, {} gold).", made->name, merit, gold));
+		if (gold > 0 && g_gold) {
+			RE::PlayerCharacter::GetSingleton()->RemoveItem(g_gold, gold, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			Hud(Loc::F("$AG_Hud_GoldRemoved", "{} gold removed.", gold));
 		}
-		LoseReputation(o.reputation, Loc::T("$AG_Why_Ware", "a gambler's shortcut at the counter"), false);
+		LoseReputation(reputation, Loc::T("$AG_Why_Ware", "a gambler's shortcut at the counter"), false);
 		auto lines = nlohmann::json::array();
 		for (auto& line : made->lines) lines.push_back({ { "text", line.text }, { "curse", line.curse } });
 		PrismaToast::ShowLootBox({ { "tierId", o.id }, { "tier", Loc::F("$AG_Ware_ToastTier", "{} Item", made->tier) }, { "name", made->name }, { "lines", lines },
-									 { "price", Loc::F("$AG_Ware_Price", "{} Merit · {} Reputation · {} gold", o.merit, o.reputation, o.gold) } },
+									 { "price", gift ? Loc::T("$AG_Ware_PriceFree", "The Guild's gift to its Hero")
+													 : Loc::F("$AG_Ware_Price", "{} Merit · {} Reputation · {} gold", merit, reputation, gold) } },
 			Wares::LootBoxSounds(a_tier, PrismaToast::Sounds() == PrismaToast::SoundSet::kDrums));
+		if (gift) Counter::Refresh();  // the next Heroic box has its price again
 		return Loc::F("$AG_Buy_Ware", "You bought {}.", made->name);
 	}
 
@@ -1553,6 +1686,7 @@ namespace AG::Guild
 		j["registered"] = g_registered;
 		j["rank"] = g_rank;
 		j["letter"] = g_registered ? LetterStr(g_rank) : "-";
+		j["hero"] = g_registered && g_hero.load();  // Hero of the Guild: the card shows rank SS (still S to the engine)
 		j["level"] = level;
 		j["merit"] = g_merit;
 		j["reputation"] = g_reputation;
@@ -1610,14 +1744,17 @@ namespace AG::Guild
 		// Guild Boxes (1.6.0): one row per tier on offer, priced in Merit, Reputation and gold
 		{
 			const int gold = GoldCount();
+			const bool gift = HeroBoxFree();  // a Hero's first Heroic box costs nothing
 			for (auto& o : Wares::Offers()) {
+				const bool free = (gift && o.hero) || g_freeBoxes.contains(o.tier);  // (caller holds g_lock)
+				const int  merit = free ? 0 : o.merit, reputation = free ? 0 : o.reputation, price = free ? 0 : o.gold;
 				std::string note;
 				if (g_rank < o.rank) note = Loc::F("$AG_Note_NeedRank", "Requires Rank {}", Letter(o.rank));
-				else if (g_merit < o.merit) note = Loc::T("$AG_Note_NoMerit", "Not enough Merit");
-				else if (g_reputation < o.reputation) note = Loc::T("$AG_Note_NoRep", "Not enough Reputation");
-				else if (gold < o.gold) note = Loc::T("$AG_UI_NotEnoughGold", "Not enough gold");
+				else if (g_merit < merit) note = Loc::T("$AG_Note_NoMerit", "Not enough Merit");
+				else if (g_reputation < reputation) note = Loc::T("$AG_Note_NoRep", "Not enough Reputation");
+				else if (gold < price) note = Loc::T("$AG_UI_NotEnoughGold", "Not enough gold");
 				services.push_back({ { "id", std::format("ware:{}", o.tier) }, { "section", Loc::T("$AG_Sec_GuildBoxes", "Guild Boxes") }, { "sectionId", "Guild Boxes" },
-					{ "name", o.name }, { "desc", o.desc }, { "cost", o.merit }, { "rep", o.reputation }, { "gold", o.gold }, { "available", note.empty() }, { "note", note } });
+					{ "name", o.name }, { "desc", o.desc }, { "cost", merit }, { "rep", reputation }, { "gold", price }, { "free", free }, { "available", note.empty() }, { "note", note } });
 			}
 		}
 		j["services"] = std::move(services);
@@ -1814,7 +1951,35 @@ namespace AG::Guild
 			if (w && !has) pc->AddSpell(g_augmentSpells[n]);
 			else if (!w && has) pc->RemoveSpell(g_augmentSpells[n]);
 		}
+		// Hero of the Guild: the blessing, for as long as the player is a Hero
+		if (g_heroAbility) {
+			const bool w = !dormant && g_hero.load(), has = pc->HasSpell(g_heroAbility);
+			if (w && !has) pc->AddSpell(g_heroAbility);
+			else if (!w && has) pc->RemoveSpell(g_heroAbility);
+		}
 	}
+
+	bool IsHero() { return g_hero.load(); }
+
+	void MakeHero()
+	{
+		const bool first = !g_hero.exchange(true);
+		if (first) {
+			std::lock_guard l(g_lock);
+			LogLocked(Loc::T("$AG_Log_Hero", "Named Hero of the Guild."));
+		}
+		SKSE::log::info("Guild: MakeHero{}", first ? " - the player is now Hero of the Guild" : " (already a Hero: the blessing checked)");
+		// the ability and the notice on the game thread (this is called from Papyrus)
+		SKSE::GetTaskInterface()->AddTask([first] {
+			ApplyAbilities();
+			if (!first) return;
+			PrismaToast::Show(Loc::T("$AG_Toast_Hero", "HERO OF THE GUILD"), Loc::F("$AG_Toast_RankAdventurer", "Rank {} Adventurer", "SS"), "tex/rank_SS.png",
+				PrismaToast::Priority::kImportant, PrismaToast::Cue::kPromoted);
+			Counter::Refresh();
+		});
+	}
+
+	bool HeroBoxFree() { return g_hero.load() && !g_heroBoxTaken.load(); }
 
 	bool HasAugmentSpell(int a_index) { return a_index >= 0 && a_index < static_cast<int>(g_augmentSpells.size()); }
 
@@ -2039,6 +2204,7 @@ namespace AG::Guild
 		j["hasCard"] = hasCard;  // a liaison knows when the card is lost, and what a new one costs
 		if (!g_registered) return j.dump();
 		j["rank"] = LetterStr(g_rank);
+		if (g_hero.load()) j["hero"] = true;   // named Hero of the Guild (Guild Secrets): the AI mods' record line says so
 		j["merit"] = g_merit;
 		j["reputation"] = g_reputation;
 		j["promotionReady"] = ReadyLocked();
@@ -2190,6 +2356,66 @@ namespace AG::Guild
 		SendModEvent("AG_RankChanged", LetterStr(rank), static_cast<float>(rank));
 		SKSE::log::info("Guild: rank recalculated from level {} - rank {}, reputation {}", level, Letter(rank), rep);
 		return Loc::F("$AG_RankReset_Done", "Level {}: you are now Rank {} with {} Reputation.", level, Letter(rank), rep);
+	}
+
+	// ---- the console command "ag" (Console.cpp) ----
+	// A member's Merit, Reputation or rank set outright, from the console. Each leaves a line in the records ("Guild records
+	// amended: ..."), which reaches the liaisons' ledger and CHIM's news like any other line.
+
+	bool SetMerit(int a_value)
+	{
+		int value;
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return false;
+			value = g_merit = std::max(0, a_value);
+			LogLocked(Loc::F("$AG_Log_ConsoleSet", "Guild records amended: {} set to {}.", Loc::T("$AG_Console_StatMerit", "Merit"), value));
+		}
+		SKSE::log::info("Guild: merit set to {} (console)", value);
+		SyncGlobals();
+		Counter::Refresh();
+		return true;
+	}
+
+	bool SetReputation(int a_value)
+	{
+		int value;
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return false;
+			value = g_reputation = std::max(0, a_value);
+			LogLocked(Loc::F("$AG_Log_ConsoleSet", "Guild records amended: {} set to {}.", Loc::T("$AG_Console_StatRep", "Reputation"), value));
+		}
+		SKSE::log::info("Guild: reputation set to {} (console)", value);
+		SyncGlobals();  // "ready for promotion" follows it
+		Counter::Refresh();
+		return true;
+	}
+
+	// As the MCM's rank recalculation does, and what a promotion sets going: the card, the boards' work for the new rank (and
+	// postings above a lowered one taken down), rank S's quest.
+	bool SetRank(int a_rank)
+	{
+		int rank, was;
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return false;
+			was = g_rank;
+			rank = g_rank = std::clamp(a_rank, 0, kRankCount - 1);
+			LogLocked(Loc::F("$AG_Log_ConsoleSet", "Guild records amended: {} set to {}.", Loc::T("$AG_Console_StatRank", "Rank"), Letter(rank)));
+		}
+		SKSE::log::info("Guild: rank set to {} (console; was {})", Letter(rank), Letter(was));
+		SyncGlobals();
+		GuildCard::Sync(false);  // the card carries the rank
+		Counter::Refresh();
+		SendModEvent("AG_RankChanged", LetterStr(rank), static_cast<float>(rank));
+		if (rank < was) {
+			MissiveWatch::WithdrawAboveRank();
+			NoticeWatch::WithdrawAboveRank();
+		}
+		if (rank != was) MissiveWatch::MakeBoardsDue("rank set from the console");
+		if (rank == kRankCount - 1) StartGuildSecrets("rank set to S from the console");
+		return true;
 	}
 
 	void DebugSetRank(int a_rank)

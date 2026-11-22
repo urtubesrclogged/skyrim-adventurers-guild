@@ -263,6 +263,7 @@
      "id": "MA3",
      "parent": "MA0",
      "prompt": "How do you and Nessa get along?",
+     "openedIds": "22A0",
      "rank": null,
      "gate": [
       "member"
@@ -273,6 +274,9 @@
        "": [
         "She's like a little sister who reads too many legends. She's sweet, she's braver than she thinks, and she talks in her sleep.",
         "Someone has to make sure she eats and goes to bed at a sensible hour."
+       ],
+       "opened:AGHallSteadyHandsQuest": [
+        "The girl used to talk in her sleep about legends. Now she sleeps like a stone and wakes up smiling. There's something different about the way she smiles now though."
        ]
       }
      },
@@ -371,7 +375,7 @@
      "id": "EL2a",
      "parent": "EL2",
      "prompt": "What happened?",
-     "rank": "C",
+     "rank": "D",
      "gate": [
       "member"
      ],
@@ -393,7 +397,28 @@
     {
      "id": "EL2b",
      "parent": "EL0",
-     "prompt": "I've seen you with that bow in the basement.",
+     "prompt": "About the bow you've been practicing with in the basement...",
+     "trunk": "2280",
+     "until": "AGHallNessaQuestDoneGlobal",
+     "rank": null,
+     "gate": [
+      "member"
+     ],
+     "needs": [],
+     "says": {
+      "AGHallClerkEvening": {
+       "": [
+        "Getting ready. I won't freeze up again like that barrow back then outside Markarth.",
+        "Next time I go in, I want my hands steady and someone good beside me."
+       ]
+      }
+     },
+     "lock": ["AGHallClerkEvening"]
+    },
+    {
+     "id": "EL2c",
+     "parent": "EL2b",
+     "prompt": "Do you think you're ready to try again?",
      "rank": "C",
      "gate": [
       "member"
@@ -402,34 +427,17 @@
      "says": {
       "AGHallClerkEvening": {
        "": [
-        "That bow's for one place. The barrow outside Markarth. I went in once and came out the wrong way.",
-        "Next time I go in, I want my hands steady and someone good beside me."
+        "I do. I'd start with something smaller, though, and with someone who's done it before. Someone like you, maybe."
        ]
       }
      },
      "lock": {
       "AGHallClerkEvening": [
-       "That's a secret, for now. Climb a rank or two, and I might share it."
+       "Not yet. Ask me again when you've a few more jobs behind you."
       ]
-     }
-    },
-    {
-     "id": "EL2c",
-     "parent": "EL2b",
-     "prompt": "Would you go into a barrow again?",
-     "rank": "C",
-     "gate": [
-      "member"
-     ],
-     "needs": [],
-     "says": {
-      "AGHallClerkEvening": {
-       "": [
-        "Not just any barrow. That one. And I'd want someone with me who's done it before. Someone like you, maybe."
-       ]
-      }
      },
-     "lock": null
+     "lockIds": "2290",
+     "noRepeat": true
     },
     {
      "id": "EL3",

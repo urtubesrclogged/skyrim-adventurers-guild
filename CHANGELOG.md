@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.0-beta.1
+
+**New**
+- New Quest: For those who reach the very top of the Guild. What's next after S?
+- New Quest: Nessa has a story of her own; can you help her become an adventurer?  (HINT: ask her about her bow once you're at least rank C.)
+- Appraisal II now gives additional info about dungeons (enemy types and numbers)
+- New console commands: `ag show`, `ag add`, and `ag set`.  Now you can use the console to adjust your rep, merit, and more!
+
+**Changes**
+- Promotion trials rebalanced.
+- Rework of random adventurers in Skyrim, and now some of them visit the hall.
+- Rework of bounties at all Guild counters.
+
+**Fixes & Improvements**
+- Complete rework of the front, back, and basement doors.  They work correctly now!
+- NPCs can correctly navigate in and out of the guild hall now.
+- Weather outside is correctly carried inside.
+- Better controller navigation on the board and counter.
+- Fixed the dragon's anchor for the S-rank trial; now stays where it's supposed to be.
+- Complete rework of guild box generation - item types, quality, & blessings all improved (and more quickly).
+- Followers no longer drop through the hall's front steps on the way out and NPCs outside shouldn't get trapped by the mesh either.
+- Various navmesh fixes and improvements.
+- Numerous tweaks & fixes to the hall itself.
+
 ## 2.0.0-alpha.4
 
 **New**

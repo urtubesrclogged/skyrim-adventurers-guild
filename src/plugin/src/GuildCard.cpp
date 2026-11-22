@@ -418,6 +418,7 @@ namespace AG::GuildCard
 		Stamp(a_city);   // a card reissued in another region carries that region's seal
 		SetHoldStamps({});          // a new card is a blank one: its hold stamps are collected again, counter by counter
 		CollectHoldStamp(a_city);   // ... starting with this counter's, if it is earned
+		SyncAllStampsGlobal();
 		SKSE::log::info("GuildCard: replacement issued for {} gold", fee);
 		return Loc::T("$AG_Card_Replaced", "The Guild has issued you a new guild card.");
 	}
@@ -466,11 +467,11 @@ namespace AG::GuildCard
 		return out;
 	}
 
-	bool CollectHoldStamp(const std::string& a_city)
+	bool CollectHoldStamp(const std::string& a_city, bool a_force)
 	{
 		if (a_city.empty() || !Guild::Registered() || Guild::Dormant() || !Has()) return false;  // no card in hand, nothing to stamp
 		const int cleared = Dungeons::ClearedIn(a_city);
-		if (cleared < Guild::StampDungeons()) return false;
+		if (cleared < Guild::StampDungeons() && !a_force) return false;
 		bool first = false;
 		{
 			std::lock_guard l(g_sealLock);
@@ -485,7 +486,57 @@ namespace AG::GuildCard
 			"tex/skin/stamp_" + StampFile(a_city) + ".png", PrismaToast::Priority::kImportant, PrismaToast::Cue::kStamped);
 		SKSE::log::info("GuildCard: stamped at {} ({} dungeon reports from the hold handed in, {} needed){}", a_city, cleared, Guild::StampDungeons(), first ? " - the first time for this hold" : "");
 		Counter::Stamped(first);
+		if (const int hold = HoldIndex(a_city); hold >= 0) Guild::Notify("AG_HoldStamped", a_city, static_cast<float>(hold));
+		SyncAllStampsGlobal();
 		return true;
+	}
+
+	namespace
+	{
+		// the nine holds' counter cities, in hold order (HoldIndex)
+		constexpr std::array<std::string_view, 9> kHoldCities{ "Whiterun", "Solitude", "Windhelm", "Riften", "Markarth", "Falkreath", "Morthal", "Dawnstar",
+			"Winterhold" };
+		constexpr RE::FormID kAllStampsGlobal = 0x9C01;  // AGHallAllStampsGlobal, the hall plugin's (its npcgen block "Guild Secrets")
+	}
+
+	std::string DebugStampAllHolds()
+	{
+		if (!Guild::Registered() || Guild::Dormant()) return "not registered";
+		if (!Has()) return "no guild card in hand";
+		std::string done;
+		for (const auto city : kHoldCities) {
+			if (CollectHoldStamp(std::string(city), true)) done += std::format("{}{}", done.empty() ? "" : ", ", city);
+		}
+		SKSE::log::info("GuildCard: DebugStampAllHolds stamped {}", done.empty() ? "nothing (all nine on the card)" : done);
+		return std::format("stamped: {}; mask now {}", done.empty() ? "none" : done, HoldStampMask());
+	}
+
+	int HoldIndex(const std::string& a_city)
+	{
+		for (std::size_t i = 0; i < kHoldCities.size(); ++i)
+			if (a_city == kHoldCities[i]) return static_cast<int>(i);
+		return -1;
+	}
+
+	int HoldStampMask()
+	{
+		int mask = 0;
+		for (const auto& city : HoldStamps())
+			if (const int hold = HoldIndex(city); hold >= 0) mask |= 1 << hold;
+		return mask;
+	}
+
+	void SyncAllStampsGlobal()
+	{
+		constexpr const char* kHall = "AdventurersGuild - Guild Hall.esp";
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto* g = dh && dh->LookupModByName(kHall) ? dh->LookupForm<RE::TESGlobal>(kAllStampsGlobal, kHall) : nullptr;
+		if (!g) return;
+		const float all = HoldStampMask() == (1 << kHoldCities.size()) - 1 ? 1.0f : 0.0f;
+		if (g->value != all) {
+			g->value = all;
+			SKSE::log::info("GuildCard: all nine hold stamps {} the card in hand", all > 0.0f ? "are on" : "are not on");
+		}
 	}
 
 	bool Issued() { return g_issued.load(); }

@@ -83,6 +83,12 @@ namespace AG::Guild
 	bool  HasAugmentSpell(int a_index);
 	void  SetAugment(int a_index, float a_days);
 	void  ApplyAbilities();                     // perks/abilities to match Appraisal + training (idempotent)
+	// Hero of the Guild (2.0, the hall's quest "Guild Secrets", AG_Native.MakeHero): the player stays rank S to the engine
+	// with this flag set (co-save). The card shows SS, the blessing "Hero of the Guild" (AG_Ab_HeroOfTheGuild) is on the
+	// player, and the Heroic Guild Box is offered, the first one free. MakeHero is idempotent: the notice only the first time.
+	bool  IsHero();
+	void  MakeHero();
+	bool  HeroBoxFree();                        // a Hero who has not yet had the free first Heroic box
 	// "Prepare to Uninstall" (MCM): take back every ability, perk and item of ours and stay dormant; Cancel undoes it
 	bool Dormant();
 	// What this save said about the Guild. Taking a posted job down cannot be undone, so it is only done on the
@@ -149,6 +155,12 @@ namespace AG::Guild
 	std::string CityName(const std::string& a_city);  // a counter's city in the player's language ($AG_City_<Name>)
 	// The player's page of the Guild ledger, compact JSON for SkyrimNet (liaisons read it; see ag_player()).
 	std::string LedgerJson();
+
+	// The console command "ag" (Console.cpp): a stat set outright, with a line in the records. False, and nothing changed,
+	// when the player is not registered. Values below 0 are 0; a rank is 0 (E) to 5 (S), and Reputation is left as it is.
+	bool SetMerit(int a_value);
+	bool SetReputation(int a_value);
+	bool SetRank(int a_rank);
 
 	// dev/test (DevBench)
 	void DebugRegister();

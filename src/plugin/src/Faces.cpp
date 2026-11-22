@@ -192,20 +192,14 @@ namespace
 
 namespace AG::Faces
 {
+	// At plugin load, the moment Face Discoloration Fix patches (inside its own load). What is in the game's code decides, not
+	// which files are installed: an installed Face Discoloration Fix built for another game version patches nothing, and
+	// stepping aside for its file alone left the hall's people with dark faces. Loaded after this plugin, it writes the same
+	// bytes over these.
 	void InstallTint()
 	{
-		// the original bytes, kept in the log so each runtime's are on record (other plugins may not have loaded yet)
-		LogBytes(Find(), "at load");
-		g_tint = "waiting for every SKSE plugin to load";
-	}
-
-	// After every SKSE plugin has loaded (Face Discoloration Fix patches inside its own load) and before the game reads any
-	// plugin. What is in the game's code decides, not which files are installed: an installed Face Discoloration Fix built for
-	// another game version patches nothing, and stepping aside for its file alone left the hall's people with dark faces.
-	void ApplyTint()
-	{
 		const auto sites = Find();
-		LogBytes(sites, "after every plugin loaded");
+		LogBytes(sites, "at load");
 		const auto ver = REL::Module::get().version().string(".");
 		std::error_code ec;
 		const bool fdfFile = std::filesystem::exists("Data/SKSE/Plugins/FaceGenFixes.dll", ec);
@@ -224,7 +218,7 @@ namespace AG::Faces
 			SKSE::log::critical("tint fix {}", g_tint);
 			return;
 		}
-		if (fdfFile || fdfLoaded) SKSE::log::warn("tint fix: {}, but the game is not patched: AG's own fix goes in", fdf);
+		if (fdfFile || fdfLoaded) SKSE::log::info("tint fix: {}, the game not patched yet: AG's own fix goes in", fdf);
 
 		REL::safe_write(sites.tias, kNop6.data(), kNop6.size());
 		REL::safe_write(sites.tinv, kNop6.data(), kNop6.size());
@@ -267,6 +261,13 @@ namespace AG::Faces
 		}
 		LogBytes(sites, "after");
 		SKSE::log::info("tint fix {} on {} {}", g_tint, Runtime(), REL::Module::get().version().string("."));
+	}
+
+	void LogTint()
+	{
+		const auto sites = Find();
+		LogBytes(sites, "after every plugin loaded");
+		SKSE::log::info("tint sites after every plugin loaded: {}", Patched(sites) ? "patched" : "NOT patched");
 	}
 
 

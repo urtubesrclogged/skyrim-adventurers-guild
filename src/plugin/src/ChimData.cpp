@@ -12,6 +12,7 @@
 #include "Party.h"
 #include "RankCore.h"
 #include "SkyrimNetData.h"
+#include "hall/hall.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -268,6 +269,7 @@ namespace AG::ChimData
 		j["ledger"] = nlohmann::json::parse(Guild::LedgerJson(), nullptr, false);
 		// what the innkeepers do not offer while it is the hall's alone (SkyrimNet reads the same from AG_Hall*Global)
 		j["hallInstalled"] = GuildHall::Loaded();  // the lore's hall / no-hall version (SkyrimNet reads AG_GuildHallInstalledGlobal)
+		j["hallSite"] = Hall::SitePlace();         // where it stands, for the lore that names it: 1 Riverwood, 2 Solitude (AG_GuildHallSiteGlobal)
 		j["hallOnly"] = { { "registration", GuildHall::OnlyAtHall(GuildHall::Only::kRegistration) }, { "promotion", GuildHall::OnlyAtHall(GuildHall::Only::kPromotion) } };
 		j["party"] = Party::SkyrimNetState();
 		j["near"] = Near();

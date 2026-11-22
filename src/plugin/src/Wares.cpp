@@ -7,12 +7,20 @@
 
 #include "Guild.h"
 #include "Loc.h"
+#include "RankCore.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <random>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace AG::Wares
@@ -26,8 +34,33 @@ namespace AG::Wares
 		struct Kind
 		{
 			std::string       id;
-			RE::TESLevItem*   list{ nullptr };
+			RE::TESLevItem*   list{ nullptr };  // a leveled list rolled at the player's level (jewelry) ...
+			std::string       pool;             // ... or the gear pool's "weapon" / "armor"
 			int               weight{ 0 };
+		};
+
+		// The gear pool (2.0, wares.json "gear"): materials by keyword, each at a level on the scale where rank S starts at 60
+		enum Cat { kWeapon, kHeavy, kLight, kCats };
+		struct Material
+		{
+			std::string   name;
+			RE::BGSKeyword* keyword{ nullptr };
+			float         level{ 1.0f };
+		};
+		// what a weapon is used with: its skill, and so its type's weight
+		enum WClass { kOneHanded, kTwoHanded, kRanged, kWClasses };
+		struct Gear
+		{
+			RE::TESBoundObject* item{ nullptr };
+			Cat                 cat{ kWeapon };
+			int                 material{ -1 };  // index in g_materials[cat]
+			std::string         slot;            // body, head, hands, feet, shield; weapon, bow
+			WClass              wclass{ kOneHanded };
+			std::int32_t        value{ 0 };
+		};
+		struct GearRules
+		{
+			float spread{ 0.2f }, above{ 0.35f }, floor{ 0.01f }, valueFloor{ 0.25f }, skillWeight{ 1.0f };
 		};
 
 		// one effect of a base enchantment, with the range vanilla's tiers of it span
@@ -62,6 +95,7 @@ namespace AG::Wares
 			int         merit{ 0 }, reputation{ 0 }, gold{ 0 };
 			RE::FormID  revealSound{ 0 };  // the moment the card rises
 			std::map<RE::FormID, float> held;  // effects with a multiplier of their own (effectMultipliers): what one item would break
+			bool        hero{ false };  // offered to Hero of the Guild only
 		};
 
 		struct Curse
@@ -83,6 +117,17 @@ namespace AG::Wares
 		std::mt19937                         g_rng{ std::random_device{}() };
 		float                                g_resistCap{ 100.0f };
 		RE::FormID                           g_rattleSound{ 0 }, g_unlockSound{ 0 }, g_openSound{ 0 }, g_drumSound{ 0 };
+		std::vector<Material>                g_materials[kCats];
+		GearRules                            g_rules;
+		std::vector<Gear>                    g_pool;
+		bool                                 g_poolBuilt{ false };
+		// (2026-11-21: opening every candidate's meshes when the pool was built, thousands of them on a large load order,
+		// held the game 4-5 s on the first box of a session) a piece's meshes are checked when it is rolled, once each
+		std::unordered_map<std::string, bool> g_meshThere;   // mesh path -> in the game's file system
+		std::unordered_map<RE::FormID, bool>  g_gearMeshes;  // gear piece -> all its meshes there
+		std::map<std::string, std::vector<RE::EnchantmentItem*>> g_slots;  // slot -> the base enchantments it may carry
+		std::vector<RE::EnchantmentItem*>    g_utility;
+		float                                g_utilityWeight{ 0.25f };
 
 
 		// the tier names a translator sees: literal keys, so tools/make_translations.py finds them
@@ -300,6 +345,343 @@ namespace AG::Wares
 			if (a_e.effectItem.duration > 0) return std::format("{} for {}s", name, a_e.effectItem.duration);
 			return name;
 		}
+
+		// ---- the gear pool (2.0) ----
+
+		// the player's base skill, 0..100 (a skill uncapper's 100+ counts as 100)
+		float SkillOf(RE::ActorValue a_av)
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			auto* avo = pc ? pc->AsActorValueOwner() : nullptr;
+			return avo ? std::clamp(avo->GetBaseActorValue(a_av), 0.0f, 100.0f) : 15.0f;
+		}
+
+		// how much a skill leans a choice (gear.skillWeight k): 1 at skill 50, (1 + k) / (1 + k/2) at 100, 1 / (1 + k/2) at 0
+		float Lean(RE::ActorValue a_av)
+		{
+			const float k = std::max(0.0f, g_rules.skillWeight);
+			return (1.0f + k * SkillOf(a_av) / 100.0f) / (1.0f + k / 2.0f);
+		}
+
+		bool IsSkill(RE::ActorValue a_av) { return a_av >= RE::ActorValue::kOneHanded && a_av <= RE::ActorValue::kEnchanting; }
+
+		// the slot an armor piece or jewel is worn in, as the enchantment sets name it; nullptr = none of them (a cloak)
+		const char* SlotOf(const RE::TESObjectARMO* a_armor)
+		{
+			using S = RE::BGSBipedObjectForm::BipedObjectSlot;
+			const auto m = a_armor->GetSlotMask();
+			if (m.any(S::kShield)) return "shield";
+			if (m.any(S::kBody)) return "body";
+			if (m.any(S::kHead, S::kHair)) return "head";
+			if (m.any(S::kHands)) return "hands";
+			if (m.any(S::kFeet)) return "feet";
+			if (m.any(S::kRing)) return "ring";
+			if (m.any(S::kAmulet)) return "necklace";
+			if (m.any(S::kCirclet)) return "circlet";
+			return nullptr;
+		}
+
+		std::string SlotOf(const RE::TESBoundObject* a_item)
+		{
+			if (auto* w = a_item->As<RE::TESObjectWEAP>()) return w->IsBow() || w->IsCrossbow() ? "bow" : "weapon";
+			auto* a = a_item->As<RE::TESObjectARMO>();
+			const char* s = a ? SlotOf(a) : nullptr;
+			return s ? s : "";
+		}
+
+		// the highest of the category's materials an item carries; -1 = none
+		int MaterialOf(const RE::BGSKeywordForm* a_kw, Cat a_cat)
+		{
+			int best = -1;
+			for (int i = 0; i < static_cast<int>(g_materials[a_cat].size()); ++i) {
+				auto& m = g_materials[a_cat][i];
+				if (m.keyword && a_kw->HasKeyword(m.keyword) && (best < 0 || m.level > g_materials[a_cat][best].level)) best = i;
+			}
+			return best;
+		}
+
+		// Built on the first box (keywords other mods distribute at load are in by then): what the Guild's vaults hold
+		void BuildPool()
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			g_poolBuilt = true;
+			g_pool.clear();
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) return;
+			auto* forge = Resolve<RE::BGSKeyword>("Skyrim.esm|0x088105");     // CraftingSmithingForge
+			auto* noEnchant = Resolve<RE::BGSKeyword>("Skyrim.esm|0x0C27BD");  // MagicDisallowEnchanting
+			auto* artifact = Resolve<RE::BGSKeyword>("Skyrim.esm|0x0A8668");   // DaedricArtifact
+			// ordinary gear: what the game hands out somewhere, or lets you forge (not a quest's one-off, a museum replica)
+			std::unordered_set<RE::FormID> ordinary;
+			for (auto* l : dh->GetFormArray<RE::TESLevItem>()) {
+				if (!l) continue;
+				for (auto& e : l->entries) {
+					if (e.form) ordinary.insert(e.form->GetFormID());
+				}
+			}
+			for (auto* c : dh->GetFormArray<RE::BGSConstructibleObject>()) {
+				if (c && c->createdItem && forge && c->benchKeyword == forge) ordinary.insert(c->createdItem->GetFormID());
+			}
+			std::map<std::string, int> dropped;
+			g_meshThere.clear();
+			g_gearMeshes.clear();
+			const auto checks = [&](RE::TESBoundObject* a_item, const RE::BGSKeywordForm* a_kw, const char* a_model) -> const char* {
+				if (Name(a_item) == "?") return "no name";
+				if (!a_model || !*a_model) return "no model";
+				if (a_item->GetGoldValue() <= 0) return "no value";
+				if ((noEnchant && a_kw->HasKeyword(noEnchant)) || (artifact && a_kw->HasKeyword(artifact))) return "unique";
+				if (!ordinary.contains(a_item->GetFormID())) return "not handed out or forged";
+				return nullptr;
+			};
+			for (auto* w : dh->GetFormArray<RE::TESObjectWEAP>()) {
+				if (!w || w->formEnchanting || w->weaponData.flags.any(RE::TESObjectWEAP::Data::Flag::kNonPlayable) || w->IsStaff() || w->IsBound() || w->IsHandToHandMelee() ||
+					w->attackDamage == 0)
+					continue;
+				const int mat = MaterialOf(w, kWeapon);
+				if (mat < 0) {
+					++dropped["no material"];
+					continue;
+				}
+				if (const char* why = checks(w, w, static_cast<RE::TESModel*>(w)->GetModel())) {
+					++dropped[why];
+					continue;
+				}
+				const WClass c = w->IsBow() || w->IsCrossbow() ? kRanged : w->IsTwoHandedSword() || w->IsTwoHandedAxe() ? kTwoHanded : kOneHanded;
+				g_pool.push_back({ w, kWeapon, mat, c == kRanged ? "bow" : "weapon", c, w->GetGoldValue() });
+			}
+			for (auto* a : dh->GetFormArray<RE::TESObjectARMO>()) {
+				if (!a || a->formEnchanting || (a->formFlags & RE::TESObjectARMO::RecordFlags::kNonPlayable) || a->armorRating == 0) continue;
+				const Cat cat = a->IsHeavyArmor() ? kHeavy : a->IsLightArmor() ? kLight : kCats;  // the armor's own weight class
+				const char* slot = SlotOf(a);
+				if (cat == kCats || !slot || std::string_view(slot) == "ring" || std::string_view(slot) == "necklace" || std::string_view(slot) == "circlet") continue;
+				const int mat = MaterialOf(a, cat);
+				if (mat < 0) {
+					++dropped["no material"];
+					continue;
+				}
+				const char* model = a->worldModels[0].GetModel();
+				if (!model || !*model) model = a->worldModels[1].GetModel();
+				if (const char* why = checks(a, a, model)) {
+					++dropped[why];
+					continue;
+				}
+				g_pool.push_back({ a, cat, mat, slot, kOneHanded, a->GetGoldValue() });
+			}
+			// a piece worth far less than its kind (a Rusty Mace keyed Daedric): the median of its material and slot
+			std::map<std::tuple<int, int, std::string>, std::vector<std::int32_t>> values;
+			for (auto& g : g_pool) values[{ g.cat, g.material, g.slot }].push_back(g.value);
+			for (auto& [k, v] : values) std::ranges::sort(v);
+			const auto before = g_pool.size();
+			std::erase_if(g_pool, [&](const Gear& g) {
+				auto& v = values[{ g.cat, g.material, g.slot }];
+				return static_cast<float>(g.value) < g_rules.valueFloor * static_cast<float>(v[v.size() / 2]);
+			});
+			dropped["worth too little"] += static_cast<int>(before - g_pool.size());
+			int n[kCats]{};
+			for (auto& g : g_pool) ++n[g.cat];
+			std::string why;
+			for (auto& [k, v] : dropped) why += std::format("{}{} {}", why.empty() ? "" : ", ", v, k);
+			SKSE::log::info("Wares: gear pool of {} weapons, {} heavy and {} light armor pieces ({} ordinary items known), built in {} ms; left out: {}", n[kWeapon], n[kHeavy],
+				n[kLight], ordinary.size(), std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), why.empty() ? "none" : why);
+		}
+
+		// The material for one roll: every material the candidates have, weighed by the player's exact level against the
+		// material's level (scaled by the save's level for rank S); nothing is locked, a miracle is always possible
+		int PickMaterial(const std::vector<const Gear*>& a_cands, std::string& a_why)
+		{
+			std::vector<int> mats;
+			for (auto* g : a_cands) {
+				if (std::ranges::find(mats, g->material) == mats.end()) mats.push_back(g->material);
+			}
+			if (mats.empty()) return -1;
+			const Cat   cat = a_cands.front()->cat;
+			const float s = static_cast<float>(std::max(1, GetSLevel()));
+			auto*       pc = RE::PlayerCharacter::GetSingleton();
+			float       level = static_cast<float>(pc ? pc->GetLevel() : 1);
+			float       top = 0.0f;
+			for (int m : mats) top = std::max(top, g_materials[cat][m].level * s / 60.0f);
+			level = std::min(level, top);  // past the best material there is, the best is the most likely
+			const float spread = std::max(0.01f, g_rules.spread * s);
+			std::vector<float> w;
+			for (int m : mats) {
+				const float d = (g_materials[cat][m].level * s / 60.0f - level) / spread;
+				const float k = d > 0.0f ? d / std::max(0.01f, g_rules.above) : d;
+				w.push_back(std::max(std::exp(-k * k / 2.0f), g_rules.floor));
+			}
+			const float sum = std::accumulate(w.begin(), w.end(), 0.0f);
+			const int   pick = std::discrete_distribution<int>(w.begin(), w.end())(g_rng);
+			const auto& mat = g_materials[cat][mats[pick]];
+			a_why = std::format("{} (level {:.0f} at S {:.0f}; {:.1f}% at level {:.0f})", mat.name, mat.level * s / 60.0f, s, 100.0f * w[pick] / sum,
+				static_cast<float>(pc ? pc->GetLevel() : 1));
+			return mats[pick];
+		}
+
+		// a record can name a mesh nobody installed (Beyond Skyrim's BSAssets.esm holds the gear of provinces still to come):
+		// such a piece is invisible in hand or on the body. Through the game's file system: loose or in a BSA
+		bool MeshThere(const char* a_path)
+		{
+			if (!a_path || !*a_path) return false;
+			std::string path = a_path;
+			if (_strnicmp(path.c_str(), "meshes\\", 7) != 0 && _strnicmp(path.c_str(), "meshes/", 7) != 0) path = "meshes\\" + path;
+			std::ranges::transform(path, path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (auto it = g_meshThere.find(path); it != g_meshThere.end()) return it->second;
+			RE::BSResourceNiBinaryStream stream{ path };
+			return g_meshThere[path] = stream.good();
+		}
+		// in hand: the world model and the first-person one (a static) when the record has one; worn: the world model and
+		// every model its armor addons name, at least one of them
+		bool GearMeshesThere(const Gear& a_gear)
+		{
+			const auto id = a_gear.item->GetFormID();
+			if (auto it = g_gearMeshes.find(id); it != g_gearMeshes.end()) return it->second;
+			bool ok = false;
+			if (auto* w = a_gear.item->As<RE::TESObjectWEAP>())
+				ok = MeshThere(static_cast<RE::TESModel*>(w)->GetModel()) && (!w->firstPersonModelObject || MeshThere(w->firstPersonModelObject->GetModel()));
+			else if (auto* a = a_gear.item->As<RE::TESObjectARMO>()) {
+				const char* model = a->worldModels[0].GetModel();
+				if (!model || !*model) model = a->worldModels[1].GetModel();
+				ok = MeshThere(model);
+				bool any = false;
+				for (auto* addon : a->armorAddons) {
+					if (!ok || !addon) continue;
+					for (auto& m : addon->bipedModels) {
+						const char* path = m.GetModel();
+						if (!path || !*path) continue;
+						if (!MeshThere(path)) ok = false;
+						any = true;
+					}
+				}
+				ok = ok && any;
+			}
+			if (!ok) SKSE::log::info("Wares: {} left out: mesh not installed", Name(a_gear.item));
+			return g_gearMeshes[id] = ok;
+		}
+
+		// a gear piece from the pool: its type leaned by the player's skills, its material by level
+		const Gear* PickGear(bool a_weapon, std::string& a_why)
+		{
+			using AV = RE::ActorValue;
+			std::vector<const Gear*> cands;
+			if (a_weapon) {
+				const std::array<float, kWClasses> w{ Lean(AV::kOneHanded), Lean(AV::kTwoHanded), Lean(AV::kArchery) };
+				std::array<float, kWClasses>       have{};
+				for (auto& g : g_pool) {
+					if (g.cat == kWeapon) have[g.wclass] = w[g.wclass];
+				}
+				if (std::ranges::all_of(have, [](float x) { return x <= 0.0f; })) return nullptr;
+				const auto c = static_cast<WClass>(std::discrete_distribution<int>(have.begin(), have.end())(g_rng));
+				for (auto& g : g_pool) {
+					if (g.cat == kWeapon && g.wclass == c) cands.push_back(&g);
+				}
+			} else {
+				static constexpr std::array<const char*, 5> kSlots{ "body", "head", "hands", "feet", "shield" };
+				std::array<float, 5> sw{ 1.0f, 1.0f, 1.0f, 1.0f, Lean(AV::kBlock) };
+				const float          heavy = Lean(AV::kHeavyArmor), light = Lean(AV::kLightArmor);
+				// a slot or class the pool has nothing for is not rolled
+				std::array<float, 10> w{};
+				for (auto& g : g_pool) {
+					if (g.cat == kWeapon) continue;
+					const auto s = std::ranges::find(kSlots, g.slot) - kSlots.begin();
+					if (s < 5) w[s * 2 + (g.cat == kHeavy ? 0 : 1)] = sw[s] * (g.cat == kHeavy ? heavy : light);
+				}
+				if (std::ranges::all_of(w, [](float x) { return x <= 0.0f; })) return nullptr;
+				const int  pick = std::discrete_distribution<int>(w.begin(), w.end())(g_rng);
+				const Cat  cat = pick % 2 ? kLight : kHeavy;
+				const auto slot = kSlots[pick / 2];
+				for (auto& g : g_pool) {
+					if (g.cat == cat && g.slot == slot) cands.push_back(&g);
+				}
+			}
+			if (cands.empty()) return nullptr;
+			std::erase_if(cands, [](const Gear* g) { auto it = g_gearMeshes.find(g->item->GetFormID()); return it != g_gearMeshes.end() && !it->second; });
+			if (cands.empty()) return nullptr;
+			const int mat = PickMaterial(cands, a_why);
+			std::erase_if(cands, [&](const Gear* g) { return g->material != mat; });
+			while (!cands.empty()) {
+				const auto i = std::uniform_int_distribution<std::size_t>(0, cands.size() - 1)(g_rng);
+				if (GearMeshesThere(*cands[i])) return cands[i];
+				cands.erase(cands.begin() + static_cast<std::ptrdiff_t>(i));
+			}
+			return nullptr;
+		}
+
+		// the families a piece can carry: its slot's set (vanilla's), what fits it, Fortify Heavy/Light Armor only on its kind
+		std::vector<const Family*> Candidates(RE::TESBoundObject* a_item, const std::string& a_slot)
+		{
+			const auto* set = g_slots.contains(a_slot) ? &g_slots[a_slot] : nullptr;
+			auto*       armor = a_item->As<RE::TESObjectARMO>();
+			std::vector<const Family*> out;
+			for (auto& f : g_families) {
+				if (!Fits(f, a_item) || (set && std::ranges::find(*set, f.base) == set->end())) continue;
+				const bool wrongKind = armor && std::ranges::any_of(f.fx, [&](const FamilyFx& r) {
+					const auto av = r.fx->data.primaryAV;
+					return (av == RE::ActorValue::kHeavyArmor && !armor->IsHeavyArmor()) || (av == RE::ActorValue::kLightArmor && !armor->IsLightArmor());
+				});
+				if (!wrongKind) out.push_back(&f);
+			}
+			return out;
+		}
+
+		// a family's weight: utility ones rare, a skill's Fortify leaned by that skill
+		float FamilyWeight(const Family& a_f)
+		{
+			float w = std::ranges::find(g_utility, a_f.base) != g_utility.end() ? g_utilityWeight : 1.0f;
+			for (auto& r : a_f.fx) {
+				if (IsSkill(r.fx->data.primaryAV)) return w * Lean(r.fx->data.primaryAV);
+			}
+			return w;
+		}
+
+		// a_n different families, drawn by weight
+		std::vector<const Family*> PickFamilies(std::vector<const Family*> a_cands, int a_n)
+		{
+			std::vector<const Family*> out;
+			while (static_cast<int>(out.size()) < a_n && !a_cands.empty()) {
+				std::vector<float> w;
+				for (auto* f : a_cands) w.push_back(FamilyWeight(*f));
+				const int pick = std::discrete_distribution<int>(w.begin(), w.end())(g_rng);
+				out.push_back(a_cands[pick]);
+				a_cands.erase(a_cands.begin() + pick);
+			}
+			return out;
+		}
+
+		struct Roll
+		{
+			RE::TESBoundObject*        item{ nullptr };
+			std::vector<const Family*> families;
+			std::string                why;       // the material's odds, for the log
+			std::string                material;  // "Daedric weapon", "Glass light", "jewelry"
+			std::string                slot;
+		};
+
+		// one ware's item and enchantments (caller holds g_lock)
+		std::optional<Roll> RollWare(const Tier& a_tier, std::string& a_err)
+		{
+			if (!g_poolBuilt) BuildPool();
+			std::vector<int> weights;
+			for (auto& k : g_kinds) weights.push_back(k.weight);
+			for (int attempt = 0; attempt < 30; ++attempt) {
+				const auto& kind = g_kinds[std::discrete_distribution<int>(weights.begin(), weights.end())(g_rng)];
+				Roll        r;
+				if (!kind.pool.empty()) {
+					const Gear* g = PickGear(kind.pool == "weapon", r.why);
+					r.item = g ? g->item : nullptr;
+					if (g) r.material = g_materials[g->cat][g->material].name + (g->cat == kWeapon ? " weapon" : g->cat == kHeavy ? " heavy" : " light");
+				} else {
+					r.item = RollItem(kind, a_tier.effects);
+					r.material = kind.id;
+				}
+				if (!r.item) continue;
+				r.slot = SlotOf(r.item);
+				auto cands = Candidates(r.item, r.slot);
+				if (static_cast<int>(cands.size()) < a_tier.effects) continue;
+				r.families = PickFamilies(std::move(cands), a_tier.effects);
+				return r;
+			}
+			a_err = "no gear could be rolled";
+			return {};
+		}
 	}
 
 	void Load()
@@ -323,16 +705,42 @@ namespace AG::Wares
 		// costs the wares
 		try {
 			for (auto& k : j.value("kinds", nlohmann::json::array())) {
-				auto* list = Resolve<RE::TESLevItem>(k.value("list", ""));
-				if (!list) {
-					SKSE::log::warn("Wares: kind {} has no list", k.value("id", ""));
+				const auto pool = k.value("pool", std::string());
+				auto*      list = pool.empty() ? Resolve<RE::TESLevItem>(k.value("list", "")) : nullptr;
+				if (pool != "weapon" && pool != "armor" && !list) {
+					SKSE::log::warn("Wares: kind {} has no list or pool", k.value("id", ""));
 					continue;
 				}
-				g_kinds.push_back({ k.value("id", ""), list, std::max(0, k.value("weight", 1)) });
+				g_kinds.push_back({ k.value("id", ""), list, pool, std::max(0, k.value("weight", 1)) });
 			}
+			const auto gear = j.value("gear", nlohmann::json::object());
+			g_rules = { gear.value("spread", 0.2f), gear.value("above", 0.35f), gear.value("floor", 0.01f), gear.value("valueFloor", 0.25f), gear.value("skillWeight", 1.0f) };
+			for (const auto& [cat, key] : { std::pair{ kWeapon, "weapon" }, { kHeavy, "heavy" }, { kLight, "light" } }) {
+				g_materials[cat].clear();
+				for (auto& m : gear.value(key, nlohmann::json::array())) {
+					auto* kw = Resolve<RE::BGSKeyword>(m.value("keyword", ""));
+					if (!kw) continue;  // a DLC's keyword without the DLC (or a typo): that material is simply not there
+					g_materials[cat].push_back({ m.value("name", ""), kw, std::max(1.0f, m.value("level", 1.0f)) });
+				}
+			}
+			g_pool.clear();
+			g_poolBuilt = false;  // built again on the next box (a reload of this file)
 			for (auto& key : j.value("armorFamilies", std::vector<std::string>{})) AddFamily(key, false);
 			for (auto& key : j.value("weaponFamilies", std::vector<std::string>{})) AddFamily(key, true);
 			MeasureTiers();
+			g_slots.clear();
+			for (auto& [slot, keys] : j.value("slots", nlohmann::json::object()).items()) {
+				auto& set = g_slots[slot];
+				for (auto& key : keys.get<std::vector<std::string>>()) {
+					if (auto* e = Resolve<RE::EnchantmentItem>(key)) set.push_back(e);
+					else SKSE::log::warn("Wares: slot {} names {}, which is not an enchantment", slot, key);
+				}
+			}
+			g_utility.clear();
+			for (auto& key : j.value("utility", std::vector<std::string>{})) {
+				if (auto* e = Resolve<RE::EnchantmentItem>(key)) g_utility.push_back(e);
+			}
+			g_utilityWeight = std::max(0.0f, j.value("utilityWeight", 0.25f));
 			for (auto& t : j.value("tiers", nlohmann::json::array())) {
 				g_tiers.push_back({ t.value("id", ""), t.value("name", ""), t.value("rank", -1), t.value("strength", 0.0f), t.value("multiplier", 1.0f),
 					std::max(1, t.value("effects", 1)), t.value("curse", false), std::max(0, t.value("charge", 0)),
@@ -347,6 +755,7 @@ namespace AG::Wares
 			for (std::size_t i = 0; i < g_tiers.size(); ++i) {
 				const auto& t = j["tiers"][i];
 				g_tiers[i].revealSound = SoundId(t.value("revealSound", ""));
+				g_tiers[i].hero = t.value("hero", false);
 			}
 			for (auto& e : j.value("effectMultipliers", nlohmann::json::array())) {
 				const auto tier = std::ranges::find(g_tiers, e.value("tier", std::string()), &Tier::id);
@@ -372,6 +781,8 @@ namespace AG::Wares
 			}
 		} catch (const std::exception& e) {
 			SKSE::log::error("Wares: wares.json could not be read ({}); no wares are offered", e.what());
+			g_pool.clear();
+			g_slots.clear();
 			g_kinds.clear();
 			g_families.clear();
 			g_tiers.clear();
@@ -379,8 +790,9 @@ namespace AG::Wares
 		}
 		std::size_t held = 0;
 		for (auto& t : g_tiers) held += t.held.size();
-		SKSE::log::info("Wares: {} kinds, {} enchantment families, {} tiers, {} curses, {} effects with a multiplier of their own", g_kinds.size(), g_families.size(),
-			g_tiers.size(), g_curses.size(), held);
+		SKSE::log::info("Wares: {} kinds, {} enchantment families, {} tiers, {} curses, {} effects with a multiplier of their own; materials {} weapon, {} heavy, {} light; {} slot sets",
+			g_kinds.size(), g_families.size(), g_tiers.size(), g_curses.size(), held, g_materials[kWeapon].size(), g_materials[kHeavy].size(), g_materials[kLight].size(),
+			g_slots.size());
 		for (auto& c : g_curses) {
 			for (auto& f : g_families) {
 				if (Cancels(c, f)) SKSE::log::info("Wares: curse {} is never paired with {}", c.id, Name(f.base));
@@ -434,10 +846,11 @@ namespace AG::Wares
 		std::lock_guard    l(g_lock);
 		std::vector<Offer> out;
 		if (g_kinds.empty() || g_families.empty()) return out;
+		const bool hero = Guild::IsHero();
 		for (int i = 0; i < static_cast<int>(g_tiers.size()); ++i) {
 			auto& t = g_tiers[i];
-			if (t.rank < 0) continue;  // not offered yet (Heroic: Hero status)
-			out.push_back({ i, t.id, Loc::F("$AG_Ware_Offer", "{} Box", TierName(t)), TierDesc(t), t.rank, t.merit, t.reputation, t.gold });
+			if (t.rank < 0 || (t.hero && !hero)) continue;  // not offered (Heroic: to Hero of the Guild only)
+			out.push_back({ i, t.id, Loc::F("$AG_Ware_Offer", "{} Box", TierName(t)), TierDesc(t), t.rank, t.merit, t.reputation, t.gold, t.hero });
 		}
 		return out;
 	}
@@ -476,22 +889,12 @@ namespace AG::Wares
 		}
 		const auto tier = g_tiers[a_tier];
 
-		std::vector<int> weights;
-		for (auto& k : g_kinds) weights.push_back(k.weight);
-		const auto& kind = g_kinds[std::discrete_distribution<int>(weights.begin(), weights.end())(g_rng)];
-		auto*       item = RollItem(kind, tier.effects);
-		if (!item) {
-			a_err = std::format("no {} could be rolled", kind.id);
-			return {};
-		}
-		const bool weapon = item->Is(RE::FormType::Weapon);
-
-		std::vector<const Family*> fits;
-		for (auto& f : g_families) {
-			if (Fits(f, item)) fits.push_back(&f);
-		}
-		std::ranges::shuffle(fits, g_rng);
-		fits.resize(std::min<std::size_t>(fits.size(), tier.effects));
+		auto roll = RollWare(tier, a_err);
+		if (!roll) return {};
+		auto*       item = roll->item;
+		const bool  weapon = item->Is(RE::FormType::Weapon);
+		const auto& fits = roll->families;
+		if (!roll->why.empty()) SKSE::log::info("Wares: rolled {} {}", Name(item), roll->why);
 
 		RE::BSTArray<RE::Effect> effects;
 		std::vector<std::string> said;
@@ -511,7 +914,7 @@ namespace AG::Wares
 					e.effectItem.duration = static_cast<std::uint32_t>(std::lround((r.durMin + s * static_cast<float>(r.durMax - r.durMin)) * m));
 					e.cost = r.costAtMax * (r.durMax ? static_cast<float>(e.effectItem.duration) / static_cast<float>(r.durMax) : 1.0f);
 				}
-				said.push_back(Describe(e));
+				if (auto d = Describe(e); said.empty() || said.back() != d) said.push_back(std::move(d));  // Chaos: three effects, one line
 				effects.push_back(e);
 			}
 		}
@@ -564,6 +967,7 @@ namespace AG::Wares
 				if (isCurse) continue;  // a vanilla curse effect with no text: its note says it
 				text = Describe(e);
 			}
+			if (!made.lines.empty() && made.lines.back().text == text) continue;  // Chaos Damage: three effects that read alike
 			made.lines.push_back({ std::move(text), isCurse });
 		}
 		l.unlock();
@@ -605,6 +1009,39 @@ namespace AG::Wares
 			if (want[i] && !has) pc->AddSpell(abilities[i]);
 			else if (!want[i] && has) pc->RemoveSpell(abilities[i]);
 		}
+	}
+
+	std::string DebugRoll(int a_count)
+	{
+		std::lock_guard l(g_lock);
+		if (g_tiers.empty() || g_kinds.empty()) return "no wares";
+		std::map<std::string, int> mats, slots, fams;
+		int                        made = 0;
+		std::string                err;
+		for (int i = 0; i < std::clamp(a_count, 1, 100000); ++i) {
+			auto r = RollWare(g_tiers[0], err);
+			if (!r) continue;
+			++made;
+			++mats[r->material];
+			++slots[r->slot];
+			for (auto* f : r->families) ++fams[Name(f->base)];
+		}
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		std::string out = std::format("{} rolls ({} failed) at level {}, S at {}, pool {}\n", made, std::clamp(a_count, 1, 100000) - made, pc ? pc->GetLevel() : 0, GetSLevel(),
+			g_pool.size());
+		const auto list = [&](const char* a_title, const std::map<std::string, int>& a_m) {
+			std::vector<std::pair<int, std::string>> v;
+			for (auto& [k, n] : a_m) v.push_back({ n, k });
+			std::ranges::sort(v, std::greater{});
+			out += a_title;
+			for (auto& [n, k] : v) out += std::format(" {} {:.1f}%;", k, 100.0 * n / std::max(1, made));
+			out += "\n";
+		};
+		list("materials:", mats);
+		list("slots:", slots);
+		list("enchantments:", fams);
+		SKSE::log::info("Wares: DebugRoll {}", out);
+		return out;
 	}
 
 	std::string DebugDump()

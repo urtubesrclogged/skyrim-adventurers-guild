@@ -43,6 +43,10 @@ namespace AG::GuildHall
 	RE::TESQuest* TrialQuest(int a_rank);     // the trial for rank 1 (D) ... 5 (S), or nullptr
 	int  TrialCreatureRank(RE::TESNPC* a_base);  // a trial creature's rank, 1 D ... 5 S (exactly that), or -1
 	bool CallTrial(RE::TESQuest* a_quest, const char* a_function);  // a no-argument function of the trial's quest script
+	// Nessa's Steady Hands: her first bow hit on someone in the mine while the quest waits on it (FirstHit, once)
+	void SteadyHandsHit(RE::Actor* a_attacker, RE::TESObjectREFR* a_target, RE::FormID a_source);
+	// The hall's quest "Guild Secrets" (AGHallGuildSecretsQuest), or nullptr without the hall or in a hall built before it
+	RE::TESQuest* GuildSecretsQuest();
 
 	std::vector<RE::FormID> ClerkBases();  // the clerks' actor bases, in the hall's plugin when it is loaded (else none)
 	bool IsClerk(RE::Actor* a_actor);       // one of them (kept out of AG_GuildLiaisonFaction: GuildHall.cpp says why)
@@ -53,8 +57,12 @@ namespace AG::GuildHall
 
 	// The hall counter's Quests data, added to the counter's: hall, holds [{key, name}], postings (every hold's missives,
 	// each with hold, holdName, city), bounties (every hold's posted Jarl's bounty at or below the player's rank, and the
-	// player's taken or slain one, the same, with state and payer), newBounty (the hall can hand out a new one).
+	// player's taken or slain one, the same, with state and payer), and the bounties it can request (BountyRequests).
 	void CounterData(nlohmann::json& a_data);
+	// The bounties a counter can request (BountyWatch::RequestCities): "requests" [{city, hold, holdName}], every hold's
+	// at the hall or a_onlyCity's alone at an inn; and "requestWhy" when none can be (all four kinds out).
+	void BountyRequests(nlohmann::json& a_data, const std::string& a_onlyCity);
+	std::string HoldNameOfCity(const std::string& a_city);  // the hold of a counter city, in the player's language
 	void NameHold(nlohmann::json& a_row);  // an Intel row with its "city": its hold and holdName too, for the hall's filter
 
 	// The hall's lighting for this install, at kDataLoaded, before any cell loads: the plugin's values are for a game with no
@@ -63,6 +71,7 @@ namespace AG::GuildHall
 	void TuneLighting();
 	void ApplyLux();     // with Lux.esp loaded: the hall's three cells on Lux's house template and image space
 	void ApplyHelios();  // with Helios.esp loaded: the hall's two windowed cells Show Sky + Use Sky Lighting on Helios_WeatherPineForest
+	void BasementAcoustics();  // at kDataLoaded: the basement's own acoustic space takes vanilla's stone cellar reverb, no sound region
 	void VanillaLighting();      // at kDataLoaded, after Lux and Helios: without Light Limit Fix, the hall's ambient raised
 	void SwitchVanillaLights();  // at every load: the lights that need Light Limit Fix on or off by their cells' switches
 	// The hall folk's own voice types joined to vanilla's voice lists (follower, favour, combat, marriage), at kDataLoaded, so

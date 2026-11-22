@@ -24,6 +24,8 @@
 //   0xCA0-0xCD7  Guild Augments: effects 0xCA0+, abilities 0xCC0+, perks 0xCD0+
 //   0xCD8-0xCDA  SkyrimNet (1.5.2): AG_SkyrimNetStandingFaction, AG_SkyrimNetNoteFaction, AG_SkyrimNetPartyFaction
 //   0xCDB        AG_DrumBoxOpened (1.6.0): the Guild Drums' Guild Box opening (wares.json "sounds")
+//   0xCDC-0xCDD  Hero of the Guild (2.0): the blessing's effect AG_MGEF_HeroOfTheGuild and ability AG_Ab_HeroOfTheGuild
+//                (in no release before 2.0); 0xCDE-0xCDF free
 //   0xCE0-0xCE5  Show Guild Card: the strongholds' branch and topic (0xCE4/5). 0xCE0-0xCE3 were the College's and the Treasury House's in
 //                development builds only (never released); since taken: 0xCE0-0xCE2 the card's inventory art, 0xCE3 AG_FollowerCommentsGlobal.
 //   0xC00-0xC7B  party traits 9+: their globals 0xC00-0xC0F (trait 9 = 0xC00), then their effects and perks
@@ -152,6 +154,19 @@ foreach (var name in new[] { "adventurers", "trophies", "shop", "traits" })
                 go.Remove("npcMatch");
                 Console.WriteLine($"lost cards: group '{go["id"]}' - {hit.Count} vanilla bodies");
             }
+    // "questCompanions": each quest resolved to its key, each alias name checked against the quest (later masters win)
+    if (name == "adventurers" && parsed["questCompanions"] is JsonArray qcs)
+        foreach (var e in qcs)
+        {
+            if (e is not JsonObject qo || qo["quest"] is not JsonValue qv || !qv.TryGetValue<string>(out var qedid)) continue;
+            if (qedid.Contains('|')) continue;  // another plugin's quest: looked up at runtime (absent = skipped)
+            var qrec = masters.SelectMany(m => m.Quests).LastOrDefault(q => string.Equals(q.EditorID, qedid, StringComparison.OrdinalIgnoreCase));
+            if (qrec == null) { Console.Error.WriteLine($"ERROR adventurers.json questCompanions: unknown quest '{qedid}'"); errors++; continue; }
+            qo["quest"] = Key(qrec.FormKey);
+            foreach (var an in (qo["aliases"] as JsonArray ?? new JsonArray()).Select(x => x!.GetValue<string>()))
+                if (!qrec.Aliases.Any(a => string.Equals(a.Name, an, StringComparison.OrdinalIgnoreCase)))
+                { Console.Error.WriteLine($"ERROR adventurers.json questCompanions: quest '{qedid}' has no alias '{an}'"); errors++; }
+        }
     var resolved = ResolveNode(parsed, name + ".json");
     if (name == "shop" && resolved!["library"] is JsonObject lib)
     {
@@ -1908,6 +1923,27 @@ for (int si = 0; si < 3; si++)
         mod.Spells.Add(asp);
     }
     Console.WriteLine($"augments: {alist.Count}");
+}
+
+// ---------- Hero of the Guild (0xCDC-0xCDD, 2.0): the blessing of the hall's quest "Guild Secrets" ----------
+// A constant ability the DLL keeps on the player while the Hero flag is set (Guild::ApplyAbilities); Prepare to Uninstall
+// takes it back. Modelled on vanilla's Reflect Blows (Heavy Armor): PerkAbReflectBlows 0x108A42, a constant ability whose
+// effect PerkReflectBlows 0x108A41 is a Peak Value Modifier on ReflectDamage, Recover + No Duration, magnitude 100 (with
+// the perk's 10% chance, the blow comes back whole). So ReflectDamage reads as a percent and 25 = a quarter of the blow.
+// TODO: confirm in game (DevBench: player.getav ReflectDamage, and a melee hit taken) that 25 reflects 25%, not 0.25 of it,
+// and that it is melee only.
+{
+    const float heroReflect = 25f;  // percent of a melee blow reflected
+    var heroFx = new MagicEffect(FK(0xCDC), Rel)
+    {
+        EditorID = "AG_MGEF_HeroOfTheGuild", Name = "Hero of the Guild",
+        Description = $"Reflects {heroReflect:0}% of melee damage back to the attacker.",
+        Archetype = new MagicEffectArchetype { Type = MagicEffectArchetype.TypeEnum.PeakValueModifier, ActorValue = ActorValue.ReflectDamage },
+        CastType = CastType.ConstantEffect, TargetType = TargetType.Self, BaseCost = 0f,
+        Flags = MagicEffect.Flag.Recover | MagicEffect.Flag.NoDuration,
+    };
+    mod.MagicEffects.Add(heroFx);
+    Ability(0xCDD, "AG_Ab_HeroOfTheGuild", "Hero of the Guild", $"Reflects {heroReflect:0}% of melee damage back to the attacker.", heroFx, heroReflect);
 }
 
 // ---------- Party blessing (0x8D0-0x8FF): Bond tiers + Party Traits, docs/PARTIES.md ----------

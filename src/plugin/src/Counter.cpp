@@ -213,12 +213,15 @@ namespace AG::Counter
 					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
 					return;
 				}
-				if (arg == "newbounty") {  // the Guild Hall's "A new bounty?": Papyrus answers later, the page waits for it
-					if (!GuildHall::IsBranch(Branch())) return;
-					BountyWatch::NewBounty([](const std::string& a_msg) {
-						SKSE::log::debug("Counter: action 'newbounty' -> '{}'", a_msg);
-						Refresh();
-						Status(a_msg);
+				if (arg.starts_with("newbounty:")) {  // a bounty requested from a hold's Jarl
+					const auto city = arg.substr(10);
+					if (g_cardOnly.load() || (!GuildHall::IsBranch(Branch()) && city != Branch())) return;  // an inn asks for its own hold only
+					// The Jarl answers through the Story Manager, which runs only while the game does, and this window pauses
+					// it: the counter closes, as the player steps away from the steward, and the answer comes on the HUD.
+					Close();
+					BountyWatch::NewBounty(city, GuildHall::HoldNameOfCity(city), [](const std::string& a_msg) {
+						SKSE::log::info("Counter: bounty request -> '{}'", a_msg);
+						if (!a_msg.empty()) RE::SendHUDMessage::ShowHUDMessage(a_msg.c_str());
 					});
 					return;
 				}
@@ -633,6 +636,7 @@ namespace AG::Counter
 				data["postings"] = MissiveWatch::Postings(Branch());
 				data["boardStatus"] = MissiveWatch::BoardStatus();  // this town's board: due a refresh, or how long until it is
 				data["bounty"] = g_cardOnly.load() ? nlohmann::json(nullptr) : BountyWatch::Posting(Branch());  // this hold's one bounty, or null
+				if (!g_cardOnly.load() && data["bounty"].is_null()) GuildHall::BountyRequests(data, Branch());  // none: this hold's Jarl may be asked
 			}
 			data["notices"] = NoticeWatch::Postings();
 			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() } };  // which sub-tabs the Quests tab has

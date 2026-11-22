@@ -16,7 +16,6 @@
 #include <array>
 #include <functional>
 #include <mutex>
-#include <random>
 #include <unordered_map>
 
 namespace AG::BountyWatch
@@ -158,7 +157,7 @@ namespace AG::BountyWatch
 
 		bool OnOffer(RE::TESQuest* a_q) { return QuestBoard::Running(a_q) && a_q->GetCurrentStageID() < kTaken; }
 
-		// ---- the Guild Hall's "A new bounty?" (2.0) ----
+		// ---- a bounty requested at a counter (2.0): any hold's at the hall, the counter's own hold's at an inn ----
 		// AdventurersGuild.esp's copies of the four (EspGen, HallBounties.cs says why copies): the quests 0xFC0-0xFC3 in the
 		// game's order, their reward topics 0xFC8-0xFCB, and the keyword 0xFD0 that our Story Manager node answers.
 		constexpr const char*               kPlugin = "AdventurersGuild.esp";
@@ -166,11 +165,13 @@ namespace AG::BountyWatch
 		constexpr std::array<RE::FormID, 4> kGameQuests{ 0x095125, 0x0BD77F, 0x0BD78C, 0x0CBA9A }, kGameTopics{ 0x095121, 0x0BD68F, 0x0BD170, 0x0CBA90 };
 		constexpr RE::FormID                kTakenKeyword = 0x0CBA99;  // BQActiveQuest: the game's mark on a hold with a bounty running
 		// the nine holds the game posts bounties in (its nodes BQ*NodeSHARES), each with its capital: the town the event
-		// names, whose center marker, Jarl and steward the quest finds as it would have on the player walking in
-		struct HallHold { RE::FormID hold, town; };
-		constexpr std::array<HallHold, 9> kHallHolds{ { { 0x016772, 0x018A56 }, { 0x016770, 0x018A5A }, { 0x01676A, 0x018A57 },
-			{ 0x01676C, 0x018A58 }, { 0x016769, 0x018A59 }, { 0x01676F, 0x018A49 }, { 0x01676E, 0x018A53 }, { 0x01676D, 0x018A50 },
-			{ 0x01676B, 0x018A51 } } };
+		// names, whose center marker, Jarl and steward the quest finds as it would have on the player walking in; and the
+		// city of the hold's counter, as the counters and the hall name it (Dungeons' kCounterHolds)
+		struct HallHold { RE::FormID hold, town; const char* city; };
+		constexpr std::array<HallHold, 9> kHallHolds{ { { 0x016772, 0x018A56, "Whiterun" }, { 0x016770, 0x018A5A, "Solitude" },
+			{ 0x01676A, 0x018A57, "Windhelm" }, { 0x01676C, 0x018A58, "Riften" }, { 0x016769, 0x018A59, "Markarth" },
+			{ 0x01676F, 0x018A49, "Falkreath" }, { 0x01676E, 0x018A53, "Morthal" }, { 0x01676D, 0x018A50, "Dawnstar" },
+			{ 0x01676B, 0x018A51, "Winterhold" } } };
 		std::atomic<bool> g_asking{ false };  // a new bounty is being started: a second click does nothing until it is
 
 		RE::TESQuest* HallQuest(std::size_t a_i)
@@ -186,27 +187,31 @@ namespace AG::BountyWatch
 			return false;
 		}
 
-		// the capitals of the holds with no bounty running, in a random order (the hold is the hall's pick, by chance)
-		std::vector<RE::BGSLocation*> FreeTowns()
+		// one of the Guild's four copies not running: each kind runs once at a time, so with all four out (taken, or slain
+		// and not yet collected) the player has a bounty of every kind and no other can start
+		bool CopyIdle()
 		{
-			std::vector<RE::BGSLocation*> out;
-			for (auto& h : kHallHolds) {
-				auto* hold = RE::TESForm::LookupByID<RE::BGSLocation>(h.hold);
-				auto* town = RE::TESForm::LookupByID<RE::BGSLocation>(h.town);
-				if (hold && town && !HoldTaken(hold)) out.push_back(town);
-			}
-			static std::mt19937 rng{ std::random_device{}() };
-			std::ranges::shuffle(out, rng);
-			return out;
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+				if (auto* q = HallQuest(i); q && !QuestBoard::Running(q)) return true;
+			return false;
+		}
+
+		// the hold whose counter is in a_city, when it is one of the nine and has no bounty running
+		const HallHold* FreeHold(const std::string& a_city)
+		{
+			for (auto& h : kHallHolds)
+				if (a_city == h.city)
+					if (auto* hold = RE::TESForm::LookupByID<RE::BGSLocation>(h.hold); hold && !HoldTaken(hold)) return &h;
+			return nullptr;
 		}
 
 		struct Asking
 		{
-			std::vector<RE::BGSLocation*>           towns;
-			std::size_t                             next = 0;
+			RE::BGSLocation*                        town = nullptr;
+			std::string                             none;  // what the page says when the hold had nothing to post
 			std::function<void(const std::string&)> done;
+			std::array<bool, 4>                     onOfferBefore{};  // the copies already on offer when the Jarl was asked: not the one started
 		};
-		void AskNext(std::shared_ptr<Asking> a_ask);
 
 		void Finish(const std::shared_ptr<Asking>& a_ask, const std::string& a_msg)
 		{
@@ -214,18 +219,19 @@ namespace AG::BountyWatch
 			if (a_ask->done) a_ask->done(a_msg);
 		}
 
-		// a quest started for the town: the hall's copy now on offer at stage 0, taken at once as the steward's line takes it
+		// a quest started for the town: the hall's copy now on offer at stage 0, taken at once as the steward's line takes it. Only a
+		// copy that was not on offer before the ask: one left on offer for another hold (posted and not taken) is not this one.
 		void Started(const std::shared_ptr<Asking>& a_ask)
 		{
-			const char* town = a_ask->towns[a_ask->next - 1]->GetName();
+			const char* town = a_ask->town->GetName();
 			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
-				if (auto* q = HallQuest(i); q && OnOffer(q)) {
-					SKSE::log::info("BountyWatch: the hall posted {:08X} for {}", q->GetFormID(), town);
+				if (auto* q = HallQuest(i); q && !a_ask->onOfferBefore[i] && OnOffer(q)) {
+					SKSE::log::info("BountyWatch: requested {:08X} for {}", q->GetFormID(), town);
 					Finish(a_ask, Accept(std::format("{:08X}", q->GetFormID())));
 					return;
 				}
-			SKSE::log::warn("BountyWatch: the Story Manager started a quest for {}, but none of the hall's is on offer", town);
-			Finish(a_ask, Loc::T("$AG_Hall_NoBounty", "No hold has a bounty to post right now."));
+			SKSE::log::warn("BountyWatch: the Story Manager started a quest for {}, but none of the Guild's copies is on offer", town);
+			Finish(a_ask, a_ask->none);
 		}
 
 		class Answered : public RE::BSScript::IStackCallbackFunctor
@@ -237,7 +243,11 @@ namespace AG::BountyWatch
 				const bool started = a_result.IsBool() && a_result.GetBool();
 				SKSE::GetTaskInterface()->AddTask([ask = _ask, started] {
 					if (started) Started(ask);
-					else AskNext(ask);
+					else {
+						// the hold had no target left for any kind that may still start (or its Jarl or steward is gone)
+						SKSE::log::info("BountyWatch: no bounty could start for {}", ask->town->GetName());
+						Finish(ask, ask->none);
+					}
 				});
 			}
 			bool CanSave() const override { return false; }
@@ -247,18 +257,18 @@ namespace AG::BountyWatch
 			std::shared_ptr<Asking> _ask;
 		};
 
-		// one town at a time: a hold whose every kind of target is gone (or already hunted) starts nothing, and the next is asked
-		void AskNext(std::shared_ptr<Asking> a_ask)
+		// the Story Manager asked for the hold's capital, as the game's own node is when the player walks in
+		void Ask(std::shared_ptr<Asking> a_ask)
 		{
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			auto* dh = RE::TESDataHandler::GetSingleton();
 			auto* event = dh ? dh->LookupForm<RE::BGSKeyword>(kHallEvent, kPlugin) : nullptr;
-			if (!vm || !event || a_ask->next >= a_ask->towns.size()) {
-				SKSE::log::info("BountyWatch: no hall bounty could start ({} hold(s) asked)", a_ask->next);
-				Finish(a_ask, Loc::T("$AG_Hall_NoBounty", "No hold has a bounty to post right now."));
+			if (!vm || !event) {
+				SKSE::log::warn("BountyWatch: no bounty can be requested (the Story Manager event {:03X} of {} is missing)", kHallEvent, kPlugin);
+				Finish(a_ask, a_ask->none);
 				return;
 			}
-			auto* town = a_ask->towns[a_ask->next++];
+			auto* town = a_ask->town;
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new Answered(a_ask));
 			vm->DispatchStaticCall("AG_QuestHelper", "StartHallBounty", RE::MakeFunctionArguments(static_cast<RE::BGSKeyword*>(event), static_cast<RE::BGSLocation*>(town)), cb);
 		}
@@ -429,28 +439,38 @@ namespace AG::BountyWatch
 		return Loc::F("$AG_Bounty_Taken", "Bounty taken: {}", title);
 	}
 
-	bool NewBountyPossible()
+	std::vector<std::string> RequestCities()
 	{
-		if (!Guild::Registered() || Guild::Dormant() || g_asking.load()) return false;
-		bool idle = false;
-		for (std::size_t i = 0; i < kGameQuests.size(); ++i)
-			if (auto* q = HallQuest(i); q && !QuestBoard::Running(q)) idle = true;
-		if (!idle) return false;
+		if (!Guild::Registered() || Guild::Dormant() || g_asking.load() || !CopyIdle()) return {};
+		std::vector<std::string> out;
 		for (auto& h : kHallHolds)
-			if (auto* hold = RE::TESForm::LookupByID<RE::BGSLocation>(h.hold); hold && !HoldTaken(hold)) return true;
-		return false;
+			if (FreeHold(h.city)) out.emplace_back(h.city);
+		return out;
 	}
 
-	void NewBounty(std::function<void(const std::string&)> a_done)
+	bool AllKindsHeld() { return Guild::Registered() && !Guild::Dormant() && HallQuest(0) && !CopyIdle(); }
+
+	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done)
 	{
-		if (!NewBountyPossible() || g_asking.exchange(true)) {
-			if (a_done) a_done(Loc::T("$AG_Hall_NoBounty", "No hold has a bounty to post right now."));
+		const auto* h = FreeHold(a_city);
+		auto*       town = h ? RE::TESForm::LookupByID<RE::BGSLocation>(h->town) : nullptr;
+		const auto  none = Loc::F("$AG_Bounty_NoneToPost", "{} has no bounty to post right now.", a_holdName);
+		if (!Guild::Registered() || Guild::Dormant() || !town) {
+			if (a_done) a_done(none);
 			return;
 		}
+		if (!CopyIdle()) {
+			if (a_done) a_done(Loc::T("$AG_Bounty_AllKinds", "You already have a bounty of every kind the Jarls post. Collect one before you request another."));
+			return;
+		}
+		if (g_asking.exchange(true)) return;  // a second click while the first is being answered
 		auto ask = std::make_shared<Asking>();
-		ask->towns = FreeTowns();
+		ask->town = town;
+		ask->none = none;
 		ask->done = std::move(a_done);
-		AskNext(std::move(ask));
+		for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+			if (auto* q = HallQuest(i)) ask->onOfferBefore[i] = OnOffer(q);
+		Ask(std::move(ask));
 	}
 
 	void StopHallBounties()

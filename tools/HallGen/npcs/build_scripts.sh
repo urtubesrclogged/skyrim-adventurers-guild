@@ -13,7 +13,7 @@ out="${1:-$here/build/Scripts}"; mkdir -p "$out"
 # (each set compiled from a folder of its own: Caprica also searches the compiled file's folder and below, where one set's header
 # stubs would shadow the other's)
 stage="$(mktemp -d)"; trap 'rm -rf "${stage:?}"' EXIT; mkdir -p "$stage/npcs" "$stage/caralion" "$stage/natives"
-cp "$pap"/PF_*.psc "$pap"/AG_TIF_*.psc "$stage/npcs/"; cp "$pap"/AGHallCaralion*.psc "$pap"/AGHallTrial*.psc "$pap"/AGHallTrainer*.psc "$pap"/AGHallBarter*.psc "$pap"/AGHallWelcomeTIF.psc "$pap"/AGHallBedroomDoor.psc "$pap"/AGHallAway*.psc "$pap"/AGHallFollower*.psc "$stage/caralion/"
+cp "$pap"/PF_*.psc "$pap"/AG_TIF_*.psc "$stage/npcs/"; cp "$pap"/AGHallCaralion*.psc "$pap"/AGHallTrial*.psc "$pap"/AGHallTrainer*.psc "$pap"/AGHallBarter*.psc "$pap"/AGHallWelcomeTIF.psc "$pap"/AGHallBedroomDoor.psc "$pap"/AGHallAway*.psc "$pap"/AGHallFollower*.psc "$pap"/AGHallSteadyHands*.psc "$pap"/AGHallNessaRoad*.psc "$pap"/AGHallGuildSecrets*.psc "$pap"/AGHallTombDoor.psc "$stage/caralion/"
 # (the hall's natives, compiled by build_hall.sh, only declared here: the away quest stops stuck scenes through AGHallNative)
 cp "$pap"/AGHallNative.psc "$stage/natives/"
 (cd "$stage/npcs" && "$caprica" --game skyrim --import "$pap/headers-npcs" --flags "$flags" --output "$out" *.psc)

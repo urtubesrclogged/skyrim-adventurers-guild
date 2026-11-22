@@ -32,6 +32,8 @@ String Function ActionReports(Actor akLiaison) Global Native
 String Function ActionReplaceCard(Actor akLiaison) Global Native
 ; an NPC signing themselves up (AG_JoinAdventurersGuild): refused for members, retired adventurers, children, Guild reps
 String Function ActionJoinGuild(Actor akActor) Global Native
+; a quest's own joining (Nessa's Steady Hands): as ActionJoinGuild, but a Guild Hall clerk may join
+String Function JoinGuildByQuest(Actor akActor) Global Native
 String Function ActionShowCard(Actor akActor) Global Native     ; SkyrimNet: an adventurer shows the player their guild card
 String Function GetJoinStatus(Actor akActor) Global Native
 ; CHIM actions (AGChim): one of the seven above by its CHIM code (ExtCmdAGChim_<Action>); "" when the code is not ours
@@ -93,8 +95,15 @@ Function SetAudioOption(Int aiWhich, Bool abOn) Global Native
 Function SetHallOnly(Int aiWhich, Bool abOn) Global Native
 Bool Function GetGuildHallLoaded() Global Native
 Function SetPromotionTrials(Bool abOn) Global Native        ; MCM > Guild Hall > Promotion Trials (on by default)
+Function SetVisitingAdventurers(Bool abOn) Global Native    ; MCM > Guild Hall > Visiting adventurers (on by default)
 Bool Function GetPromotionTrialsLoaded() Global Native     ; the hall's trial quests are in the load order
 Function TrialPromote() Global Native                      ; the promotion trial's end: promoted, no fee (AGHallTrialQuestScript)
+; Hero of the Guild (the hall's quest "Guild Secrets"): still rank S to the engine, with the Hero flag set
+Bool Function IsHero() Global Native
+Function MakeHero() Global Native                          ; idempotent: the flag, the blessing ability, the Hero notice (first time only)
+; the hold stamps on the card in hand: bit i set for hold i (0 Whiterun, 1 Solitude, 2 Windhelm, 3 Riften, 4 Markarth,
+; 5 Falkreath, 6 Morthal, 7 Dawnstar, 8 Winterhold). A stamp landing sends ModEvent "AG_HoldStamped" (numArg = hold index).
+Int Function HoldStampMask() Global Native
 Function SetFollowersByHand(Bool abOn) Global Native         ; MCM > Guild Hall: followers who are not members are registered at a counter
 ObjectReference Function HallMapMarker() Global Native      ; the Guild Hall's map marker on its forecourt (None without the hall)
 Int Function GetNoticeSoundSet() Global Native              ; MCM > Audio > Notification sounds: 0 Guild Drums, 1 Skyrim, 2 none
@@ -130,12 +139,21 @@ Function DebugPartyBond(Actor akActor, Float afAmount) Global Native
 String Function DebugPartyRenown(Float afTarget) Global Native  ; DevBench: the active party's Renown set to this (a debug offset in its stats)
 String Function DebugDungeon() Global Native                ; current location / zone / threat rank / visited+reported
 String Function DebugStampSay(Int aiTopic) Global Native     ; the last counter's representative says test line 1-3 (hold stamps)
+String Function DebugStampAllHolds() Global Native          ; dev/test: every hold stamp missing from the card in hand, as if earned
+; a quest NPC kept from SkyrimNet's actions (its follow; other plugins' multi-step actions, by its busy state) while the quest needs him
+; at its marks; his talking is left alone. Off releases it. Nothing without SkyrimNet. Returns whether SkyrimNet took the busy state
+Bool Function GuardFromSkyrimNet(Actor akActor, Bool abOn, String asReason) Global Native
 Function MemberCardGiven(Actor akOwner) Global Native       ; the named card is in their inventory: an open menu shows it
 String Function DebugMemberCards() Global Native           ; the other adventurers' cards this save knows of
 String Function DebugClearDungeon() Global Native           ; run the clear path for the current dungeon
 Function DebugRegister() Global Native
 Function DebugPromote() Global Native
 Function DebugSetRank(Int aiRank) Global Native            ; -1 = unregister
+Int Function DebugVisit(Int aiCount) Global Native          ; a visitor (1) or a party (2-4) in at the hall's front door now; the count made
+Int Function DebugVisitors() Global Native                 ; visitors in the hall now
+Function DebugVisitorsOut() Global Native                  ; every visitor to the way out
+Int Function DebugRoad(Int aiCount) Global Native          ; an adventurer (1) or a party (2-4) on the road now, out of sight; the count made
+String Function DebugRoads() Global Native                 ; the road's adventurers, and the time to the next
 Function DebugAddMerit(Int aiAmount) Global Native  ; Merit and Reputation
 Function DebugAddRep(Int aiAmount) Global Native    ; Reputation only (as kills pay)
 String Function DebugHoldDungeons() Global Native   ; every dungeon of this hold: zone rank beside its bosses as read from here (also logged)
@@ -161,6 +179,7 @@ Int Function GetAppraisalLevel() Global Native
 Function DebugAddReport(String asTitle, Int aiGold, Int aiMerit) Global Native
 String Function DebugWareMake(Int aiTier) Global Native     ; makes a Guild Ware of tier 0..3 (Guild, Blessed, Cursed, Heroic) for the player, free
 String Function DebugWaresDump() Global Native             ; the enchantment families and their vanilla ranges
+String Function DebugRollWares(Int aiCount) Global Native  ; rolls aiCount Guild boxes without making them: the spread of materials, slots, enchantments
 String Function DebugBuy(String asId) Global Native         ; buys a counter service by id ("perk", "train:0", ...) and returns its status line
 Function SetNameMode(Int aiMode) Global Native
 Int Function GetNameMode() Global Native

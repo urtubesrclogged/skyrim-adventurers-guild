@@ -35,6 +35,11 @@ namespace Nav
 	void        OutdoorGroundChanged();   // the hall hid (or hid again) refs on the ground: wait for the game's obstacle work
 	std::string OutdoorStatus();
 	void        OutdoorSetInfoLinks(bool a_on);
+	// (2026-11-19, stage 2 of plans/DOORS.md) the real load doors whose outside halves stand on the outdoor navmesh: each outside door
+	// joins the door list of the navmesh info under its landing, so NPCs path in through it as through a vanilla door. Linked at
+	// once if the fit is in, and again after every fit
+	struct OutdoorDoor { RE::FormID inside = 0, outside = 0; RE::NiPoint3 landing; };
+	void        OutdoorSetDoors(const std::vector<OutdoorDoor>& a_doors);
 	// The outdoor navmesh's diagnostic (AGHallNative.OutdoorNav): "status", "watch", "last"
 	std::string OutdoorNavStep(const std::string& a_step);
 	// The stair foot (world x y z, on the land) that the door landing nearest a_out leads down to, from outdoor_nav.json alone;

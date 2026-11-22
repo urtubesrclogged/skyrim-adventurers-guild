@@ -12,8 +12,8 @@
 //  - High Poly Head: when it is loaded, the hall's NPCs are given its twin of their face, brows and beard, in memory.
 namespace AG::Faces
 {
-	void InstallTint();   // at plugin load: logs the sites' original bytes
-	void ApplyTint();     // at kPostPostLoad (every SKSE plugin loaded, no game plugin read yet): the patch
+	void InstallTint();   // at plugin load, as Face Discoloration Fix patches inside its own load: logs the bytes, the patch
+	void LogTint();       // at kPostPostLoad (every SKSE plugin loaded): the sites' bytes, and whether they still hold the patch
 	void OnDataLoaded();  // High Poly Head's heads on the hall's NPCs
 	std::string Status();
 	std::string Parts(RE::TESNPC* a_npc);  // the head parts the engine will build a face from, by editor ID (diagnostics)

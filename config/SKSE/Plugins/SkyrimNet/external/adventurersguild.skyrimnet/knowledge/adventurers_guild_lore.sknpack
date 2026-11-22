@@ -3,13 +3,26 @@
     "format_version": 3,
     "name": "Adventurers Guild",
     "description": "Lore of the Adventurers Guild in Tamriel and Skyrim, known to each NPC according to who they are.",
-    "version": "1.16.2",
+    "version": "1.21.0",
     "entries": [
       {
         "key": "ag_basics",
         "display_name": "The Adventurers Guild",
         "content": "The Adventurers Guild is an Emperor-chartered guild of freelance adventurers: monster-slayers, treasure-hunters, sellswords with a conscience. Anyone with the nerve can join, whatever their birth, and rise by their deeds from E-rank to the legendary S-rank. Its home in Skyrim is the Guild Hall on the road next to Riverwood, the one hall the Guild keeps in the province, where its Guild Master keeps the Guild's records and its members eat, train and sleep between jobs. Every hold capital's inn keeps a Guild counter too, where the innkeeper buys the trophies of a good hunt, pays out the Guild's reports and hands out its work. It is spoken of with respect and a little wonder, and always as the Adventurers Guild, never just \"the Guild\", which could mean the Thieves Guild.",
-        "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "condition_expr": "get_global_value(\"AG_GuildHallSiteGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.8,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "adventurers"
+        ]
+      },
+      {
+        "key": "ag_basics_solitude",
+        "display_name": "The Adventurers Guild (near Solitude)",
+        "content": "The Adventurers Guild is an Emperor-chartered guild of freelance adventurers: monster-slayers, treasure-hunters, sellswords with a conscience. Anyone with the nerve can join, whatever their birth, and rise by their deeds from E-rank to the legendary S-rank. Its home in Skyrim is the Guild Hall north of Solitude, near the Thalmor Embassy, the one hall the Guild keeps in the province, where its Guild Master keeps the Guild's records and its members eat, train and sleep between jobs. Every hold capital's inn keeps a Guild counter too, where the innkeeper buys the trophies of a good hunt, pays out the Guild's reports and hands out its work. It is spoken of with respect and a little wonder, and always as the Adventurers Guild, never just \"the Guild\", which could mean the Thieves Guild.",
+        "condition_expr": "get_global_value(\"AG_GuildHallSiteGlobal\") == 2",
         "always_inject": false,
         "importance": 0.8,
         "type": "KNOWLEDGE",
@@ -48,7 +61,7 @@
       {
         "key": "ag_counters",
         "display_name": "Where the Guild keeps its counters",
-        "content": "The Adventurers Guild keeps a counter at the inn of every hold capital, kept by the innkeeper: the Bannered Mare in Whiterun (Hulda), the Winking Skeever in Solitude (Corpulus Vinius), Candlehearth Hall in Windhelm (Elda Early-Dawn), the Bee and Barb in Riften (Keerava), the Silver-Blood Inn in Markarth (Kleppr), the Dead Man's Drink in Falkreath (Valga Vinicia), Moorside Inn in Morthal (Jonna), Windpeak Inn in Dawnstar (Thoring) and the Frozen Hearth in Winterhold (Dagur). Smaller inns have no counter and send adventurers to the nearest capital. Across the water, the Retching Netch in Raven Rock (Geldis Sadri) keeps the one counter on Solstheim. And the Guild Hall next to Riverwood keeps a counter of its own, kept by its two clerks, Margot Belleau by day and Nessa in the evening: the one counter that hands out every hold's work.",
+        "content": "The Adventurers Guild keeps a counter at the inn of every hold capital, kept by the innkeeper: the Bannered Mare in Whiterun (Hulda), the Winking Skeever in Solitude (Corpulus Vinius), Candlehearth Hall in Windhelm (Elda Early-Dawn), the Bee and Barb in Riften (Keerava), the Silver-Blood Inn in Markarth (Kleppr), the Dead Man's Drink in Falkreath (Valga Vinicia), Moorside Inn in Morthal (Jonna), Windpeak Inn in Dawnstar (Thoring) and the Frozen Hearth in Winterhold (Dagur). Smaller inns have no counter and send adventurers to the nearest capital. Across the water, the Retching Netch in Raven Rock (Geldis Sadri) keeps the one counter on Solstheim. And the Guild Hall keeps a counter of its own, kept by its two clerks, Margot Belleau by day and Nessa in the evening: the one counter that hands out every hold's work.",
         "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -76,7 +89,7 @@
       {
         "key": "ag_where_registration_hall",
         "display_name": "Joining the Adventurers Guild",
-        "content": "Newcomers join the Adventurers Guild only at the Guild Hall next to Riverwood, where its clerks register them for a fee. The innkeepers who keep the Guild's counters no longer sign anyone up: they send a would-be adventurer to the hall. A member's followers are registered there too, each for the same fee.",
+        "content": "Newcomers join the Adventurers Guild only at the Guild Hall, where its clerks register them for a fee. The innkeepers who keep the Guild's counters no longer sign anyone up: they send a would-be adventurer to the hall. A member's followers are registered there too, each for the same fee.",
         "condition_expr": "get_global_value(\"AG_HallRegistrationGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -89,7 +102,7 @@
       {
         "key": "ag_where_registration_inns",
         "display_name": "Joining the Adventurers Guild",
-        "content": "Newcomers join the Adventurers Guild at any Guild counter, for a fee: at the Guild Hall next to Riverwood, or at the inn counter of a hold capital. A member's followers can be registered at any counter too, each for the same fee.",
+        "content": "Newcomers join the Adventurers Guild at any Guild counter, for a fee: at the Guild Hall, or at the inn counter of a hold capital. A member's followers can be registered at any counter too, each for the same fee.",
         "condition_expr": "get_global_value(\"AG_HallRegistrationGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -102,7 +115,7 @@
       {
         "key": "ag_where_promotion_hall",
         "display_name": "Guild promotions",
-        "content": "Cases for promotion are heard only at the Guild Hall next to Riverwood, by its clerks. An innkeeper who keeps a Guild counter sends an adventurer who is due a promotion to the hall.",
+        "content": "Cases for promotion are heard only at the Guild Hall, by its clerks. An innkeeper who keeps a Guild counter sends an adventurer who is due a promotion to the hall.",
         "condition_expr": "get_global_value(\"AG_HallPromotionGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -115,7 +128,7 @@
       {
         "key": "ag_where_promotion_inns",
         "display_name": "Guild promotions",
-        "content": "Any Guild counter hears a case for promotion: the clerks at the Guild Hall next to Riverwood, or an innkeeper who keeps a hold's counter.",
+        "content": "Any Guild counter hears a case for promotion: the clerks at the Guild Hall, or an innkeeper who keeps a hold's counter.",
         "condition_expr": "get_global_value(\"AG_HallPromotionGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -128,7 +141,7 @@
       {
         "key": "ag_where_training_hall",
         "display_name": "Where the Guild trains",
-        "content": "The Guild's training, Appraisal and the drills and perk training alike, is given only at the Guild Hall next to Riverwood.",
+        "content": "The Guild's training, Appraisal and the drills and perk training alike, is given only at the Guild Hall.",
         "condition_expr": "get_global_value(\"AG_HallTrainingGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -141,7 +154,7 @@
       {
         "key": "ag_where_training_inns",
         "display_name": "Where the Guild trains",
-        "content": "The Guild's training, Appraisal and the drills and perk training alike, is given at every Guild counter: the inns' as well as the Guild Hall next to Riverwood's.",
+        "content": "The Guild's training, Appraisal and the drills and perk training alike, is given at every Guild counter: the inns' as well as the Guild Hall's.",
         "condition_expr": "get_global_value(\"AG_HallTrainingGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -154,7 +167,7 @@
       {
         "key": "ag_where_boxes_hall",
         "display_name": "Where Guild Boxes are sold",
-        "content": "Guild Boxes are sold only at the Guild Hall next to Riverwood, from the Guild's vaults.",
+        "content": "Guild Boxes are sold only at the Guild Hall, from the Guild's vaults.",
         "condition_expr": "get_global_value(\"AG_HallBoxesGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -167,7 +180,7 @@
       {
         "key": "ag_where_boxes_inns",
         "display_name": "Where Guild Boxes are sold",
-        "content": "Guild Boxes are sold at every Guild counter, the inns' as well as the Guild Hall next to Riverwood's.",
+        "content": "Guild Boxes are sold at every Guild counter, the inns' as well as the Guild Hall's.",
         "condition_expr": "get_global_value(\"AG_HallBoxesGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -180,7 +193,7 @@
       {
         "key": "ag_where_library_hall",
         "display_name": "The Guild Library",
-        "content": "The Guild Library's skill books are sold only at the Guild Hall next to Riverwood.",
+        "content": "The Guild Library's skill books are sold only at the Guild Hall.",
         "condition_expr": "get_global_value(\"AG_HallLibraryGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -193,7 +206,7 @@
       {
         "key": "ag_where_library_inns",
         "display_name": "The Guild Library",
-        "content": "The Guild Library's skill books are sold at every Guild counter, the inns' as well as the Guild Hall next to Riverwood's.",
+        "content": "The Guild Library's skill books are sold at every Guild counter, the inns' as well as the Guild Hall's.",
         "condition_expr": "get_global_value(\"AG_HallLibraryGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -206,7 +219,7 @@
       {
         "key": "ag_where_tomes_hall",
         "display_name": "Guild spell tomes",
-        "content": "The Guild sells its spell tomes only at the Guild Hall next to Riverwood.",
+        "content": "The Guild sells its spell tomes only at the Guild Hall.",
         "condition_expr": "get_global_value(\"AG_HallTomesGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -219,7 +232,7 @@
       {
         "key": "ag_where_tomes_inns",
         "display_name": "Guild spell tomes",
-        "content": "The Guild sells its spell tomes at every Guild counter, the inns' as well as the Guild Hall next to Riverwood's.",
+        "content": "The Guild sells its spell tomes at every Guild counter, the inns' as well as the Guild Hall's.",
         "condition_expr": "get_global_value(\"AG_HallTomesGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -232,7 +245,7 @@
       {
         "key": "ag_where_augments_hall",
         "display_name": "Where Guild Augments are sold",
-        "content": "Guild Augments are sold only at the Guild Hall next to Riverwood.",
+        "content": "Guild Augments are sold only at the Guild Hall.",
         "condition_expr": "get_global_value(\"AG_HallAugmentsGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -245,7 +258,7 @@
       {
         "key": "ag_where_augments_inns",
         "display_name": "Where Guild Augments are sold",
-        "content": "Guild Augments are sold at every Guild counter, the inns' as well as the Guild Hall next to Riverwood's.",
+        "content": "Guild Augments are sold at every Guild counter, the inns' as well as the Guild Hall's.",
         "condition_expr": "get_global_value(\"AG_HallAugmentsGlobal\") == 0",
         "always_inject": false,
         "importance": 0.6,
@@ -258,7 +271,7 @@
       {
         "key": "ag_where_parties_hall",
         "display_name": "Founding a party",
-        "content": "A party is founded, renamed or disbanded only at the Guild Hall next to Riverwood, where the Guild keeps its ledger of parties. Members join and leave a party at any Guild counter.",
+        "content": "A party is founded, renamed or disbanded only at the Guild Hall, where the Guild keeps its ledger of parties. Members join and leave a party at any Guild counter.",
         "condition_expr": "get_global_value(\"AG_HallPartiesGlobal\") == 1",
         "always_inject": false,
         "importance": 0.6,
@@ -327,7 +340,7 @@
       {
         "key": "ag_jarl_bounties",
         "display_name": "The Jarls' bounties",
-        "content": "A Jarl's bounty is the hold's own business: an innkeeper or the steward hands out the Jarl's letter naming a bandit chief, a Forsworn leader, a giant or a dragon, one bounty to a hold at a time, and the steward pays the gold when it is done. The Adventurers Guild ranks each bounty, lists the hold's bounty at its counter, and credits the adventurer who reports it afterwards.",
+        "content": "A Jarl's bounty is the hold's own business: an innkeeper or the steward hands out the Jarl's letter naming a bandit chief, a Forsworn leader, a giant or a dragon, one bounty to a hold at a time, and the steward pays the gold when it is done. The Adventurers Guild ranks each bounty, lists the hold's bounty at its counter, and credits the adventurer who reports it afterwards. When a hold has none posted, a member can have the Guild counter request one from that hold's Jarl, and is handed the Jarl's letter there; the Guild Hall's clerks can request one from any hold's Jarl.",
         "condition_expr": "",
         "always_inject": false,
         "importance": 0.5,
@@ -434,7 +447,7 @@
       {
         "key": "ag_hall_folk",
         "display_name": "Who's who at the Guild Hall",
-        "condition_expr": "(is_in_faction(actorUUID, \"AGHall2GuildFaction\") or is_in_faction(actorUUID, \"TownRiverwoodFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"AG_AdventurerRankFaction\") or is_in_faction(actorUUID, \"AG_WanderingAdventurerFaction\") or is_in_faction(actorUUID, \"PotentialFollowerFaction\")) and get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "condition_expr": "(is_in_faction(actorUUID, \"AGHall2GuildFaction\") or is_in_faction(actorUUID, \"TownRiverwoodFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"AG_AdventurerRankFaction\") or is_in_faction(actorUUID, \"AG_WanderingAdventurerFaction\") or is_in_faction(actorUUID, \"PotentialFollowerFaction\")) and get_global_value(\"AG_GuildHallSiteGlobal\") == 1",
         "always_inject": false,
         "importance": 0.7,
         "type": "KNOWLEDGE",
@@ -445,6 +458,21 @@
           "willem"
         ],
         "content": "The Guild Hall next to Riverwood is run by its Guild Master, Willem, a scarred Nord and retired A-rank who came home from the Great War with the hall's first company and reopened the hall a year ago. Merila Andalen, a Dunmer, is his assistant and keeps the hall's records and library. Two Breton clerks keep the Guild counter: brisk Margot Belleau from early morning and young Nessa from midday into the evening. Cassius Varro, an Imperial who hears every rumour, keeps the tavern's bar. The hall's counter is the one Guild counter in Skyrim that sees every hold's work, where an inn's counter knows only its own hold's. Brynja, a Nord farm girl, serves the tavern, and Old Henriette, who cooked for the first company, runs the kitchen. Four members live in the attic: Ghrulek, a loud Orc warrior of C-rank; Ylva, a quiet B-rank ranger from the Pale; Zhasim, a Khajiit scout who stays D-rank on purpose; and Marius Crassus, the old company's sergeant, a retired A-rank. The best room belongs to Caralion of Cloudrest, a rich young Altmer of C-rank whom nobody likes and whose gold keeps the roof up."
+      },
+      {
+        "key": "ag_hall_folk_solitude",
+        "display_name": "Who's who at the Guild Hall (near Solitude)",
+        "condition_expr": "(is_in_faction(actorUUID, \"AGHall2GuildFaction\") or is_in_faction(actorUUID, \"TownSolitudeFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"AG_AdventurerRankFaction\") or is_in_faction(actorUUID, \"AG_WanderingAdventurerFaction\") or is_in_faction(actorUUID, \"PotentialFollowerFaction\")) and get_global_value(\"AG_GuildHallSiteGlobal\") == 2",
+        "always_inject": false,
+        "importance": 0.7,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "hall",
+          "riverwood",
+          "willem"
+        ],
+        "content": "The Guild Hall north of Solitude, near the Thalmor Embassy is run by its Guild Master, Willem, a scarred Nord and retired A-rank who came home from the Great War with the hall's first company and reopened the hall a year ago. Merila Andalen, a Dunmer, is his assistant and keeps the hall's records and library. Two Breton clerks keep the Guild counter: brisk Margot Belleau from early morning and young Nessa from midday into the evening. Cassius Varro, an Imperial who hears every rumour, keeps the tavern's bar. The hall's counter is the one Guild counter in Skyrim that sees every hold's work, where an inn's counter knows only its own hold's. Brynja, a Nord farm girl, serves the tavern, and Old Henriette, who cooked for the first company, runs the kitchen. Four members live in the attic: Ghrulek, a loud Orc warrior of C-rank; Ylva, a quiet B-rank ranger from the Pale; Zhasim, a Khajiit scout who stays D-rank on purpose; and Marius Crassus, the old company's sergeant, a retired A-rank. The best room belongs to Caralion of Cloudrest, a rich young Altmer of C-rank whom nobody likes and whose gold keeps the roof up."
       },
       {
         "key": "ag_guild_board",
@@ -459,7 +487,7 @@
           "board",
           "work"
         ],
-        "content": "In the great hall of the Guild Hall next to Riverwood hangs the Guild Board, where the Guild posts the work of every hold in Skyrim at once: the missives on the hold capitals' boards, each Jarl's bounty, and the notices passed from town to town. A member reads a posting there and takes it on the spot, as long as it suits their rank. The clerks at the hall's counter keep the same list and will hand out any hold's work across the counter. The inns' counters only know their own hold's. The hall posts each hold's missives itself every few days, and at once when a member is registered or promoted, and a hold's own board adds more when someone stops there to read it; a Jarl's bounty reaches the hall once a steward or innkeeper has put it up, and an adventurer's own bounty, taken and not yet paid, stays on the clerks' list until it is. The hall can also put up a Jarl's bounty itself, for a hold that has none posted: a member who asks for a new bounty is handed the Jarl's letter, and only the letter says which hold, which target and where. The clerks do not know the target before it is read, and the bounty is paid by that hold's Jarl or steward, as any Jarl's bounty is."
+        "content": "In the great hall of the Guild Hall hangs the Guild Board, where the Guild posts the work of every hold in Skyrim at once: the missives on the hold capitals' boards, each Jarl's bounty, and the notices passed from town to town. A member reads a posting there and takes it on the spot, as long as it suits their rank. The clerks at the hall's counter keep the same list and will hand out any hold's work across the counter. The inns' counters only know their own hold's. The hall posts each hold's missives itself every few days, and at once when a member is registered or promoted, and a hold's own board adds more when someone stops there to read it; a Jarl's bounty reaches the hall once a steward or innkeeper has put it up, and an adventurer's own bounty, taken and not yet paid, stays on the clerks' list until it is. For a hold that has none posted, a member can have the hall request a bounty from that hold's Jarl: they are handed the Jarl's letter, and only the letter says which target and where. The clerks do not know the target before it is read, and the bounty is paid by that hold's Jarl or steward, as any Jarl's bounty is."
       },
       {
         "key": "ag_leader_board",
@@ -475,7 +503,7 @@
           "board",
           "renown"
         ],
-        "content": "In Services at the Guild Hall next to Riverwood, on the wall between the two front windows, hangs the parties' leader board: one sheet kept by hand by the clerk Merila Andalen and brought up to date as word comes in. It lists every adventuring party the Adventurers Guild's ledger in Skyrim holds, active and disbanded together, ranked by renown, which is how far a party's name has travelled through its deeds: cleared barrows and missives, great beasts, and days on the road together. Active parties are written with their leader and the year they were founded, disbanded ones with the years they were active and how they ended; the first three are written in red. At the top stand three parties of the hall's first company, the Frostbitten first of all; they disbanded when the company marched to the Great War in 4E 174 and were never formed again. Two newer parties, Stendarr's Mercenaries and the Winterhold Four, broke up over the civil war this year. The Grey Lanterns and Stormbringers are active parties that work far from Riverwood. The Golden Hand is Caralion of Cloudrest's party, founded in 4E 200, and it is climbing the sheet faster than any party in the field. A member's own party is written in as soon as it is founded."
+        "content": "In Services at the Guild Hall, on the wall between the two front windows, hangs the parties' leader board: one sheet kept by hand by the clerk Merila Andalen and brought up to date as word comes in. It lists every adventuring party the Adventurers Guild's ledger in Skyrim holds, active and disbanded together, ranked by renown, which is how far a party's name has travelled through its deeds: cleared barrows and missives, great beasts, and days on the road together. Active parties are written with their leader and the year they were founded, disbanded ones with the years they were active and how they ended; the first three are written in red. At the top stand three parties of the hall's first company, the Frostbitten first of all; they disbanded when the company marched to the Great War in 4E 174 and were never formed again. Two newer parties, Stendarr's Mercenaries and the Winterhold Four, broke up over the civil war this year. The Grey Lanterns and Stormbringers are active parties that work far from the hall. The Golden Hand is Caralion of Cloudrest's party, founded in 4E 200, and it is climbing the sheet faster than any party in the field. A member's own party is written in as soon as it is founded."
       },
       {
         "key": "ag_rumor_thalmor",
@@ -524,7 +552,22 @@
         "key": "ag_compromise",
         "display_name": "Skyrim's Guild Hall",
         "content": "Each province has one central hall of the Adventurers Guild. When the Guild came to Skyrim in 4E 168, under a charter from Titus Mede II in the year of his crowning, the Jarls would grant no land inside their capitals to an Imperial-chartered guild, and the Companions claimed the cities' glory. High King Istlod settled it: one hall, outside the hold capitals, on the road next to Riverwood, and a counter in the inn of each hold capital, where the innkeepers serve as the Guild's reps. The hall's first company marched to the Great War as Legion auxiliaries and few came home; the hall stood shut for twenty-five years while the counters kept the Guild alive. Willem, a retired A-rank and one of the six who came back, reopened it in 4E 200.",
-        "condition_expr": "(is_in_faction(actorUUID, \"CollegeofWinterholdFaction\") or is_in_faction(actorUUID, \"BardSingerFaction\") or is_in_faction(actorUUID, \"JobJarlFaction\") or is_in_faction(actorUUID, \"JobStewardFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"CompanionsFaction\")) and get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "condition_expr": "(is_in_faction(actorUUID, \"CollegeofWinterholdFaction\") or is_in_faction(actorUUID, \"BardSingerFaction\") or is_in_faction(actorUUID, \"JobJarlFaction\") or is_in_faction(actorUUID, \"JobStewardFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"CompanionsFaction\")) and get_global_value(\"AG_GuildHallSiteGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.7,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "history",
+          "jarls",
+          "hall"
+        ]
+      },
+      {
+        "key": "ag_compromise_solitude",
+        "display_name": "Skyrim's Guild Hall (near Solitude)",
+        "content": "Each province has one central hall of the Adventurers Guild. When the Guild came to Skyrim in 4E 168, under a charter from Titus Mede II in the year of his crowning, the Jarls would grant no land inside their capitals to an Imperial-chartered guild, and the Companions claimed the cities' glory. High King Istlod settled it: one hall, outside the hold capitals, north of Solitude near the Thalmor Embassy (the Guild had wanted Whiterun Hold, near Riverwood, but found no site there that suited), and a counter in the inn of each hold capital, where the innkeepers serve as the Guild's reps. The hall's first company marched to the Great War as Legion auxiliaries and few came home; the hall stood shut for twenty-five years while the counters kept the Guild alive. Willem, a retired A-rank and one of the six who came back, reopened it in 4E 200.",
+        "condition_expr": "(is_in_faction(actorUUID, \"CollegeofWinterholdFaction\") or is_in_faction(actorUUID, \"BardSingerFaction\") or is_in_faction(actorUUID, \"JobJarlFaction\") or is_in_faction(actorUUID, \"JobStewardFaction\") or is_in_faction(actorUUID, \"JobInnkeeperFaction\") or is_in_faction(actorUUID, \"CompanionsFaction\")) and get_global_value(\"AG_GuildHallSiteGlobal\") == 2",
         "always_inject": false,
         "importance": 0.7,
         "type": "KNOWLEDGE",
@@ -648,6 +691,21 @@
         ]
       },
       {
+        "key": "ag_hall_visitors",
+        "display_name": "Visitors at the Guild Hall",
+        "content": "Adventurers on the road between jobs often stop at the Adventurers Guild's hall: they read the Guild Board, see the clerk at the counter, and take a meal and a drink in its tavern before moving on. Most come alone, a few as a party. They are guests of the Adventurers Guild, and the hall never holds more than a handful of them at once.",
+        "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.4,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "hall",
+          "adventurers",
+          "visitors"
+        ]
+      },
+      {
         "key": "ag_parties",
         "display_name": "Adventuring parties",
         "content": "Adventurers of the Adventurers Guild often band together as a party, registered with the Adventurers Guild under a name of their own choosing. The Adventurers Guild writes each party into its ledger: who marched with it, who left, and who fell. A party shares its road, its dangers and its glory, and a good party name is worn with pride, shouted in a tavern toast and painted on a shield.",
@@ -693,7 +751,7 @@
       {
         "key": "ag_appraisal",
         "display_name": "Appraisal",
-        "content": "Adventurers Guild members learn Appraisal: the skill of sizing up what stands in front of them and analyzing the threat it poses, measured as a rank. The Guild teaches it, for Merit, in three levels. The first reads fellow adventurers, ordinary folk, the beasts of the wild and how dangerous a barrow or cave is. The second reads the things of legend: trolls, draugr, vampires, dragons, Dwemer machines. The third is rare, and it alone can measure the deadliest threats, those of rank A and S; to anyone less practised such a foe is simply beyond measure, which is warning enough. No one states the rank of a foe they could not read.",
+        "content": "Adventurers Guild members learn Appraisal: the skill of sizing up what stands in front of them and analyzing the threat it poses, measured as a rank. The Guild teaches it, for Merit, in three levels. The first reads fellow adventurers, ordinary folk, the beasts of the wild and how dangerous a barrow or cave is. The second reads the things of legend: trolls, draugr, vampires, dragons, Dwemer machines. The second also tells, from the signs at a barrow's or a cave's door, roughly how many foes lie within and what they are. The third is rare, and it alone can measure the deadliest threats, those of rank A and S; to anyone less practised such a foe is simply beyond measure, which is warning enough. No one states the rank of a foe they could not read.",
         "condition_expr": "",
         "always_inject": false,
         "importance": 0.5,
@@ -752,7 +810,7 @@
       {
         "key": "ag_wares",
         "display_name": "Guild Boxes",
-        "content": "The Adventurers Guild sells Guild Boxes from its vaults: a strongbox opened on the spot, with a weapon, a piece of armour or a jewel inside, enchanted for whoever buys it, paid for in Merit, gold and Reputation. A Guild Box holds a modest enchantment and is sold from D-rank; a Blessed Box a strong one, from C-rank; a Cursed Box, a sealed tomb chest sold from B-rank, an enchantment stronger than any found in the wild, and a curse that comes with it: slower healing, or a weakness to fire, frost, shock or magic, for as long as it is worn or held. The Guild sells them but frowns on them: a member who buys their power is taking a gambler's shortcut, and it costs them standing. Old hands tease anyone who shows off a cursed blade.",
+        "content": "The Adventurers Guild sells Guild Boxes from its vaults: a strongbox opened on the spot, with a weapon, a piece of armour or a jewel inside, enchanted for whoever buys it, paid for in Merit, gold and Reputation. A Guild Box holds a modest enchantment and is sold from D-rank; a Blessed Box a strong one, from C-rank; a Cursed Box, a sealed tomb chest sold from B-rank, an enchantment stronger than any found in the wild, and a curse that comes with it: slower healing, or a weakness to fire, frost, shock or magic, for as long as it is worn or held. The first box of each kind is the Guild's gift to a member who has just reached the rank that opens it. The Guild sells them but frowns on them: a member who buys their power is taking a gambler's shortcut, and it costs them standing. Old hands tease anyone who shows off a cursed blade.",
         "condition_expr": "",
         "always_inject": false,
         "importance": 0.5,
@@ -927,6 +985,22 @@
           "adventurers",
           "gossip"
         ]
+      },
+      {
+        "key": "ag_hall_tomb",
+        "display_name": "The Guild's secret: Vodahmin's tomb",
+        "condition_expr": "is_in_faction(actorUUID, \"AGHallGuildSecretsToldFaction\")",
+        "always_inject": false,
+        "importance": 0.8,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "hall",
+          "willem",
+          "vodahmin",
+          "secret"
+        ],
+        "content": "Under the Guild Hall lies the tomb of Vodahmin, a dragon priest; in the dragon tongue his name means 'forgotten'. The tomb was found not long before the Guild came to Skyrim, and High King Istlod himself asked the Guild, in private, to come and guard it, and left it out of the Guild's Skyrim charter so that it would stay forgotten. The way down is the locked door in the hall's basement, then a portcullis sealed by a magic ward, then the stairs to the tomb's door. The Guild was to hold that gate until someone could end Vodahmin. Only the Guild Master keeps this secret, and he has shown it to the player, the first adventurer he would ever send down there."
       }
     ]
   }

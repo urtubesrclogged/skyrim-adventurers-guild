@@ -42,7 +42,7 @@ scene = bpy.context.scene
 
 # ---------------------------------------------------------------- materials
 MATS = {}
-CLAYCOL = {"stone": (0.55, 0.55, 0.56), "base": (0.45, 0.45, 0.46), "trim": (0.6, 0.6, 0.6), "stucco": (0.86, 0.84, 0.8),
+CLAYCOL = {"stone": (0.55, 0.55, 0.56), "dressed": (0.42, 0.42, 0.43), "base": (0.45, 0.45, 0.46), "trim": (0.6, 0.6, 0.6), "stucco": (0.86, 0.84, 0.8),
            "wood": (0.25, 0.2, 0.16), "roof": (0.3, 0.33, 0.38), "tile": (0.45, 0.28, 0.2), "win1": (0.2, 0.22, 0.25),
            "win3": (0.2, 0.22, 0.25), "door": (0.3, 0.24, 0.18), "steps": (0.5, 0.5, 0.5), "floor": (0.5, 0.5, 0.5),
            "grass": (0.3, 0.38, 0.22), "cloth": (0.5, 0.1, 0.08), "metal": (0.3, 0.3, 0.3), "dirt": (0.32, 0.26, 0.2),
@@ -165,7 +165,7 @@ def coll_tri(a, b, c):
 # the havok material of each surface key: Skyrim's footstep and impact sounds come from it, and a triangle without one (0) is silent.
 # Every key that collides must be listed: an unlisted one stops the export rather than guess
 HAV_WOOD = ("wood", "wood2", "planks", "planks2", "wainframe", "wainpanel", "wframe", "door", "painting1", "painting2")
-HAV_STONE = ("stone", "base", "trim", "stucco", "floor", "break", "moss", "mosswall", "wearcrack", "wearstain", "spill", "roof", "tile",
+HAV_STONE = ("stone", "base", "trim", "dressed", "stucco", "floor", "break", "moss", "mosswall", "wearcrack", "wearstain", "spill", "roof", "tile",
              "sframe", "crest3d")
 HAV_OF = dict([(k_, "WOOD") for k_ in HAV_WOOD] + [(k_, "STONE") for k_ in HAV_STONE] +
               [("steps", "STAIRS_STONE"), ("metal", "SOLID_METAL"), ("pipe", "SOLID_METAL"), ("iron", "SOLID_METAL"),
@@ -628,6 +628,14 @@ def wall_beam(W, a, b, w=18, deep=8, d0=0, key="wood"):
     o, r, n = W
     beam(o + r * a[0] + UP * a[1] + n * d0, o + r * b[0] + UP * b[1] + n * d0, w, deep, n, key=key, back=d0 > 0)
 
+def door_casing(W, u0, u1, z0, z1):
+    """the interior's doorway casing (interior_gen's door_head) on an outside wall, round a recessed doorway (u0, u1, z0, z1):
+    two posts 14.8 wide and 11 deep from its foot to its head, 0.4 over its edges, their backs in the wall's plane facing into
+    it, and over them a head 23 high and 10 deep running 3.5 past them, in place of the frame's storey-high posts and lintel"""
+    o, r, n = W
+    for ua in (u0 - 7, u1 + 7): beam(o + r * ua + UP * (z0 - 0.4), o + r * ua + UP * (z1 + 0.4), 14.8, 11, n)
+    wall_beam(W, (u0 - 17.5, z1 + 12), (u1 + 17.5, z1 + 12), w=23, deep=10)
+
 def wall_brace(W, a, b, box_uz, w=14, deep=6, d0=0.0):
     """A brace from a to b (wall u, z) cut square to the rectangle box_uz (u0, u1, z0, z1): where braces meet, each
     stops at the joint instead of passing through the others (a mitred joint, and no faces fighting in one plane)."""
@@ -666,20 +674,28 @@ def walls_of(x0, y0, x1, y1):
             "back": ((Vector((x1, y1, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0))), x1 - x0),
             "left": ((Vector((x0, y1, 0)), Vector((0, -1, 0)), Vector((-1, 0, 0))), y1 - y0)}
 
-def stone_storey(x0, y0, x1, y1, z0, z1, windows=None, plinth=True, name="", abut=None, plinth_y1=None, door=None):
+def stone_storey(x0, y0, x1, y1, z0, z1, windows=None, plinth=True, name="", abut=None, plinth_y1=None, door=None, niche=None):
     """Ashlar ground storey: plinth course, wall, string course on top. windows: {side: [(u_centre, kind, w, h, sill)]}
     abut: "left" or "right", the end that stands against another storey with its own plinth and course: there they stop
     at that storey's (they would lie in its plinth's and course's planes). plinth_y1: where the plinth stops at the back,
     when the storey's back runs into another storey whose plinth takes over there. door: (x_left, x_right) of a doorway
     in the front wall, where the plinth's front stops (its ends die into the door's pilasters): run across it, it stood
-    50 high over the door's foot and blocked the way in"""
-    box("stone", (x0, y0, z0), (x1, y1, z1)); coll_box((x0, y0, z0), (x1, y1, z1))
+    50 high over the door's foot and blocked the way in. niche: (x_left, x_right, height, depth) of a door's recess in the
+    front wall (2026-11-19: vanilla's doors stand in a real doorway, the dark behind them their black card): the block is
+    built round it"""
+    if niche:
+        xa_, xb_, zt_, dp_ = niche
+        for lo_, hi_ in (((x0, y0 + dp_, z0), (x1, y1, z1)), ((x0, y0, z0), (xa_, y0 + dp_, z1)), ((xb_, y0, z0), (x1, y0 + dp_, z1)),
+                         ((xa_, y0, z0 + zt_), (xb_, y0 + dp_, z1))):
+            box("stone", lo_, hi_); coll_box(lo_, hi_)
+    else:
+        box("stone", (x0, y0, z0), (x1, y1, z1)); coll_box((x0, y0, z0), (x1, y1, z1))
     pl0, pl1 = (x0 + 12 if abut == "left" else x0 - 12), (x1 - 12 if abut == "right" else x1 + 12)
     sc0, sc1 = (x0 + 14 if abut == "left" else x0 - 14), (x1 - 14 if abut == "right" else x1 + 14)
     py1 = y1 + 12 if plinth_y1 is None else plinth_y1
     if plinth:
-        parts = [(pl0, y0 - 12, pl1)] if not door else [(pl0, y0 - 12, door[0]), (door[0], y0 + 2, door[1]), (door[1], y0 - 12, pl1)]
-        for a0, b0, a1 in parts:                        # (behind the doorway the plinth runs on inside the wall)
+        parts = [(pl0, y0 - 12, pl1)] if not door else [(pl0, y0 - 12, door[0]), (door[0], y0 + (niche[3] if niche else 0) + 2, door[1]), (door[1], y0 - 12, pl1)]
+        for a0, b0, a1 in parts:                        # (behind the doorway the plinth runs on inside the wall, 2 behind its face)
             box("base", (a0, b0, z0 - 40), (a1, py1, z0 + 50)); coll_box((a0, b0, z0 - 40), (a1, py1, z0 + 50))
     box("trim", (sc0, y0 - 14, z1 - 6), (sc1, y1 + 14, z1 + 18))
     for side, items in (windows or {}).items():
@@ -719,6 +735,28 @@ def board_shutters(W, uc, w, zb, h):
         out.append((a_ - 4, b_ + 4))
     return out
 
+def aabb_minus(b, c):
+    """box b less box c (each (lo, hi)): the up-to-six boxes of b outside c, slab by slab along x, then y, then z"""
+    (lo, hi), (clo, chi) = b, c
+    if any(chi[k] <= lo[k] or clo[k] >= hi[k] for k in range(3)): return [b]
+    out, lo, hi = [], list(lo), list(hi)
+    for k in range(3):
+        if clo[k] > lo[k]: h_ = list(hi); h_[k] = clo[k]; out.append((tuple(lo), tuple(h_))); lo[k] = clo[k]
+        if chi[k] < hi[k]: l_ = list(lo); l_[k] = chi[k]; out.append((tuple(l_), tuple(hi))); hi[k] = chi[k]
+    return out
+
+def rect_minus(R, holes):
+    """rectangle R (u0, z0, u1, z1) less the holes (each u0, z0, u1, z1, inside R and apart): strips beside each hole, the
+    pieces over and under it"""
+    u0, z0, u1, z1 = R; out = []; ua = u0
+    for hu0, hz0, hu1, hz1 in sorted(holes):
+        if hu0 > ua: out.append((ua, z0, hu0, z1))
+        if hz0 > z0: out.append((hu0, z0, hu1, hz0))
+        if hz1 < z1: out.append((hu0, hz1, hu1, z1))
+        ua = hu1
+    if u1 > ua: out.append((ua, z0, u1, z1))
+    return out
+
 def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("front", "right", "back", "left"), posts_at=None, name="",
                   eaves=None):
     """Half-timbered storey: stucco infill, sill and wall plates, posts at the corners, at the bay posts given by hand
@@ -728,14 +766,41 @@ def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("fro
     eaves: {side: pitch} for the sides a roof's eave rests on. A roof's top meets the wall at z1 (gable_roof), so a wall
     plate at the storey's top, standing 10 proud of the wall, came up through the slope by 10 * tan(pitch) along its
     whole length (8-14 units: a dark line along every eave). On those sides the plate sits that much lower, just under
-    the slope, and the posts and braces stop under it."""
-    coll_box((x0, y0, z0), (x1, y1, z1))
+    the slope, and the posts and braces stop under it.
+    An opening whose opts give {"recess": depth} is a doorway cut that deep into the block (2026-11-19, the back door: a load
+    door stands set back in a real doorway, as vanilla's do, its black card and its leaves' opening crack inside it): the
+    block's collision and its stucco are cut round it, and it is lined, its jambs, head and back in wood, its floor the
+    string course under it, as the patio's threshold"""
+    rec_ = {}                                                    # side: [(u0, u1, z bottom, z top, depth)]
+    for side_, items_ in (windows or {}).items():
+        for it_ in items_:
+            if it_[1] == "opening" and len(it_) > 5 and it_[5].get("recess"):
+                rec_.setdefault(side_, []).append((it_[0] - it_[2] / 2, it_[0] + it_[2] / 2, z0 + it_[4], z0 + it_[4] + it_[3], it_[5]["recess"]))
+    blocks_ = [((x0, y0, z0), (x1, y1, z1))]
+    for side_, lst_ in rec_.items():
+        (o, r, n), L = walls_of(x0, y0, x1, y1)[side_]
+        for u0_, u1_, zb_, zt_, dp_ in lst_:
+            cs_ = [o + r * u_ + UP * z_ - n * d_ for u_ in (u0_, u1_) for z_ in (zb_, zt_) for d_ in (0, dp_)]
+            blocks_ = [q_ for b_ in blocks_ for q_ in aabb_minus(b_, (tuple(min(c_[k] for c_ in cs_) for k in range(3)), tuple(max(c_[k] for c_ in cs_) for k in range(3))))]
+    for lo_, hi_ in blocks_: coll_box(lo_, hi_)
     poly("wood", [(x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)])      # the soffit, facing down
     for side in ("front", "right", "back", "left"):
         (o, r, n), L = walls_of(x0, y0, x1, y1)[side]
-        pts = [o + UP * z0, o + r * L + UP * z0, o + r * L + UP * z1, o + UP * z1]
         u_off = (o.x + o.y) / S
-        poly("stucco", pts, [(u_off, 0), (u_off + L / S, 0), (u_off + L / S, 1), (u_off, 1)])
+        for ua_, za_, ub_, zb_ in rect_minus((0, z0, L, z1), [(h_[0], h_[2], h_[1], h_[3]) for h_ in rec_.get(side, [])]):
+            poly("stucco", [o + r * ua_ + UP * za_, o + r * ub_ + UP * za_, o + r * ub_ + UP * zb_, o + r * ua_ + UP * zb_],
+                 [(u_off + ua_ / S, (za_ - z0) / (z1 - z0)), (u_off + ub_ / S, (za_ - z0) / (z1 - z0)),
+                  (u_off + ub_ / S, (zb_ - z0) / (z1 - z0)), (u_off + ua_ / S, (zb_ - z0) / (z1 - z0))])
+        for u0_, u1_, zb_, zt_, dp_ in rec_.get(side, []):       # the recess's lining, each face toward the doorway's inside
+            P_ = lambda u_, z_, d_: o + r * u_ + UP * z_ - n * d_
+            poly("wood", [P_(u0_, zt_, dp_), P_(u0_, zt_, 0), P_(u0_, zb_, 0), P_(u0_, zb_, dp_)])     # its left jamb, facing +r
+            poly("wood", [P_(u1_, zt_, 0), P_(u1_, zt_, dp_), P_(u1_, zb_, dp_), P_(u1_, zb_, 0)])     # its right, facing -r
+            poly("wood", [P_(u0_, zt_, dp_), P_(u1_, zt_, dp_), P_(u1_, zt_, 0), P_(u0_, zt_, 0)])     # its head, facing down
+            poly("wood", [P_(u0_, zb_, dp_), P_(u1_, zb_, dp_), P_(u1_, zt_, dp_), P_(u0_, zt_, dp_)]) # its back, facing out
+            # (its floor the storey's under it, the stone storey's string course, the threshold as the patio's; it collides, the
+            # block's collision over it cut away)
+            cs_ = [P_(u_, zb_, d_) for u_ in (u0_, u1_) for d_ in (0, dp_)]
+            coll_box(tuple(min(c_[k] for c_ in cs_) for k in range(2)) + (zb_ - 4,), tuple(max(c_[k] for c_ in cs_) for k in range(2)) + (zb_,))
     windows = windows or {}
     eaves = eaves or {}
     def minus(runs, cuts):
@@ -754,7 +819,7 @@ def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("fro
             uc, kind, w, h, sill = it[:5]; opts = it[5] if len(it) > 5 else {}
             if kind not in ("opening", "glazed_door", "blank"): h = w * RATIO[kind]
             items.append((uc, kind, w, h, sill, opts))
-        doors = [(uc - w / 2, uc + w / 2) for uc, kind, w, h, sill, _ in items if kind in ("opening", "glazed_door") and sill < 20]   # (between the posts: they stand on the sill, so no gaps at the bottom)
+        doors = [(uc - w / 2 - 1, uc + w / 2 + 1) for uc, kind, w, h, sill, _ in items if kind in ("opening", "glazed_door") and sill < 20]   # (between the posts: they stand on the sill, so no gaps at the bottom; it stops 1 inside them, its end out of their inner sides' plane)
         tall = [(uc - w / 2 - 9, uc + w / 2 + 9) for uc, kind, w, h, sill, _ in items if z0 + sill + h > z1 - 20
                 or (dz and kind != "blank" and z0 + sill + h + 16 > z1 - 20 - dz + 0.01)]   # (under an eave: a head reaching the lowered plate stops it)
         for r0, r1 in minus([(e0, e1)], doors): wall_beam(W, (r0, z0 + 10), (r1, z0 + 10), w=20, deep=10)    # sill plate
@@ -766,7 +831,7 @@ def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("fro
             if kind == "blank":                                 # a plain panel kept clear (the crest hangs on it)
                 busy.append((uc - w / 2, uc + w / 2)); continue
             if kind == "opening":                               # a doorway: dark reveal; the door itself is a placed piece
-                quad_on(W, uc - w / 2, z0 + sill, uc + w / 2, z0 + sill + h, 0.6, "wood")
+                if not opts.get("recess"): quad_on(W, uc - w / 2, z0 + sill, uc + w / 2, z0 + sill + h, 0.6, "wood")   # (a recess: lined above)
                 register("door", W, uc - w / 2, z0 + sill, uc + w / 2, z0 + sill + h, 0.6)
             elif kind == "glazed_door":                         # two glazed leaves meeting on a stile
                 for s_ in (-1, 1):
@@ -781,6 +846,9 @@ def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("fro
                 else: quad_on(W, uc - w / 2, z0 + sill, uc + w / 2, z0 + sill + h, 1.5, key, rect, kind=kind)
                 register(kind, W, uc - w / 2, z0 + sill, uc + w / 2, z0 + sill + h, 1.5)
                 if opts.get("shutters"): busy += board_shutters(W, uc, w, z0 + sill, h)
+            if kind == "opening" and opts.get("recess"):        # a recessed doorway: cased as the inside's, no frame posts beside it
+                door_casing(W, uc - w / 2, uc + w / 2, z0 + sill, z0 + sill + h)
+                busy.append((uc - w / 2 - 22, uc + w / 2 + 22)); continue
             posts |= {uc - w / 2 - 9, uc + w / 2 + 9}
             busy.append((uc - w / 2 - 22, uc + w / 2 + 22))
             if kind not in ("opening", "glazed_door"):
@@ -1075,15 +1143,40 @@ JB = dict(thick=22, t=18, pendant=True)      # jetty brackets: chunky enough to 
 # behind the balcony, the library under the great window.
 PX0, PX1, PY0, PY1 = -380, 380, 0, 1100
 PAX = 280                                    # the pavilion's window axes either side of the door, on every storey
-DSC = 1.3; DW, DH = 184 * DSC, 176 * DSC        # the Solitude double door's bounds, scaled
+# (2026-11-19, the doors done properly: plans/DOORS.md) the front and back doors are vanilla's Whiterun dragon door, a real load
+# door at scale 1, and the building is drawn round it. Measured with its nodes' transforms (KNOWLEDGEBASE.local.md): leaves 128
+# across, 176 high, from 48 under its origin; its front at local -x (the Solitude double door's at local -y: FD_TURN between them,
+# a yaw as the game's, clockwise from above: local -x is the old door's front, -y, at 270; at 90 the door stood backwards, its
+# black card on the side one walks up to and its leaves opening toward the player)
+FD_MESH = "meshes/architecture/whiterun/wrdragondoor01.nif"
+# FD_S: its scale (1.21, so the door with the sill under it and the thin edge over its head fills
+# the portal's opening to its full height, as the old door did; the width the stone surround's). Measured at 1, scaled here
+FD_S = 1.21
+FD_W, FD_H, FD_Z0, FD_TURN = 128.0 * FD_S, 176.0 * FD_S, 48.0 * FD_S, 270
+FD_FRONT, FD_SET = 6.5 * FD_S, 4.0               # its leaves' front face before its origin; set back FD_SET into the wall
+                                                 # behind its stone surround, set back in the portal
+# the back door: the same dragon door at vanilla's own scale (1.21 is the front's, to fill its portal; the back door was
+# always the smaller), its doorway and frame drawn round it
+BD_S = 1.0
+BD_W, BD_H, BD_Z0, BD_FRONT = 128.0 * BD_S, 176.0 * BD_S, 48.0 * BD_S, 6.5 * BD_S
+FD_SILL, FD_NICHE = 4.0, 52.0                    # it stands on the sill (4); its doorway runs 52 into the wall: its black card reaches 48,
+                                                 # its leaves crack 23 inward as it opens (Open: 9 and 17 degrees, 0.6 s)
+FD_GAP = 1.0                                     # the doorway 1 wider each side and 1 over the door: its black card is the leaves'
+                                                 # size, and its sides lay in the doorway's (a flickering strip down each side)
+FD_EDGE, FD_EDGE_D = 12.0, 3.0                   # the thin raised stone edge round the doorway, 12 wide and
+                                                 # 3 proud of what it stands on; the inside's only trim
+# the portal keeps the size it was drawn at, round the Solitude double door at 1.3 (so nothing
+# else on the front moves); a stone surround inside it frames the dragon door (below, after the portal)
+DSC = 1.3; DW, DH = 184 * DSC, 176 * DSC        # the portal's opening: the Solitude double door's bounds, scaled
 PIL = DW / 2 + 26                                # the portal's pilasters (52 wide) centred here: their inner faces at the vanilla
 # door's edges. A wider replacer (Glorious Doors of Skyrim's is 192 across, its outer panels 17 from the edge) tucks only its
 # plain border behind them; when they lapped the door by 18 (2026-10-24, MGO) they stood on its outer panels, and from close
 # by, 13 proud of the door, hid a strip of them.
 stone_storey(PX0, PY0, PX1, PY1, G, S1, {"front": [(PX1 - PAX, "arched", 110, 0, 90), (PX1 + PAX, "arched", 110, 0, 90)]},
-             name="pavilion ground", door=(-PIL, PIL))   # its sides are party walls with the wings: no windows
+             name="pavilion ground", door=(-PIL, PIL), niche=(-DW / 2, DW / 2, DH, FD_NICHE))   # its sides are party walls with the wings: no windows
 W_front = walls_of(PX0, PY0, PX1, PY1)["front"][0]
-quad_on(W_front, 380 - DW / 2 - 4, G, 380 + DW / 2 + 4, G + DH + 4, 0.6, "wood")   # the reveal behind the door's edges
+# (the reveal behind the old door's edges, a wooden quad on the wall's face, came out 2026-11-19: the dragon door stands set
+# back behind that face, inside its stone surround, which is the reveal now)
 FW = DW - 16; FH = FW / 2                        # fanlight: the top of the arched window, a half round over the door
 if GLAZE == "all": glaze(W_front, 380, G + DH + 34, FW, FH, "fan", 1.0, "out")
 else: quad_on(W_front, 380 - FW / 2, G + DH + 34, 380 + FW / 2, G + DH + 34 + FH, 1.0, *ATLAS["fan"], kind="fan")
@@ -1098,6 +1191,25 @@ box("steps", (-DSI, PY0 - 34, G), (DSI, PY0, G + 4)); coll_box((-DSI, PY0 - 34, 
 WHERE[0] = "pavilion ground front"; register("door", W_front, 380 - DSI + 1, G + 4, 380 + DSI - 1, G + DH, 0.6)   # (what shows of it)
 box("trim", (-PIL - 42, PY0 - 44, G + DH + 4), (PIL + 42, PY0, G + DH + 34))
 box("trim", (-PIL - 52, PY0 - 48, G + DH + FH + 40), (PIL + 52, PY0, G + DH + FH + 66))
+# (2026-11-19) the dragon door's stone surround, inside the portal's opening: a jamb each side from the door's edge to the
+# pilaster, and a head over it to the opening's top, 12 proud of the wall's face; the door stands FD_SET back in the doorway
+# (one stone down the doorway's sides, not two with a seam between) the jambs and the head run the doorway's
+# whole depth, past the door, so its sides and head are one stone from the front back: the wall's niche is cut to the portal's
+# opening behind them (stone_storey's niche above), its faces hidden against theirs. The thin raised edge round the doorway is
+# the inner FD_EDGE of each, FD_EDGE_D prouder than the rest (one block with it: a separate 3-deep strip's own side face
+# took a sliver of the texture and streaked)
+YE_, YS_, YN_ = PY0 - 12 - FD_EDGE_D, PY0 - 12, PY0 + FD_NICHE   # the edge's face, the surround's face, the doorway's back
+ZD_ = G + FD_SILL + FD_H + FD_GAP                                  # the doorway's head
+XO_ = FD_W / 2 + FD_GAP                                           # the doorway's half width
+for sx in (-1, 1):
+    for xa_, xb_, y0_, zt_ in ((XO_, XO_ + FD_EDGE, YE_, ZD_ + FD_EDGE), (XO_ + FD_EDGE, DW / 2, YS_, G + DH)):
+        lo_, hi_ = (min(sx * xa_, sx * xb_), y0_, G), (max(sx * xa_, sx * xb_), YN_, zt_)
+        box("trim", lo_, hi_); coll_box(lo_, hi_)
+for y0_, za_, zb_ in ((YE_, ZD_, ZD_ + FD_EDGE), (YS_, ZD_ + FD_EDGE, G + DH)):
+    lo_, hi_ = (-XO_, y0_, za_), (XO_, YN_, zb_)
+    box("trim", lo_, hi_); coll_box(lo_, hi_)
+# the doorway's floor: the sill run on through it, the door standing on it
+box("steps", (-XO_, PY0, G), (XO_, PY0 + FD_NICHE, G + FD_SILL)); coll_box((-XO_, PY0, G), (XO_, PY0 + FD_NICHE, G + FD_SILL))
 PU = PX1 + J                                 # the pavilion's timber walls are 2 * PU long; u = PU is the axis
 HALL_HEARTH = os.environ.get("AG_HEARTH", "1") != "0"   # the great hearth in the hall's back bay (the
 # Great Hall Layout): its breast rises inside between the back windows and out as a stack on the ridge's back end
@@ -1282,7 +1394,7 @@ for sgn in (-1, 1):
     up = {"front": [(sgn * x_ - tx0, "grid", CW, 0, CS, SH) for x_ in WING_WIN],
           outer: [((WY1 - y_) if sgn < 0 else (y_ - wy_t), "grid", CW, 0, CS, SH) for y_ in WING_END]}
     if sgn < 0: up["back"] = [(tx1 - x_, "grid", CW, 0, CS, SH) for x_ in WING_BACK_L]
-    else: up["back"] = [(tx1 - REAR_X, "opening", 200, 196, 0), (tx1 - 1265, "grid", CW, 0, CS, SH)]   # its shutters clear the barrel in the patio's far corner
+    else: up["back"] = [(tx1 - REAR_X, "opening", BD_W + 2 * FD_GAP, BD_H + FD_GAP, 0, {"recess": FD_NICHE}), (tx1 - 1265, "grid", CW, 0, CS, SH)]   # its shutters clear the barrel in the patio's far corner
     bay = {"front": [sgn * x_ - tx0 for x_ in (416, 726, 1036)]}
     timber_storey(tx0, wy_t, tx1, WY1, S1 + 18, T1, up, posts_at=bay, name=nm + " upper", eaves={"front": 48, "back": 48})
     if sgn > 0: REAR_DOOR = (REAR_X, WY1, S1 + 18)
@@ -1835,7 +1947,10 @@ if SITE:
         box("planks", (px0 + 1, ry + 1, ze - 2), (px1 - 1, ry + PD - 10, ze + 2))       # the boarded ceiling
         rg = abut_gable_roof(**PORCH_ROOF, verge=20)
         gable_frame(walls_of(px0, ry, px1, pyf)["back"][0], PW + 24, ze + 4, rg - ze - 4)
-        EXTRA_PLACE.append(("meshes/architecture/solitude/doors/sdoubledoorint01.nif", (rx, ry, rz), 180, 1.0))
+        # (2026-11-19: the dragon door, as the front, a real load door: plans/DOORS.md) its outside half, paired with the lobby's;
+        # one coming out lands 70 before it on the patio, facing away from it
+        EXTRA_PLACE.append((FD_MESH, (rx, ry - FD_SET - BD_FRONT, rz + BD_Z0), 180 + FD_TURN, BD_S,   # (its face FD_SET back in its recess)
+                            dict(ed="WRDragonDoor01", name="AGHall2PatioDoorOutside", role="patio_out", pair="patio_in", arrive=(rx, ry + 70, rz), arrive_yaw=0)))
         # the patio, laid out (DESIGN-hall2.md): a walk along the house wall (y 930-1045) from the porch to the far end, clear
         # of everything (it also keeps the window clear: its sill is 30 above the paving); against the parapet, firewood
         # by the porch, the table with a chair at each end facing it, a lantern on it; one barrel in the far corner.
@@ -2954,7 +3069,10 @@ PLACE = [("meshes/architecture/whiterun/wrclutter/wrbrazier01.nif", (b_[0], b_[1
 # (the braziers outside were unlit, bowls only, while the ones inside burned) the fire vanilla stands in
 # them, as the bath's: 19.7 over the origin at 0.87
 PLACE += [("meshes/effects/fxfirewithembers01_cheap.nif", (b_[0], b_[1], (b_[2] if len(b_) > 2 else G + 80) + 19.7), 0, 0.87, "FXfireWithEmbers01_Cheap") for b_ in BRAZIERS]
-PLACE += [("meshes/architecture/solitude/doors/sdoubledoorint01.nif", (0, PY0, G), 0, DSC)]
+# (its face FD_SET behind the wall's, 16 behind the surround's) a real load door (plans/DOORS.md): its outside half, paired with the
+# great hall's; one coming out lands 70 before it on the paving, facing away from it
+PLACE += [(FD_MESH, (0, PY0 + FD_SET + FD_FRONT, G + FD_SILL + FD_Z0), 0 + FD_TURN, FD_S,
+           dict(ed="WRDragonDoor01", name="AGHall2FrontDoorOut", role="front_out", pair="front_in", arrive=(0, PY0 - 70, G), arrive_yaw=180))]
 
 # banners on the portal's pilasters, as drawn on the plan (the standing ones beside the pilasters were half
 # hidden by them): Jorrvaskr's hanging banner (its rod 19 out from its origin and 19 above it, the cloth 188 long, 40 wide),
@@ -2982,7 +3100,7 @@ PART = "body"
 
 # ---------------------------------------------------------------- age: shade, grime and damp in the vertex colours
 # (vanilla's way: Bryling House's walls carry vertex colours averaging 0.81, down to 0.24 in corners and under jetties)
-AGE_CELL = {"stone": 16, "base": 24, "trim": 16, "stucco": 16, "steps": 16, "floor": 24, "roof": 32, "wood": 0, "planks": 0, "break": 0}
+AGE_CELL = {"stone": 16, "base": 24, "trim": 16, "dressed": 16, "stucco": 16, "steps": 16, "floor": 24, "roof": 32, "wood": 0, "planks": 0, "break": 0}
 COLS = {}
 def age_pass():
     from mathutils.bvhtree import BVHTree
@@ -3515,11 +3633,19 @@ if os.environ.get("AG_EXPORT"):
                 if not named_ and -1465 <= pl[1][0] <= -1060 and -60 <= pl[1][1] <= 168: d_["group"] = "henriette"
                 return d_
             d["pieces"] = [base_json(pl) for pl in BASE_PLACE]
-            d["markers"] = [[n_, e_, list(L(p_)), y_ - 90] for n_, e_, p_, y_ in BASE_MARKERS]
+            d["markers"] = [[mk_[0], mk_[1], list(L(mk_[2])), mk_[3] - 90] + list(mk_[4:5]) for mk_ in BASE_MARKERS]   # (a fifth item: its settings, e.g. {"box": ..., "parent": ...})
             d["lights"] = [[list(L((x_, y_, z_))), w_, list(c_)] + list(k_[:3]) for x_, y_, z_, w_, c_, *k_ in BASE_LIGHTS]
             d["water"] = B_WATER
         if part == "site":
-            d["pieces"] = [dict({"model": pl[0], "pos": L(pl[1]), "yaw": pl[2] - 90, "scale": pl[3]}, **({"ed": pl[4]} if len(pl) > 4 else {})) for pl in PLACE]
+            def site_json(pl):   # (2026-11-19) a piece's fifth item: its record's name, or a dict (a load door: its name, role, pair, landing)
+                d_ = {"model": pl[0], "pos": L(pl[1]), "yaw": pl[2] - 90, "scale": pl[3]}
+                if len(pl) > 4 and isinstance(pl[4], dict):
+                    x_ = dict(pl[4])
+                    if "arrive" in x_: x_["arrive"] = L(x_["arrive"]); x_["arrive_yaw"] = x_["arrive_yaw"] - 90
+                    d_.update(x_)
+                elif len(pl) > 4: d_["ed"] = pl[4]
+                return d_
+            d["pieces"] = [site_json(pl) for pl in PLACE]
             json.dump({"openings": OPENINGS, "pieces": [{"model": pl[0], "pos": list(pl[1]), "yaw": pl[2], "scale": pl[3]} for pl in PLACE],
                        "roofs": [{"plan": [list(q) for q in pg], "z": zl} for pg, zl in ROOF_PLAN]},
                       open(os.path.join(ex, "hall2_checks.json"), "w"))

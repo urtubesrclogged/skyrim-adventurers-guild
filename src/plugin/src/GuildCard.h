@@ -44,8 +44,17 @@ namespace AG::GuildCard
 	bool EverStamped(const std::string& a_city);
 	std::vector<std::string> EverStampedList();                    // co-save
 	void SetEverStamped(std::vector<std::string> a_cities);        // co-save
-	bool CollectHoldStamp(const std::string& a_city);              // at that city's counter: stamps the card if earned and not there yet
+	bool CollectHoldStamp(const std::string& a_city, bool a_force = false);  // at that city's counter: stamps the card if earned (a_force: earned or not) and not there yet
+	std::string DebugStampAllHolds();                              // DevBench: every one of the nine holds' stamps missing from the card in hand, as if earned
 	std::string StampFile(const std::string& a_city);              // "Raven Rock" -> "ravenrock": the page's tex/skin/stamp_<name>.png
+	// The nine holds' stamps by hold (2.0, the hall's quest "Guild Secrets"): hold i is 0 Whiterun, 1 Solitude, 2 Windhelm,
+	// 3 Riften, 4 Markarth, 5 Falkreath, 6 Morthal, 7 Dawnstar, 8 Winterhold, by its counter city. Raven Rock is no hold of
+	// Skyrim's: -1. A stamp landing on the card sends the mod event "AG_HoldStamped" (numArg = the hold's index).
+	int  HoldIndex(const std::string& a_city);
+	int  HoldStampMask();         // bit i set while the card in hand carries hold i's stamp
+	// The hall plugin's AGHallAllStampsGlobal (0x9C01): 1 while the card in hand carries all nine, else 0. Kept on every game
+	// load and whenever the card's stamps change; nothing without the hall's plugin (or a hall built before that global).
+	void SyncAllStampsGlobal();
 
 	// MCM: a key that opens the card (a book cannot be favourited). SkyUI key code, 0 or less = none (the default).
 	void SetHotkey(int a_key);

@@ -1,7 +1,7 @@
 # Adventurers Guild
 
-> **This branch is the 2.0 alpha.** It is the source of the 2.0.0-alpha.3 download on Nexus Mods: the Guild Hall, new
-> guild NPCs and quests, and other adventuring parties. It is unfinished and will change. The released 1.6 line is on
+> **This branch is the 2.0 beta.** It is the source of the 2.0.0-beta.1 download on Nexus Mods: the Guild Hall, new
+> guild NPCs and quests, and other adventuring parties. It may still change before 2.0.0. The released 1.6 line is on
 > `main`.
 
 A fully fleshed-out adventurers guild for Skyrim, inspired by classic RPGs and isekai manga and anime. The guild has its own
@@ -124,7 +124,7 @@ Each of these is detected when the game starts. Without one, its part of the mod
 ## Installation
 
 Install the requirements, then install Adventurers Guild with your mod manager like any other mod. It should be safe to add mid-playthrough, so that a game already running 1.6 can be updated to 2.0. For roleplay, you may still want to consider a new playthrough.
-As with any alpha, keep a save from before you update.
+As with any beta, keep a save from before you update.
 
 ## Uninstalling
 

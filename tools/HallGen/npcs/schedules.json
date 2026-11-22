@@ -2,7 +2,7 @@
 	"_comment": "The Guild Hall's daily routines (SCHEDULES.md), built by npcgen as copies of vanilla packages: work = Saadia's Sandbox at her work area (close, busy), leisure = the Companions' training Sandbox (sit, eat, wander), eat = the Companions' Eat, sleep = the Companions' Sleep at the NPC's owned bed. Each block: at (game hour), hours, do, where (a marker's editor ID in the hall's cell, or 'bed' for sleep), radius (optional; the spot's own otherwise), days (optional: vanilla's ScheduleDayOfWeek names), else and elseRadius (optional: the stand-in spot while the hall lacks 'where'). lean = Wilhelm's SitTarget (Vilemyr Inn) on the 'where' marker: the NPC leans there for the whole block; the clerks' counter shifts and Cassius's bar shift use it (the first try, a Sandbox of radius 50 at the marker, let them drift). train and archery = vanilla's practice packages (a Riften guard's UseWeapon at a dummy, Sky Haven's archery): 'where' is the stand (an XMarkerHeading facing the target) and 'target' the marker on the dummy or target; until the hall places both, the block is leisure at its 'else'. noSpecial (a Sandbox block): no special furniture, so a wander does not end at a crafting station (the great hall's cooking spit). use = vanilla's UseIdleMarker (Brelyna's reading, MGRAppBrelynaStage20Read) on the 'where' idle marker for the whole block: the boards' ledger and reading spots (Merila 17-18 at the leaderboard, Marius 17-18 and Caralion 16-17 reading it, the Orc 9-10, the Ranger 6-7 and the Scout 15-16 at the Guild Board); until the hall places it, leisure at its 'else'. 'default': where they idle when no block applies (the engine reads the list top down, so the timed blocks come first). A spot not in the hall yet falls back to the NPC's own marker, and the build says so.",
 	"spots": {
 		"AGHallSpotLibrary": 300, "AGHallSpotLibraryLoft": 200, "AGHallSpotGreatHall": 500, "AGHallSpotDais": 200,
-		"AGHallSpotHearth": 300, "AGHallSpotTavern": 450, "AGHallSpotCardTable": 120, "AGHallSpotCommonRoom": 250,
+		"AGHallSpotHearth": 300, "AGHallSpotTavern": 450, "AGHallSpotCommonRoom": 250,
 		"AGHallSpotAtticTable": 250, "AGHallSpotGallery": 250, "AGHallSpotStrongroom": 150
 	},
 	"own": 200,
@@ -16,7 +16,7 @@
 			{ "at": 15, "hours": 1, "do": "work", "where": "AGHallSpotStrongroom", "days": "TuesdayThursday" },
 			{ "at": 15, "hours": 3, "do": "sit", "where": "AGHallGuildMasterDeskChair", "else": "AGHallGuildMasterMarker" },
 			{ "at": 18, "hours": 2, "do": "eat", "where": "AGHallSpotTavern" },
-			{ "at": 20, "hours": 3, "do": "leisure", "where": "AGHallSpotCardTable" },
+			{ "at": 20, "hours": 3, "do": "leisure", "where": "AGHallSpotTavern" },
 			{ "at": 23, "hours": 6, "do": "sleep", "where": "bed" } ] },
 		"AGHallClerkDay": { "bed": "AGHallBedRoom3", "default": "AGHallSpotCommonRoom", "blocks": [
 			{ "at": 5, "hours": 1, "do": "eat", "where": "AGHallSpotTavern" },
@@ -90,10 +90,10 @@
 			{"at": 8, "hours": 3, "do": "lean", "where": "AGHallTrainWatchMarker", "else": "AGHallResidentVeteranMarker", "elseRadius": 150},
 			{"at": 11, "hours": 1, "do": "leisure", "where": "AGHallSpotGreatHall", "deny": ["special", "sleep"] },
 			{"at": 12, "hours": 1, "do": "eat", "where": "AGHallSpotTavern"},
-			{ "at": 13, "hours": 1, "do": "use", "where": "AGHallLeaderBoardReadMarker2", "else": "AGHallResidentVeteranMarker" },
+			{ "at": 13, "hours": 1, "do": "use", "where": "AGHallLeaderBoardReadMarker1", "else": "AGHallResidentVeteranMarker" },
 			{"at": 14, "hours": 4, "do": "lean", "where": "AGHallTrainWatchMarker", "else": "AGHallResidentVeteranMarker", "elseRadius": 150},
 			{"at": 18, "hours": 2, "do": "eat", "where": "AGHallSpotTavern"},
-			{"at": 20, "hours": 3, "do": "leisure", "where": "AGHallSpotCardTable", "deny": ["special", "sleep"] },
+			{"at": 20, "hours": 3, "do": "leisure", "where": "AGHallSpotTavern", "deny": ["special", "sleep"] },
 			{"at": 23, "hours": 7, "do": "sleep", "where": "bed"} ] },
 		"AGHallResidentNoble": { "bed": "AGHallBedRoom5", "default": "AGHallResidentNobleMarker", "blocks": [
 			{ "at": 10, "hours": 2, "do": "leisure", "where": "AGHallResidentNobleMarker", "deny": ["special", "sleep"] },

@@ -111,11 +111,21 @@ if CORNER_CUT:
         for p, q in ((Cc, A), (A, B), (B, Cc)): site["coll"] += upright(p, q, z0, z1)
         cuts += 1
     print("CORNERS cut:", cuts, "at", CORNER_CUT, "| left (not two faces):", skipped)
+# (2026-11-19, the doors done properly: plans/DOORS.md) the outside halves of the real load doors, by their role; each carries
+# where one lands coming out (its arrive point, export frame), which is the anchor below. Its leaves' half width, and how far
+# they reach below and above its origin, from its mesh at scale 1 (the dragon door: leaves y -64..64, z -48..128)
+DOOR_SIZE = {"wrdragondoor01": (64.0, 48.0, 128.0)}
 DOORS = []
 for p in S["pieces"]:
-    if "sdoubledoorint01" in p["model"].lower():
-        x, y, z = p["pos"]; DOORS.append((x, y, z, p.get("yaw", 0)))
-        site["coll"] += box(x - 12, x + 12, y - 140, y + 140, z - 2, z + 240) if abs(math.sin(math.radians(p.get("yaw", 0)))) > 0.7 else box(x - 140, x + 140, y - 12, y + 12, z - 2, z + 240)
+    if not p.get("role", "").endswith("_out"): continue
+    m_ = os.path.basename(p["model"].lower()).replace(".nif", "")
+    if m_ not in DOOR_SIZE or "arrive" not in p: sys.exit(f"outdoor navmesh: the door {p.get('name')} ({p['model']}) has no known size or no arrive point")
+    hw_, lo_, hi_ = (v * p.get("scale", 1.0) for v in DOOR_SIZE[m_])
+    x, y, z = p["pos"]; DOORS.append((x, y, z, p["arrive"]))
+    nx_, ny_ = p["arrive"][0] - x, p["arrive"][1] - y        # the door faces its arrive point: a wall 24 thick across its leaves
+    hw_ += 48                                                # (into the wall either side, as the old doors' walls)
+    site["coll"] += box(x - 12, x + 12, y - hw_, y + hw_, z - lo_ - 2, z + hi_ + 10) if abs(nx_) > abs(ny_) else box(x - hw_, x + hw_, y - 12, y + 12, z - lo_ - 2, z + hi_ + 10)
+if not DOORS: sys.exit("outdoor navmesh: no outside door (a piece whose role ends _out) in the site export")
 tmp_site, tmp_nav = OUT + ".site.json", OUT + ".navgen.json"
 json.dump(site, open(tmp_site, "w"))
 r = subprocess.run([sys.executable, os.path.join(HERE, "navgen.py"), tmp_site, tmp_nav, "--records", os.path.join(E, "records_site.json")], capture_output=True, text=True)
@@ -233,6 +243,99 @@ for rp in ramps:
             newT.append(tri); nramp += 1
 print(f"RAMPS laid: {nramp} triangles over {len(ramps)} stairs")
 
+# ---- 2a. (2026-11-22, an NPC walking into the right gate pier at the grand stair's foot) a solid standing on a ramp cut out of our
+#      mesh, CLEAR round it, as the ground's own carve keeps CLEAR from the hall (step 5). A ramp is laid between its rows' ends, the
+#      stair's full width between its walls, and at Riverwood the gate piers at the foot stand inside that width (site B's were moved
+#      flush with the walls, turn_fix): the foot's two bottom rows ran 17 and 26 into the piers' inner corners, and NPCs coming in along
+#      the road were sent through the stone. Only a solid that reaches INTO a ramp triangle is cut (a wall the ramp's side runs along
+#      only touches it: the stair keeps its width), and a cut foot row's ends move to the cut, so the foot stays a foot (step 3, 6).
+CLEAR = 12.0
+INTO = 5.0                                                       # (a ramp's end 2.8 into the wall it climbs beside, the back stair's top: left as it is)
+from shapely.geometry import LineString, Point
+from shapely.ops import polygonize
+_upr = []                                                        # the site's upright collision faces: (footprint segment, z low, z high)
+for t in S["coll"]:
+    a, b, c = (np.array(q, float) for q in t)
+    n = np.cross(b - a, c - a); L = float(np.linalg.norm(n))
+    if L < 1e-9 or abs(n[2]) / L > 0.2: continue
+    zs = (a[2], b[2], c[2])
+    if max(zs) - min(zs) < 50: continue
+    pts = [(float(q[0]), float(q[1])) for q in (a, b, c)]
+    seg = max(((p_, q_) for p_ in pts for q_ in pts), key=lambda pq: math.dist(*pq))
+    if math.dist(*seg) >= 0.5: _upr.append((seg, min(zs), max(zs)))
+def _depth(pt, tri):                                             # how far inside a triangle (2D) a point lies; negative: outside
+    a, b, c = (q[:2] for q in tri)
+    if area2(a, b, c) == 0: return -1.0
+    s = 1 if area2(a, b, c) > 0 else -1
+    d = []
+    for p_, q_ in ((a, b), (b, c), (c, a)):
+        L = math.dist(p_, q_)
+        d.append(s * area2(p_, q_, pt) / L if L > 0 else 0.0)
+    return min(d)
+def _solid(f0, faces):                                           # the footprint the faces round f0 close: connected by shared ends
+    key = lambda p_: (round(p_[0], 1), round(p_[1], 1))
+    by_end = defaultdict(list)
+    for i, (s_, _, _) in enumerate(faces):
+        for p_ in s_: by_end[key(p_)].append(i)
+    seen = {f0}; st = [f0]
+    while st:
+        u = st.pop()
+        for p_ in faces[u][0]:
+            for v in by_end[key(p_)]:
+                if v not in seen: seen.add(v); st.append(v)
+    rings = list(polygonize(unary_union([LineString(faces[i][0]) for i in seen])))
+    return unary_union(rings) if rings else None
+ramp_tris = newT[len(newT) - nramp:]
+cuts = []
+for t in ramp_tris:
+    tri = [newV[i] for i in t]; z0, z1 = min(q[2] for q in tri), max(q[2] for q in tri)
+    faces = [f for f in _upr if f[1] < z1 + 40 and f[2] > z0 + 50]
+    for fi, (seg, _, _) in enumerate(faces):
+        if max(_depth((seg[0][0] + (seg[1][0] - seg[0][0]) * u, seg[0][1] + (seg[1][1] - seg[0][1]) * u), tri) for u in [j / 20 for j in range(21)]) <= INTO: continue
+        fp = _solid(fi, faces)
+        if fp is not None and not fp.is_empty and not any(fp.equals(c_) for c_ in cuts): cuts.append(fp)
+CUT = unary_union([c_.buffer(CLEAR, quad_segs=2) for c_ in cuts]) if cuts else None
+ncut = 0
+if CUT is not None:
+    for rp in ramps:                                             # the foot rows first: their new ends are the foot's corners
+        for k, isfoot in zip((0, len(rp["rows"]) - 1), rp["foot"]):
+            if not isfoot: continue
+            l, r_ = rp["rows"][k]; ln = LineString([l[:2], r_[:2]])
+            rest = ln.difference(CUT)
+            if rest.is_empty: sys.exit(f"outdoor navmesh: a solid stands across the whole foot row of the stair at export ({l[0]:.0f}, {l[1]:.0f})")
+            part = max(getattr(rest, "geoms", [rest]), key=lambda g: g.length)
+            if part.length >= ln.length - 1e-3: continue
+            L = ln.length
+            ends = []
+            for x, y in (part.coords[0], part.coords[-1]):
+                u = math.dist((x, y), l[:2]) / L
+                ends.append([x, y, l[2] + (r_[2] - l[2]) * u])
+            ends.sort(key=lambda q: math.dist(q[:2], l[:2]))
+            print(f"FOOT ROW of the stair at export ({l[0]:.0f}, {l[1]:.0f}): {L:.0f} long -> {part.length:.0f}, its ends moved off the solids standing on it")
+            rp["rows"][k] = ends
+            vadd(ends[0]); vadd(ends[1])
+    T2 = []
+    for t in newT:
+        tri = [newV[i] for i in t]; tp = Polygon([q[:2] for q in tri])
+        if not tp.intersects(CUT) or tp.intersection(CUT).area < 1e-3: T2.append(t); continue
+        rest = tp.difference(CUT); ncut += 1
+        a, b, c = tri; d = area2(a, b, c)
+        def pz(x, y): return (area2((x, y), b, c) * a[2] + area2(a, (x, y), c) * b[2] + area2(a, b, (x, y)) * c[2]) / d
+        for g in getattr(rest, "geoms", [rest]):
+            if g.geom_type != "Polygon" or g.area < 1: continue
+            for tr in shapely.constrained_delaunay_triangles(g).geoms:
+                q = list(tr.exterior.coords)[:3]
+                if abs(area2(*q)) < 0.5: continue
+                ids = [vadd((x, y, pz(x, y))) for x, y in q]
+                if len(set(ids)) < 3: continue
+                if area2(*(newV[i] for i in ids)) * SIGN < 0: ids = [ids[0], ids[2], ids[1]]
+                T2.append(ids)
+    newT = T2
+for c_ in cuts:
+    cw = [e2w((x, y, 0))[:2] for x, y in c_.exterior.coords] if c_.geom_type == "Polygon" else []
+    print(f"  cut: a solid of {c_.area:.0f} square units, world x {min(q[0] for q in cw):.0f}..{max(q[0] for q in cw):.0f} y {min(q[1] for q in cw):.0f}..{max(q[1] for q in cw):.0f}" if cw else f"  cut: {c_.geom_type} {c_.area:.0f}")
+print(f"SOLIDS ON THE RAMPS: {len(cuts)} cut out, {CLEAR:.0f} clear round them; {ncut} triangles re-cut")
+
 # ---- 2b. weld: vertices within WELD across (and 30 up or down) are one, so a stair's end row and the surface it meets share
 #      their seam (their vertices can stand a unit or two apart, which the tenth-rounded key above misses); a triangle that
 #      collapses is dropped
@@ -283,11 +386,10 @@ def inside(q, t):
     l1 = area2(q, b, c) / d; l2 = area2(a, q, c) / d
     return None if min(l1, l2, 1 - l1 - l2) < -1e-6 else l1 * a[2] + l2 * b[2] + (1 - l1 - l2) * c[2]
 keep_roots = set(); anchors = []
-for x, y, z, yaw in DOORS:
-    for sgn in (1, -1):                       # whichever side of the door holds our mesh at the door's height (the outside;
-        q = (x + sgn * 60, y, z)              # both doors face along the export's x)
-        hit = [i for i, t in enumerate(newT) if (zz := inside(q, t)) is not None and abs(zz - z) < 40]
-        if hit: keep_roots.add(f(hit[0])); anchors.append(q); break
+for x, y, z, arr in DOORS:                    # the door's arrive point, where one lands coming out, on our mesh at its height
+    q = tuple(arr)
+    hit = [i for i, t in enumerate(newT) if (zz := inside(q, t)) is not None and abs(zz - q[2]) < 40]
+    if hit: keep_roots.add(f(hit[0])); anchors.append(q)
 if len(keep_roots) < len(DOORS): sys.exit(f"outdoor navmesh: {len(keep_roots)} of {len(DOORS)} doors have our mesh at their outside landing")
 K = [t for i, t in enumerate(newT) if f(i) in keep_roots]
 print(f"kept {len(K)} of {len(newT)} triangles ({len(set(f(i) for i in range(len(newT))))} pieces, {len(keep_roots)} with a door)")
@@ -557,4 +659,19 @@ if med < 2048: fails.append(f"median area {med:.0f} under 2048")
 if short > len(tris) // 10: fails.append(f"{short} triangles with an edge under 10 (over a tenth)")
 if past: fails.append(f"{past} vertices past their cell")
 if nonman: fails.append(f"{nonman} edges used by three or more triangles")
+# (2026-11-22) nothing of ours inside a solid: an upright collision face standing 50 or more over our floor reaches no more than INTO into
+# any triangle (a wall our edge runs along only touches it)
+intr = []
+for ti, t in enumerate(tris):
+    tri = [verts[i] for i in t[:3]]; z0, z1 = min(q[2] for q in tri), max(q[2] for q in tri)
+    for seg, lo, hi in _upr:
+        if not (lo + SZ < z1 + 40 and hi + SZ > z0 + 50): continue
+        A2, B2 = e2w((seg[0][0], seg[0][1], 0))[:2], e2w((seg[1][0], seg[1][1], 0))[:2]
+        dmax = max(_depth((A2[0] + (B2[0] - A2[0]) * u, A2[1] + (B2[1] - A2[1]) * u), tri) for u in (0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1))
+        if dmax > INTO:
+            # standing up at that spot: the face's bottom under our floor + 40 and its top over it + 50, at our plane's height there
+            intr.append((ti, round(dmax, 1)))
+            break
+if intr: fails.append(f"{len(intr)} triangles reach into a solid (triangle, depth): {intr[:8]}")
+print(f"SOLIDS: {len(intr)} triangles of ours reach into an upright face standing over them")
 if fails: sys.exit("OUTDOOR NAVMESH GATE FAILED: " + "; ".join(fails))

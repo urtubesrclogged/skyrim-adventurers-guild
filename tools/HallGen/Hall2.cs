@@ -121,6 +121,15 @@ static partial class Build
             mv_.ObjectBounds = new ObjectBounds { First = new P3Int16(lo_[0], lo_[1], lo_[2]), Second = new P3Int16(hi_[0], hi_[1], hi_[2]) };
             mod.MoveableStatics.Add(mv_); byEd[ed_] = mv_.FormKey;
         }
+        // (2026-11-20, Guild Secrets) the ward over the barrow's gate: a copy of vanilla's Nightcaller Temple door ward (FXDA16BarrierDoor,
+        // its looping hum), its flat sheet across the gate's passage (Labyrinthian's dome looked wrong; one
+        // stretch of a ward round the whole tomb, its edges in the stone)
+        {
+            var wd_ = mods.SelectMany(m => m.MoveableStatics).Last(m => m.EditorID == "FXDA16BarrierDoor").Duplicate(new FormKey(mod.ModKey, 0x7F2A));
+            wd_.EditorID = "AGHall2Ward"; wd_.Model = new Model { File = @"Effects\FXDA16BarrierDoor.nif" };
+            wd_.ObjectBounds = new ObjectBounds { First = new P3Int16(-136, -6, -112), Second = new P3Int16(145, 21, 219) };
+            mod.MoveableStatics.Add(wd_); byEd["AGHall2Ward"] = wd_.FormKey;
+        }
         foreach (var (ed_, id_, nif_, lo_, hi_) in OwnHinged)
         {
             var mv_ = mods.SelectMany(m => m.MoveableStatics).Last(m => m.EditorID == "SignGeneralGoods01").Duplicate(new FormKey(mod.ModKey, id_));
@@ -156,6 +165,10 @@ static partial class Build
         var sx = new List<float>(); var sy = new List<float>(); var syaw = new List<float>();
         var vx = new List<float>(); var vy = new List<float>(); var vz = new List<float>(); var va = new List<float>();
         var clear = new List<(float x0, float x1, float y0, float y1, int site, int kind)>();
+        // (2026-11-19, plans/DOORS.md) the outside doors (a piece whose role is "..._out"): real load doors in the plugin, permanent
+        // references in Tamriel's persistent cell as every well-regarded building mod and Hearthfire place theirs, initially disabled
+        // and enabled by the DLL when it places the hall; no layout pieces
+        var outDoors = new List<OutDoor>();
         // five site slots, always: the quest keeps its ID (0x901) however many sites a build has, so a save carries it
         for (int k = 1; k <= 5; k++)
         {
@@ -212,6 +225,14 @@ static partial class Build
                 if (p.TryGetProperty("ed", out var edp)) { if (!byEd.TryGetValue(edp.GetString()!, out b)) throw new Exception("no record named " + edp.GetString()); }
                 else if (!byModel.TryGetValue(model, out b)) throw new Exception("no base record for " + model);
                 var pos = p.GetProperty("pos").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+                if (p.TryGetProperty("role", out var odr_) && odr_.GetString()!.EndsWith("_out"))
+                {
+                    var (dwx_, dwy_) = W(pos[0], pos[1]); var ar_ = p.GetProperty("arrive").EnumerateArray().Select(v => v.GetDouble()).ToArray(); var (awx_, awy_) = W(ar_[0], ar_[1]);
+                    outDoors.Add(new OutDoor(p.GetProperty("name").GetString()!, odr_.GetString()!, p.GetProperty("pair").GetString()!, k, b, dwx_, dwy_, o[2] + pos[2],
+                        ((o[3] + p.GetProperty("yaw").GetDouble()) % 360 + 360) % 360, p.GetProperty("scale").GetDouble(), awx_, awy_, o[2] + ar_[2],
+                        ((o[3] + p.GetProperty("arrive_yaw").GetDouble()) % 360 + 360) % 360));
+                    continue;
+                }
                 Add(b, pos[0], pos[1], pos[2], p.GetProperty("yaw").GetDouble(), p.GetProperty("scale").GetDouble());
             }
             sx.Add((float)o[0]); sy.Add((float)o[1]); syaw.Add((float)o[3]);
@@ -259,7 +280,7 @@ static partial class Build
         // the study quest AGHall2Quest is no longer written: the DLL places the hall from hall2.json. Its
         // record is still made, unused, so its ID (0x901) and every one after it stay as they were
         Console.WriteLine($"hall2: {P.Count} pieces over {sx.Count} sites, quest {q2.FormKey}");
-        var doorsOrNull = AddInterior(mod, mods, dir, newKey, travelQuest, firstCell, inMarker, byEd);
+        var doorPairs = AddInterior(mod, mods, dir, newKey, travelQuest, firstCell, inMarker, byEd, outDoors) ?? new();
         // (2026-10-27) the owner groups the NPC session's merge step gives to people (npcs/merge_npcs.sh reads it beside the
         // plugin): each group's references, local IDs, all in the hall's cell
         if (OwnerGroups.Count > 0)
@@ -268,16 +289,8 @@ static partial class Build
                 new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine("hall2: owner groups " + string.Join(", ", OwnerGroups.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key} {kv.Value.Count}")) + " -> hall-owners.json");
         }
-        if (doorsOrNull is { } doors)   // the front door now opens: the
-            for (int i = 0; i < P.Count; i++)                                    // layout places the activator there; the back
-            {                                                                    // door too, since hall2t
-                var o_ = P.First(q => q.b == body.FormKey && q.site == P[i].site);   // the site's origin: its body piece
-                if (P[i].b != door.FormKey) continue;
-                bool front = Math.Abs(P[i].x - o_.x) < 50 && Math.Abs(P[i].y - o_.y) < 50;
-                if (front) P[i] = (doors.front, P[i].x, P[i].y, P[i].z, P[i].a, P[i].s, P[i].site);
-                else if (doors.patio is { } pk) P[i] = (pk, P[i].x, P[i].y, P[i].z, P[i].a, P[i].s, P[i].site);
-            }
-        WriteLayout(outDir, P, sx, sy, syaw, clear, slate.FormKey);
+        if (outDoors.Count > 0 && doorPairs.Count != outDoors.Count) throw new Exception($"hall2: {outDoors.Count} outside doors, {doorPairs.Count} linked");
+        WriteLayout(outDir, P, sx, sy, syaw, clear, slate.FormKey, doorPairs);
     }
 
     // The walkable interior: the front door opens - an activator running
@@ -298,11 +311,18 @@ static partial class Build
     // ("ed": doors, beds, chests, the library's ladder and hatch) is made after all of those, in the order the interior
     // lists them. Append only: a piece's ID follows from its place in that list (a chest's contents live in the save).
     const int LampsBefore = 15;
-    static (FormKey front, FormKey? patio)? AddInterior(SkyrimMod mod, List<ISkyrimModDisposableGetter> mods, string dir, Func<FormKey> newKey, FormKey travelQuest, Cell firstCell, PlacedObject inMarker,
-        Dictionary<string, FormKey> byEd)
+    sealed record OutDoor(string Name, string Role, string Pair, int Site, FormKey Base, double X, double Y, double Z, double Yaw, double Scale, double AX, double AY, double AZ, double AYaw);
+    sealed record DoorPair(FormKey Outside, FormKey Inside, int Site, double LX, double LY, double LZ);
+    static List<DoorPair>? AddInterior(SkyrimMod mod, List<ISkyrimModDisposableGetter> mods, string dir, Func<FormKey> newKey, FormKey travelQuest, Cell firstCell, PlacedObject inMarker,
+        Dictionary<string, FormKey> byEd, List<OutDoor> outDoors)
     {
         var path = Path.Combine(dir, "hall2_interior.json");
         if (!File.Exists(path)) return null;
+        // (2026-11-19) the real load doors' own record (the dragon door's copy, OwnCopies): its script's way out while the DLL blocks
+        // an inside door whose outside half is not there (AGHallDoorBlocked)
+        if (mod.Doors.FirstOrDefault(d_ => d_.FormKey.ID == 0x7F29) is { } dd_)
+            dd_.VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { new ScriptEntry { Name = "AGHallDoorBlocked", Properties = {
+                new ScriptObjectProperty { Name = "Travel", Object = travelQuest.ToLink<ISkyrimMajorRecordGetter>(), Flags = ScriptProperty.Flag.Edited } } } } };
         var skyrim = ModKey.FromNameAndExtension("Skyrim.esm");
         FormKey V(uint id) => new FormKey(skyrim, id);
         Mutagen.Bethesda.Skyrim.Activator Door(string ed, bool inside, FormKey? target = null, FormKey? key = null)
@@ -391,13 +411,31 @@ static partial class Build
             return c;
         }
         var cell = NewCell(cellKey, "AGHall2InteriorCell", "Adventurers Guild Hall");
+        // the outside weather in the cells with windows, as vanilla's town houses and inns have it (Breezehome, the Sleeping Giant):
+        // Show Sky + Sky/Weather from Region, the vanilla weather region over the site (sites.json "sky"). With it the cell has the
+        // outside weather, so weather-aware mods work inside as in those houses: interior rain and thunder through the acoustic
+        // space's region sounds (Reverb Interior Sounds Expansion, True Storms), weather-following interior lighting. No Use Sky
+        // Lighting: the ambient stays the template's (the DLL adds it with Helios, ApplyHelios). The basement, underground, has none.
+        void OutsideWeather(Cell c)
+        {
+            var sky_ = Environment.GetEnvironmentVariable("HALL2_SKY") ?? "";
+            if (sky_.Length == 0) sky_ = "Skyrim.esm|0x02A72D";   // WeatherPineForest, Riverwood's
+            var parts_ = sky_.Split('|');
+            var key_ = FormKey.Factory($"{Convert.ToUInt32(parts_[1], 16):X6}:{parts_[0]}");
+            if (!mods.Any(m => m.Regions.Any(r => r.FormKey == key_))) throw new InvalidOperationException($"sky region {sky_} not found in the masters");
+            c.Flags |= Cell.Flag.ShowSky;
+            c.SkyAndWeatherFromRegion.SetTo(key_);
+        }
+        OutsideWeather(cell);
         // the IDs the first walkable build gave out, in its order: the shell's ref, twelve lamps, the way out, the landing
         // point, the front door (kept so the records above and the cell keep their IDs; the refs themselves are matched below)
         var shellRefKey = newKey(); var lampKeys = Enumerable.Range(0, 12).Select(_ => newKey()).ToList();
         var outRefKey = newKey(); var landKey = newKey(); var frontKey = newKey();
         double[] Arr(JsonElement e) => e.EnumerateArray().Select(v => v.GetDouble()).ToArray();
         var pieces = d.RootElement.GetProperty("pieces").EnumerateArray().ToList();
-        var dp = pieces.First(p => p.GetProperty("model").GetString()!.Contains("sdoubledoorint01", StringComparison.OrdinalIgnoreCase) && !p.TryGetProperty("ed", out _));
+        // (2026-11-19) the inside front door: the dragon door, a real load door (a piece of its own, named); its spot still places
+        // the landing, north and COC markers
+        var dp = pieces.First(p => p.TryGetProperty("name", out var n_) && n_.GetString() == "AGHall2FrontDoorIn");
         var dpos = Arr(dp.GetProperty("pos"));
         var doorIn = Door("AGHall2FrontDoor", false, landKey, frontKey);   // its landing point, AGHall2InMarker, keeps landKey (below)
 
@@ -416,7 +454,7 @@ static partial class Build
         // NPC session's block (0x8000-0x97FF, merged in after this build; 0x9000 on is its second block, 2026-11-05; 0x9800-0x99FF the promotion trials' block, AG Detail Work, 2026-11-05) is never the ledger's
         ModKey prevKey = mod.ModKey; bool renamed = false;
         FormKey Tr(FormKey k) => k.ModKey == prevKey ? new FormKey(mod.ModKey, k.ID) : k;
-        static bool Npc(uint id) => id >= 0x8000 && id <= 0x9A7F;   // (0x9A00-0x9A3F: the NPC build's trunks, the lived-in pass; 0x9A40-0x9A7F: Marius's practice idles, 2026-11-17)
+        static bool Npc(uint id) => id >= 0x8000 && id <= 0x9E7F;   // (0x9A00-0x9A3F: the NPC build's trunks, the lived-in pass; 0x9A40-0x9A7F: Marius's practice idles, 2026-11-17; 0x9A80-0x9BFF: Nessa's, 2026-11-18; 0x9C00-0x9DFF: Guild Secrets, 2026-11-20; 0x9E00-0x9E7F: the visiting adventurers, 2026-11-20)
         var lightBases = new HashSet<FormKey>(mods.SelectMany(m => m.Lights).Select(l => l.FormKey));
         if (!string.IsNullOrEmpty(prevPath))
         {
@@ -574,13 +612,6 @@ static partial class Build
         hallChest.Flags &= ~Container.Flag.Respawns; hallChest.Items = null;
         mod.Containers.Add(hallChest);
         byEd["AGHall2Chest"] = hallChest.FormKey;
-        // (the lived-in pass, 2026-11-17) the counter's box for the cards of members found dead: vanilla's strongbox, empty and never
-        // respawning (a card kept in it could be taken and handed in again)
-        var cardBox = mods.SelectMany(m => m.Containers).Last(c => c.EditorID == "StrongBox").Duplicate(Rec("AGHall2CardBox"));
-        cardBox.EditorID = "AGHall2CardBox"; cardBox.Name = "Strongbox";
-        cardBox.Flags &= ~Container.Flag.Respawns; cardBox.Items = null;
-        mod.Containers.Add(cardBox);
-        byEd["AGHall2CardBox"] = cardBox.FormKey;
         // the loft's chest (a chest with a valuable item, owned by the general guild faction so players can take it: a
         // decent enchanted piece of armor, with a letter explaining it, written as a former adventurer who left it; the
         // armor a tier higher than the leveled lists give at the time; until hall2bd a leveled roll from vanilla's enchanted cuirass lists, each entry 6 levels sooner) and a
@@ -836,7 +867,7 @@ static partial class Build
             portalPlans.Add((pp, pt));
         }
         Lights("AGHall2InteriorCell", d.RootElement.GetProperty("lights"));
-        Add(new Plan("AGHall2InteriorCell", doorOut.FormKey, dpos[0], dpos[1], dpos[2], dp.GetProperty("yaw").GetDouble(), dp.GetProperty("scale").GetDouble(), false) { FixedKey = outRefKey });
+        // (the old inside activator, AGHall2DoorOut at outRefKey, is placed no more: the ledger keeps its reference, disabled)
         var landPlan = Add(new Plan("AGHall2InteriorCell", inMarker.Base.FormKey, dpos[0] - 90, dpos[1], dpos[2], 270, 1, false) { Name = "AGHall2InMarker", Persistent = true, FixedKey = landKey });
         Pieces("AGHall2InteriorCell", pieces, "sdoubledoorint01");
         // named, persistent markers for the NPC plugin (COORDINATION.md: the clerks' spots, the barkeep's lean marker)
@@ -928,7 +959,7 @@ static partial class Build
                 {
                     var e = m[1].GetString()!; var mp = Arr(m[2]);
                     if (!byEd.TryGetValue(e, out var mb)) throw new Exception("interior: no record named " + e);
-                    Add(new Plan("AGHall2BasementCell", mb, mp[0], mp[1], mp[2], m[3].GetDouble(), 1, false) { Name = m[0].GetString(), Persistent = true });
+                    Add(new Plan("AGHall2BasementCell", mb, mp[0], mp[1], mp[2], m[3].GetDouble(), 1, false) { Name = m[0].GetString(), Persistent = true, J = m.GetArrayLength() > 4 ? m[4] : null });   // (a fifth item: its settings)
                 }
         }
 
@@ -981,6 +1012,7 @@ static partial class Build
             lcell = NewCell(Rec("AGHall2LookoutCell"), "AGHall2LookoutCell", "Guild Strongroom");   // (the fit-out: not a lookout, a
             lcell.Owner.SetTo(gmFaction.FormKey);                                               // strongroom; the guild master's,
             lcell.Flags |= Cell.Flag.PublicArea;                                                // as the Harbinger's rooms are)
+            OutsideWeather(lcell);
             // (hall2bf: the strongroom's lights were too bright) a back room keeps its template's ambient,
             // as vanilla's do (lightsurvey: Markarth's Treasury House and Dragonsreach's basement inherit theirs; SolitudeInteriors'
             // is 44,33,27), not the great hall's Jorrvaskr-bright one: everything from the template
@@ -1001,10 +1033,212 @@ static partial class Build
             bcell.Lighting!.Inherits = (CellLighting.Inherit)0x7FF;
             cells["AGHall2BasementCell"] = bcell;
         }
+        // The hall as a place, as every vanilla building is one (Jorrvaskr: WhiterunJorrvaskrLocation): a location on all its
+        // cells, a guild's keywords (Jorrvaskr's: LocTypeDwelling, LocTypeGuild), its parent the town or hold it stands in
+        // (sites.json "parent": RiverwoodLocation; site B, out in the hold, HaafingarHoldLocation), so it has a name, a hold for
+        // crime and hold-scoped quests, and keywords mods and radiant quests read. Its center marker is the landing point inside
+        // the front door (LocationCenterMarker, and the location's world marker, as Jorrvaskr's center marker is).
+        var parent_ = Environment.GetEnvironmentVariable("HALL2_PARENT") is { Length: > 0 } pe_ ? pe_ : "Skyrim.esm|0x013163";   // RiverwoodLocation
+        var pp_ = parent_.Split('|');
+        var parentKey_ = FormKey.Factory($"{Convert.ToUInt32(pp_[1], 16):X6}:{pp_[0]}");
+        if (!mods.Any(m => m.Locations.Any(l => l.FormKey == parentKey_))) throw new InvalidOperationException($"parent location {parent_} not found in the masters");
+        var hallLoc = new Location(Rec("AGHall2Location"), SkyrimRelease.SkyrimSE) { EditorID = "AGHall2Location", Name = "Adventurers Guild Hall" };
+        hallLoc.Keywords = new() { V(0x0130DC).ToLink<IKeywordGetter>(), V(0x01CD5A).ToLink<IKeywordGetter>() };   // LocTypeDwelling, LocTypeGuild
+        hallLoc.ParentLocation.SetTo(parentKey_);
+        mod.Locations.Add(hallLoc);
+        foreach (var c_ in new[] { cell, lcell, bcell }) c_?.Location.SetTo(hallLoc.FormKey);
+        // acoustic space by size and material, as vanilla's: the great hall Jorrvaskr's (IntRoomWoodLargeAcousticSpace), the
+        // strongroom a small wooden room's (as before). The basement a stone cellar's, as its own copy of
+        // IntRoomStoneMediumAcousticSpace with no sound region: weather mods (True Storms, Reverb Interior Sounds Expansion) give
+        // vanilla's interior spaces a region with rain and thunder, and the game carries the weather down from the great hall,
+        // so on vanilla's space the cellar would hear the rain. The DLL copies the vanilla space's reverb and ambient into it
+        // at data load (GuildHall::BasementAcoustics), so the reverb mods' cellar sound still applies.
+        cell.AcousticSpace.SetTo(V(0x0C5D0A));
+        if (bcell != null)
+        {
+            var stone_ = mods.SelectMany(m => m.AcousticSpaces).Last(a => a.FormKey == V(0x0C5B6D));
+            var cellarSpace_ = stone_.Duplicate(Rec("AGHall2BasementAcousticSpace"));
+            cellarSpace_.EditorID = "AGHall2BasementAcousticSpace";
+            cellarSpace_.UseSoundFromRegion.Clear();
+            mod.AcousticSpaces.Add(cellarSpace_);
+            bcell.AcousticSpace.SetTo(cellarSpace_.FormKey);
+        }
+        // each cell's north marker, for its local map: the hall stands turned by the site's yaw, so world north in the cell is
+        // the heading 360 - yaw (a reference's heading h faces (sin h, cos h); the DLL places the shell turned by yaw). And a COC
+        // marker at the landing point inside the front door, where coc puts the player
+        var yaw_ = double.Parse(Environment.GetEnvironmentVariable("HALL2_YAW") is { Length: > 0 } ye_ ? ye_ : "245", System.Globalization.CultureInfo.InvariantCulture);
+        var north_ = ((360 - yaw_) % 360 + 360) % 360;
+        Add(new Plan("AGHall2InteriorCell", V(0x000003), dpos[0] - 150, dpos[1], dpos[2], north_, 1, false) { Name = "AGHall2NorthMarker" });
+        if (lcell != null) Add(new Plan("AGHall2LookoutCell", V(0x000003), -822, 316, 1080, north_, 1, false) { Name = "AGHall2LookoutNorthMarker" });
+        if (bcell != null) Add(new Plan("AGHall2BasementCell", V(0x000003), -912, 256, -256, north_, 1, false) { Name = "AGHall2BasementNorthMarker" });
+        Add(new Plan("AGHall2InteriorCell", V(0x000032), dpos[0] - 90, dpos[1], dpos[2], 270, 1, false) { Name = "AGHall2COCMarker" });
+
+        // (Hero quest) Vodahmin's tomb, a cell of its own: Vokun's throne room in High Gate Ruins (HighGateRuins03) copied from the
+        // masters, its pieces where vanilla stands them (the cell keeps vanilla's coordinates), its links remapped. Kept: the hall
+        // west of the two portcullis openings (local x -1800..800 round Vokun's spot -2487, -1391); the openings' corner pieces
+        // (NorRmSmCorInExSm L/R) swapped for the plain corner, so the room is closed but for its west door, which becomes the
+        // barrow's load door (NorDoorMediumLoad01) paired with the basement's (role barrow_down). Left out: Vokun himself, room and
+        // portal markers (one room, no culling), collision markers, the quest's scroll, puzzle keys and scene triggers. Its
+        // navmesh: vanilla's own, cut to the room (BarrowNav below). AG_BARROW=0 builds the hall without it.
+        Cell? rcell = null;
+        var barrowSrc_ = new Dictionary<FormKey, Plan>();
+        const double BVX_ = -2487, BVY_ = -1391;
+        var vokunCells_ = mods.SelectMany(m => m.Cells.SelectMany(b_ => b_.SubBlocks).SelectMany(s_ => s_.Cells)).Where(c_ => c_.EditorID == "HighGateRuins03").ToList();
+        if (Environment.GetEnvironmentVariable("AG_BARROW") != "0" && vokunCells_.Count > 0)
+        {
+            var src_ = vokunCells_.Last();
+            rcell = new Cell(Rec("AGHall2BarrowCell"), SkyrimRelease.SkyrimSE)
+            {
+                EditorID = "AGHall2BarrowCell", Name = "Vodahmin's Tomb", Flags = Cell.Flag.IsInteriorCell,
+                Lighting = vokunCells_.Select(c_ => c_.Lighting).LastOrDefault(l_ => l_ is not null)?.DeepCopy() ?? new CellLighting(),
+            };
+            rcell.LightingTemplate.SetTo(src_.LightingTemplate.FormKeyNullable);
+            rcell.ImageSpace.SetTo(src_.ImageSpace.FormKeyNullable);
+            rcell.AcousticSpace.SetTo(src_.AcousticSpace.FormKeyNullable);
+            rcell.Music.SetTo(src_.Music.FormKeyNullable);
+            cells["AGHall2BarrowCell"] = rcell;
+            var edOf_ = new Dictionary<FormKey, string>();
+            foreach (var m_ in mods) foreach (var r_ in m_.EnumerateMajorRecords()) if (r_.EditorID is { } e_) edOf_[r_.FormKey] = e_;
+            FormKey ByEd_(string e) => edOf_.First(kv => kv.Value == e && kv.Key.ModKey.FileName == "Skyrim.esm").Key;
+            var plainCorner_ = ByEd_("NorRmSmCorIn01"); var loadDoor_ = ByEd_("NorDoorMediumLoad01");
+            var srcRefs_ = new Dictionary<FormKey, IPlacedObjectGetter>();
+            foreach (var c_ in vokunCells_) foreach (var r_ in c_.Persistent.Concat(c_.Temporary).OfType<IPlacedObjectGetter>()) srcRefs_[r_.FormKey] = r_;
+            var skip_ = new System.Text.RegularExpressions.Regex(@"^(RoomMarker|PortalMarker|CollisionMarker|defaultSceneStartTrigger|highGateRuinsScroll|NorPuzzleKey.*|XMarker)$");
+            bool barrowDown_ = plans.Any(p_ => p_.Role == "barrow_down");
+            int copied_ = 0;
+            // door A: vanilla's is a hinged door standing in the room wall, the short hall end (NorHallBg1wayEndExBg01) 128 behind it.
+            // A load door stands the other way round (all 17 of vanilla's NorDoorMediumLoad01 with that hall end: Bleak Falls Barrow,
+            // Skuldafn, Forelhost ...): the room wall, the hall end 128 on (turned 270 from the door), the door at the hall end's far side
+            // facing the room (the wall 256 before it, turned 90). Swapped in at the hinged door's spot and turn, ours faced into the
+            // hall end and showed the room its back (the in-game walk of 2026-11-19: the leaves did not draw). So the load door goes 256
+            // back along the hinged door's -x and turns half round, and the hall end turns half round in its place
+            var vDoorA_ = srcRefs_.Values.First(r_ => edOf_.GetValueOrDefault(r_.Base.FormKey) == "NorDoorMedium01" && !r_.IsDeleted).Placement!;
+            double dT_ = vDoorA_.Rotation.Z, dC_ = Math.Cos(dT_), dS_ = Math.Sin(dT_);
+            (double x, double y) DoorLocal_(double lx, double ly) => (vDoorA_.Position.X + lx * dC_ + ly * dS_, vDoorA_.Position.Y - lx * dS_ + ly * dC_);   // (game turns clockwise)
+            var hallEndAt_ = DoorLocal_(-128, 0); var loadDoorAt_ = DoorLocal_(-256, 0); var arriveAt_ = DoorLocal_(-256 + 150, 0);
+            foreach (var r_ in srcRefs_.Values)
+            {
+                if (r_.IsDeleted || (r_.MajorRecordFlagsRaw & 0x800) != 0 || r_.Placement is not { } bpl_) continue;
+                double lx_ = bpl_.Position.X - BVX_, ly_ = bpl_.Position.Y - BVY_;
+                if (lx_ < -1800 || lx_ > 800 || ly_ < -950 || ly_ > 1300) continue;
+                var ed_ = edOf_.GetValueOrDefault(r_.Base.FormKey, "");
+                if (skip_.IsMatch(ed_)) continue;
+                var base_ = ed_ is "NorRmSmCorInExSmL01" or "NorRmSmCorInExSmR01" ? plainCorner_ : r_.Base.FormKey;
+                // the plain corner lines up with the left-hand exit corner at its own turn, and with the right-hand one (its mirror)
+                // a quarter turn further clockwise (measured: 77% of the plain corner's points on the exit corner's walls at that turn,
+                // 11% at the right-hand one's own, which left its exit open onto the void)
+                var turn_ = ed_ == "NorRmSmCorInExSmR01" ? Math.PI / 2 : 0.0;
+                if (ed_ == "NorHallBg1wayEndExBg01" && Math.Abs(bpl_.Position.X - hallEndAt_.x) < 2 && Math.Abs(bpl_.Position.Y - hallEndAt_.y) < 2) turn_ = Math.PI;
+                var brot_ = new P3Float(bpl_.Rotation.X, bpl_.Rotation.Y, (float)(bpl_.Rotation.Z + turn_));
+                bool door_ = ed_ == "NorDoorMedium01";
+                if (door_) base_ = loadDoor_;
+                var plan_ = Add(new Plan("AGHall2BarrowCell", base_, bpl_.Position.X, bpl_.Position.Y, bpl_.Position.Z, brot_.Z * 180 / Math.PI, r_.Scale ?? 1,
+                                         lightBases.Contains(r_.Base.FormKey)) { GA = brot_, Persistent = (r_.MajorRecordFlagsRaw & 0x400) != 0 || r_.LinkedReferences.Count > 0 || door_, Src = r_ });
+                if (door_)
+                {
+                    // the landing: 150 before the moved load door, in the hall end, facing the room (+x), as vanilla's load doors land one
+                    plan_.Name = "AGHall2BarrowDoor"; plan_.Role = "barrow_up"; plan_.Persistent = true;
+                    if (barrowDown_) plan_.Pair = "barrow_down";
+                    plan_.X = loadDoorAt_.x; plan_.Y = loadDoorAt_.y; plan_.GA = new P3Float(bpl_.Rotation.X, bpl_.Rotation.Y, (float)(dT_ + Math.PI)); plan_.Yaw = plan_.GA.Value.Z * 180 / Math.PI;
+                    plan_.J = JsonDocument.Parse($"{{\"arrive\": [{arriveAt_.x:F1}, {arriveAt_.y:F1}, {bpl_.Position.Z + 8:F1}], \"arrive_yaw\": 90}}").RootElement;
+                }
+                barrowSrc_[r_.FormKey] = plan_; copied_++;
+            }
+            Console.WriteLine($"barrow: {copied_} of HighGateRuins03's references copied (Vokun's throne room){(barrowDown_ ? "" : "; its door pairs with nothing yet (no barrow_down in the basement)")}");
+        }
+        // (Hero quest) the barrow's way down in the basement (basement_gen.py) is Vahlok's Tomb's run from its portcullis: its dressing
+        // copied whole from DLC2VahloksTomb01 onto ours (candle sconces and lamps, the sconce with its fire, glow and torch, rubble,
+        // vines, mist, the run's ambient sound), each at its place from Vahlok's big-hall end (the one against that portcullis) moved
+        // to ours (AGHall2BarrowRunEnd), and turned with it. Left out: the kit pieces (ours are placed by basement_gen), room and
+        // portal markers, Vahlok's frame and gate (ours), its gate's pull chains on the tomb side (our gate keeps what is in the
+        // tomb from getting out, so it opens only from the basement's chain), anything scripted
+        var vahlokGateFlags_ = ActivateParents.Flag.ParentActivateOnly;
+        var runEnd_ = plans.FirstOrDefault(p_ => p_.Name == "AGHall2BarrowRunEnd");
+        if (runEnd_ is not null)
+        {
+            var vCells_ = mods.SelectMany(m => m.Cells.SelectMany(b_ => b_.SubBlocks).SelectMany(s_ => s_.Cells)).Where(c_ => c_.EditorID == "DLC2VahloksTomb01").ToList();
+            var vRefs_ = new Dictionary<FormKey, IPlacedObjectGetter>();
+            foreach (var c_ in vCells_) foreach (var r_ in c_.Persistent.Concat(c_.Temporary).OfType<IPlacedObjectGetter>()) vRefs_[r_.FormKey] = r_;
+            var edV_ = new Dictionary<FormKey, string>();
+            var recordKind_ = new Dictionary<FormKey, string>();
+            foreach (var m_ in mods) foreach (var r_ in m_.EnumerateMajorRecords())
+            { if (r_.EditorID is { } e_) edV_[r_.FormKey] = e_; recordKind_[r_.FormKey] = r_.GetType().Name.Replace("BinaryOverlay", ""); }
+            string EdV(IPlacedObjectGetter r) => edV_.GetValueOrDefault(r.Base.FormKey, "");
+            // Vahlok's big-hall end at its portcullis (-1568, -8960, 768, turned 90)
+            var srcEnd_ = vRefs_.Values.Single(r_ => EdV(r_) == "NorHallBg1wayEndExSm01" && r_.Placement is { } p_ && Math.Abs(p_.Position.X + 1568) < 2 && Math.Abs(p_.Position.Y + 8960) < 2);
+            var sp_ = srcEnd_.Placement!; double sa_ = sp_.Rotation.Z, da_ = runEnd_.Yaw * Math.PI / 180 - sa_;
+            double cS_ = Math.Cos(sa_), sS_ = Math.Sin(sa_), cD_ = Math.Cos(runEnd_.Yaw * Math.PI / 180), sD_ = Math.Sin(runEnd_.Yaw * Math.PI / 180);
+            var skipV_ = new System.Text.RegularExpressions.Regex(@"^(Nor(Hall|Rm|Plat|Tmp)\w*|RoomMarker|PortalMarker|CollisionMarker|XMarker\w*|NorPortcullis)$");
+            double Dist_(IPlacedObjectGetter r) { var q_ = r.Placement!.Position; return Math.Sqrt(Math.Pow(q_.X - sp_.Position.X, 2) + Math.Pow(q_.Y - sp_.Position.Y, 2)); }
+            var vGate_ = vRefs_.Values.Where(r_ => EdV(r_) == "NorPortcullis" && r_.Placement is not null).OrderBy(Dist_).First();
+            if (Dist_(vGate_) > 200) throw new Exception($"Vahlok's Tomb: no portcullis at its big-hall end (nearest {Dist_(vGate_):F0} away)");
+            if (vGate_.ActivateParents is { } vga_) vahlokGateFlags_ = vga_.Flags;
+            var vGateParents_ = vGate_.ActivateParents?.Parents.Select(a_ => a_.Reference.FormKey).ToHashSet() ?? new HashSet<FormKey>();
+            int vCopied_ = 0; var vKinds_ = new SortedDictionary<string, int>();
+            foreach (var r_ in vRefs_.Values)
+            {
+                if (r_.IsDeleted || (r_.MajorRecordFlagsRaw & 0x800) != 0 || r_.Placement is not { } vpl_ || r_.VirtualMachineAdapter is not null) continue;
+                double dx_ = vpl_.Position.X - sp_.Position.X, dy_ = vpl_.Position.Y - sp_.Position.Y, dz_ = vpl_.Position.Z - sp_.Position.Z;
+                double lx_ = dx_ * cS_ - dy_ * sS_, ly_ = dx_ * sS_ + dy_ * cS_;      // (the source end's own frame: x across, y down the run)
+                if (lx_ < -320 || lx_ > 320 || ly_ < -20 || ly_ > 1270 || dz_ < -560 || dz_ > 450) continue;   // (to the end of its second stair: the ceiling rubble at 1279 starts its third, and hung across our end's door)
+                var ed_ = EdV(r_);
+                if (skipV_.IsMatch(ed_) || vGateParents_.Contains(r_.FormKey)) continue;
+                double wx_ = runEnd_.X + lx_ * cD_ + ly_ * sD_, wy_ = runEnd_.Y - lx_ * sD_ + ly_ * cD_, wz_ = runEnd_.Z + dz_;
+                var plan_ = Add(new Plan(runEnd_.Cell, r_.Base.FormKey, wx_, wy_, wz_, (vpl_.Rotation.Z + da_) * 180 / Math.PI, r_.Scale ?? 1, lightBases.Contains(r_.Base.FormKey))
+                    { GA = TurnedBy(vpl_.Rotation, da_), Persistent = (r_.MajorRecordFlagsRaw & 0x400) != 0, Src = r_ });
+                vCopied_++; var k_ = (recordKind_.TryGetValue(r_.Base.FormKey, out var kk_) ? kk_ : "?"); vKinds_[k_] = vKinds_.GetValueOrDefault(k_) + 1;
+            }
+            Console.WriteLine($"barrow way down: {vCopied_} of Vahlok's Tomb's references copied onto it ({string.Join(", ", vKinds_.Select(kv => $"{kv.Key} {kv.Value}"))}); its gate's {vGateParents_.Count} pull chain(s) left out");
+        }
+        // (Hero quest) the tomb's waking, as vanilla wakes Vokun's: his defaultActivateSelf trigger (HighGateRuins03 0632C6, in the
+        // corridor outside his door) copied whole into the room just past our load door's landing; and in each of the four upright
+        // coffins a CreatureAlcoveMarker where vanilla stands one (Ragnvald's: 10 into the coffin, turned with it). Vodahmin, the
+        // deathlords and their links follow once every reference exists (below)
+        Plan? wakeTrig_ = null; var alcoves_ = new List<(Plan coffin, Plan? lid, Plan marker)>();
+        var vRecordEd_ = new Dictionary<FormKey, string>(); var vByEd_ = new Dictionary<string, Mutagen.Bethesda.Plugins.Records.IMajorRecordGetter>();
+        if (rcell is not null)
+            foreach (var m_ in mods) foreach (var r_ in m_.EnumerateMajorRecords())
+                if (r_.EditorID is { } e_ && r_.FormKey.ModKey.FileName != mod.ModKey.FileName) { vRecordEd_[r_.FormKey] = e_; vByEd_[e_] = r_; }
+        if (rcell is not null)
+        {
+            var hgRefs_ = vokunCells_.SelectMany(c_ => c_.Persistent.Concat(c_.Temporary)).OfType<IPlacedObjectGetter>().ToList();
+            var trigSrc_ = hgRefs_.Last(r_ => r_.FormKey.ID == 0x0632C6 && r_.FormKey.ModKey.FileName == "Skyrim.esm");
+            var trigBase_ = trigSrc_.Base.FormKey;
+            // (centred 314 into the room from the arrival point, 150 inside the door: the player steps off the landing into it)
+            wakeTrig_ = Add(new Plan("AGHall2BarrowCell", trigBase_, -3600, -1248, 80, trigSrc_.Placement!.Rotation.Z * 180 / Math.PI, 1, false)
+                { GA = trigSrc_.Placement.Rotation, Persistent = true, Src = trigSrc_, Name = "AGHall2BarrowWakeTrigger" });
+            FormKey alcoveBase_ = mods.SelectMany(m_ => m_.Furniture).Last(f_ => f_.EditorID == "CreatureAlcoveMarker").FormKey;
+            string BaseEd_(Plan p_) => p_.Src is { } s_ && vRecordEd_.TryGetValue(s_.Base.FormKey, out var e_) ? e_ : "";
+            foreach (var cof_ in plans.Where(p_ => p_.Cell == "AGHall2BarrowCell" && BaseEd_(p_) == "NorSarcophagusVertBottom02").OrderBy(p_ => p_.X).ThenBy(p_ => p_.Y).ToList())
+            {
+                var lid_ = plans.FirstOrDefault(p_ => p_.Cell == "AGHall2BarrowCell" && BaseEd_(p_) == "NorSarcophagusVertTop001" && Math.Abs(p_.X - cof_.X) < 4 && Math.Abs(p_.Y - cof_.Y) < 4);
+                double t_ = cof_.GA?.Z ?? cof_.Yaw * Math.PI / 180, c_ = Math.Cos(t_), s2_ = Math.Sin(t_);
+                (double x, double y) W_(double lx, double ly) => (cof_.X + lx * c_ + ly * s2_, cof_.Y - lx * s2_ + ly * c_);
+                var (mx_, my_) = W_(3, 10);
+                var alc_ = Add(new Plan("AGHall2BarrowCell", alcoveBase_, mx_, my_, cof_.Z - 3, t_ * 180 / Math.PI, 1, false) { Persistent = true, Name = $"AGHall2BarrowAlcove{alcoves_.Count + 1}" });
+                alcoves_.Add((cof_, lid_, alc_));
+            }
+            if (alcoves_.Count != 4) throw new Exception($"Vodahmin's Tomb: {alcoves_.Count} upright coffins found, 4 expected");
+        }
         // a piece tilted about its own x (rx) and turned (yaw), as the renders draw it: Rz(-yaw) Rx(-rx), the tilt first. The game
         // builds a reference's rotation as Rx(-X) Ry(-Y) Rz(-Z) (Gamebryo's Euler XYZ: the turn first, the tilt after it about
         // the world's x; the office map at X 270 and Z -90 stood on its side, out of its wall), so
         // the wanted matrix is taken apart in that order
+        // a reference's rotation (game: Rx(-X) Ry(-Y) Rz(-Z)) turned further about the world's z by d radians (game yaw, clockwise):
+        // Rz(-d) M, taken apart again in the game's order (a tilted piece cannot just add d to its Z)
+        static P3Float TurnedBy(P3Float r, double d)
+        {
+            static double[,] Mul(double[,] a, double[,] b) { var c = new double[3, 3]; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) c[i, j] += a[i, k] * b[k, j]; return c; }
+            static double[,] Rx(double t) => new double[,] { { 1, 0, 0 }, { 0, Math.Cos(t), -Math.Sin(t) }, { 0, Math.Sin(t), Math.Cos(t) } };
+            static double[,] Ry(double t) => new double[,] { { Math.Cos(t), 0, Math.Sin(t) }, { 0, 1, 0 }, { -Math.Sin(t), 0, Math.Cos(t) } };
+            static double[,] Rz(double t) => new double[,] { { Math.Cos(t), -Math.Sin(t), 0 }, { Math.Sin(t), Math.Cos(t), 0 }, { 0, 0, 1 } };
+            if (Math.Abs(r.X) < 1e-7 && Math.Abs(r.Y) < 1e-7) return new P3Float(0, 0, (float)(r.Z + d));
+            var D = Mul(Rz(-d), Mul(Rx(-r.X), Mul(Ry(-r.Y), Rz(-r.Z))));
+            double B = Math.Asin(Math.Clamp(D[0, 2], -1, 1)), A, C;
+            if (Math.Abs(Math.Cos(B)) > 1e-6) { A = Math.Atan2(-D[1, 2], D[2, 2]); C = Math.Atan2(-D[0, 1], D[0, 0]); }
+            else { C = 0; A = B > 0 ? Math.Atan2(D[1, 0], D[1, 1]) : Math.Atan2(-D[1, 0], D[1, 1]); }
+            return new P3Float((float)-A, (float)-B, (float)-C);
+        }
         static P3Float GameAngles(double rxDeg, double yawDeg)
         {
             if (Math.Abs(rxDeg) < 1e-9) return new P3Float(0, 0, (float)(yawDeg * Math.PI / 180));
@@ -1036,6 +1270,20 @@ static partial class Build
             if (p.Prev is null) fresh++; else kept++;
             p.Ref = Ref(cells[p.Cell], key, p.Base, p.X, p.Y, p.Z, p.Yaw, p.Scale, p.Persistent || (p.Prev?.Persistent ?? false), p.RX);
             if (p.GA is { } ga2_) p.Ref.Placement!.Rotation = ga2_;
+            if (p.Src is { } src_)
+            {
+                // (2026-11-18) a vanilla reference copied whole, not rebuilt from its base and place: everything vanilla set on it (an
+                // acoustic marker's box, a light's shadow bias, an effect's emittance, its flags) comes with it. Its links are cleared
+                // here and set again below to the copies; its base, place, scale and persistence are the plan's
+                var into_ = cells[p.Cell]; bool pers_ = (p.Ref.MajorRecordFlagsRaw & 0x400) != 0;
+                if (pers_) into_.Persistent.Remove(p.Ref); else into_.Temporary.Remove(p.Ref);
+                var d_ = src_.Duplicate(key);
+                d_.Base.SetTo(p.Base); d_.Placement = p.Ref.Placement; d_.Scale = p.Ref.Scale;
+                d_.MajorRecordFlagsRaw = (src_.MajorRecordFlagsRaw & ~0xC00) | (pers_ ? 0x400 : 0);
+                d_.LinkedReferences.Clear(); d_.ActivateParents = null; d_.EnableParent = null;
+                if (pers_) into_.Persistent.Add(d_); else into_.Temporary.Add(d_);
+                p.Ref = d_;
+            }
             if (p.LightRadius is { } lr_) p.Ref.Radius = lr_;
             if (p.LightFade is { } lf_) p.Ref.LightData = new LightData { FadeOffset = lf_ };
             if (p.Name is not null) p.Ref.EditorID = p.Name;
@@ -1063,6 +1311,19 @@ static partial class Build
             p.Ref.Portals = new ExtendedList<Portal> { new Portal { Origin = a_.FormKey.ToLink<IPlacedObjectGetter>(), Destination = b2_.FormKey.ToLink<IPlacedObjectGetter>() } };
         }
         Console.WriteLine($"interior: {roomPlans.Count} room bounds, {portalPlans.Count} portals");
+        // the location's center marker: the landing point, by its location ref type and in the location's static list (the CK
+        // writes that list on save; the game finds a location's typed references through it)
+        if (landPlan.Ref is { } landRef_)
+        {
+            landRef_.LocationRefTypes = new() { V(0x01BDF1).ToLink<ILocationReferenceTypeGetter>() };   // LocationCenterMarker
+            var lr_ = new LocationRefTypeReference();
+            lr_.LocationRefType.SetTo(V(0x01BDF1));
+            lr_.Ref.SetTo(landRef_.FormKey);
+            lr_.Location.SetTo(cell.FormKey);
+            hallLoc.LocationRefTypeReferencesStatic = new() { lr_ };
+            hallLoc.WorldLocationMarkerRef.SetTo(landRef_.FormKey);
+        }
+        else throw new Exception("interior: the landing point has no reference for the location's center marker");
         // what the ledger had that nothing replaced: kept, where it was, initially disabled (a save's changes to it still
         // land on the same kind of thing)
         int retired = 0, dropped = 0;
@@ -1108,6 +1369,7 @@ static partial class Build
         var navInfos = new List<NavigationMapInfo>();
         var placedAll = cell.Persistent.Concat(cell.Temporary).Concat(lcell is null ? Enumerable.Empty<IPlaced>() : lcell.Persistent.Concat(lcell.Temporary))
             .Concat(bcell is null ? Enumerable.Empty<IPlaced>() : bcell.Persistent.Concat(bcell.Temporary))
+            .Concat(rcell is null ? Enumerable.Empty<IPlaced>() : rcell.Persistent.Concat(rcell.Temporary))
             .OfType<PlacedObject>().ToList();
         void AddNav(Cell c_, string json_)
         {
@@ -1172,9 +1434,71 @@ static partial class Build
             navInfos.Add(info_);
             Console.WriteLine($"navmesh: {c_.EditorID} {nk_}: {data_.Vertices.Count} vertices, {data_.Triangles.Count} triangles, {data_.DoorTriangles.Count} door triangles ({string.Join(", ", doorTri_.Values.Select(k => placedAll.First(r => r.FormKey == k).EditorID))}), grid {div_} x {div_}");
         }
+        // the barrow's navmesh: HighGateRuins03's own (every navmesh of the cell), cut to the triangles whose centre lies in the copied
+        // room, their links kept inside it (a link out of it, or across to another navmesh, ends the edge); the door triangle the one
+        // under the barrow door's landing; the search grid as navgen.py builds it; written in navgen's JSON for AddNav
+        void BarrowNav(Cell c_, List<ICellGetter> srcCells_, string out_)
+        {
+            var verts_ = new List<double[]>(); var tris_ = new List<(int a, int b, int c, int l0, int l1, int l2)>();
+            foreach (var nm_ in srcCells_.SelectMany(s_ => s_.NavigationMeshes).GroupBy(n_ => n_.FormKey).Select(g_ => g_.Last()))
+            {
+                var d_ = nm_.Data; if (d_ is null) continue;
+                var keep_ = new Dictionary<int, int>();
+                for (int i = 0; i < d_.Triangles.Count; i++)
+                {
+                    var t_ = d_.Triangles[i];
+                    var A = d_.Vertices[t_.Vertices.X]; var B = d_.Vertices[t_.Vertices.Y]; var C = d_.Vertices[t_.Vertices.Z];
+                    double cx_ = (A.X + B.X + C.X) / 3 - BVX_, cy_ = (A.Y + B.Y + C.Y) / 3 - BVY_;
+                    if (cx_ >= -1800 && cx_ <= 800 && cy_ >= -950 && cy_ <= 1300) keep_[i] = tris_.Count + keep_.Count;
+                }
+                var vmap_ = new Dictionary<int, int>();
+                int V(int vi) { if (!vmap_.TryGetValue(vi, out var k)) { k = verts_.Count; vmap_[vi] = k; var p_ = d_.Vertices[vi]; verts_.Add(new double[] { p_.X, p_.Y, p_.Z }); } return k; }
+                foreach (var (i, ni) in keep_.OrderBy(kv => kv.Value))
+                {
+                    var t_ = d_.Triangles[i];
+                    int L(short l, NavmeshTriangle.Flag ext) => (t_.Flags & ext) != 0 || l < 0 || !keep_.TryGetValue(l, out var k) ? -1 : k;
+                    tris_.Add((V(t_.Vertices.X), V(t_.Vertices.Y), V(t_.Vertices.Z),
+                               L(t_.EdgeLink_0_1, NavmeshTriangle.Flag.EdgeLink_0_1), L(t_.EdgeLink_1_2, NavmeshTriangle.Flag.EdgeLink_1_2), L(t_.EdgeLink_2_0, NavmeshTriangle.Flag.EdgeLink_2_0)));
+                }
+            }
+            if (tris_.Count == 0) throw new Exception("barrow: HighGateRuins03 has no navmesh triangles in the copied room");
+            // the door triangle: the barrow door's landing (its pair's arrive point) inside a kept triangle, the nearest in height
+            var doorPlan_ = barrowSrc_.Values.First(p_ => p_.Name == "AGHall2BarrowDoor");
+            var ar_ = doorPlan_.J!.Value.GetProperty("arrive"); double ax_ = ar_[0].GetDouble(), ay_ = ar_[1].GetDouble(), az_ = ar_[2].GetDouble();
+            int doorTri_ = -1; double best_ = 1e9;
+            for (int i = 0; i < tris_.Count; i++)
+            {
+                var (a, b2, c2, _, _, _) = tris_[i]; var A = verts_[a]; var B = verts_[b2]; var C = verts_[c2];
+                double d0 = (B[0] - A[0]) * (ay_ - A[1]) - (B[1] - A[1]) * (ax_ - A[0]), d1 = (C[0] - B[0]) * (ay_ - B[1]) - (C[1] - B[1]) * (ax_ - B[0]), d2 = (A[0] - C[0]) * (ay_ - C[1]) - (A[1] - C[1]) * (ax_ - C[0]);
+                if (!((d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0))) continue;
+                double dz_ = Math.Abs((A[2] + B[2] + C[2]) / 3 - az_); if (dz_ < best_) { best_ = dz_; doorTri_ = i; }
+            }
+            double[] mn_ = { 1e9, 1e9, 1e9 }, mx_ = { -1e9, -1e9, -1e9 };
+            foreach (var v_ in verts_) for (int k = 0; k < 3; k++) { mn_[k] = Math.Min(mn_[k], v_[k]); mx_[k] = Math.Max(mx_[k], v_[k]); }
+            int div_ = Math.Max(1, (int)Math.Round(Math.Sqrt(tris_.Count) / 2.5));
+            double gdx_ = (mx_[0] - mn_[0]) / div_, gdy_ = (mx_[1] - mn_[1]) / div_;
+            var grid_ = Enumerable.Range(0, div_ * div_).Select(_ => new List<int>()).ToList();
+            for (int i = 0; i < tris_.Count; i++)
+            {
+                var (a, b2, c2, _, _, _) = tris_[i]; var xs_ = new[] { verts_[a][0], verts_[b2][0], verts_[c2][0] }; var ys_ = new[] { verts_[a][1], verts_[b2][1], verts_[c2][1] };
+                int ci0 = (int)((xs_.Min() - mn_[0]) / gdx_), ci1 = (int)((xs_.Max() - mn_[0]) / gdx_), cj0 = (int)((ys_.Min() - mn_[1]) / gdy_), cj1 = (int)((ys_.Max() - mn_[1]) / gdy_);
+                for (int cj = Math.Max(0, cj0); cj <= Math.Min(div_ - 1, cj1); cj++) for (int ci = Math.Max(0, ci0); ci <= Math.Min(div_ - 1, ci1); ci++) grid_[cj * div_ + ci].Add(i);
+            }
+            var t0_ = tris_[0]; var pt_ = new[] { (verts_[t0_.a][0] + verts_[t0_.b][0] + verts_[t0_.c][0]) / 3, (verts_[t0_.a][1] + verts_[t0_.b][1] + verts_[t0_.c][1]) / 3, (verts_[t0_.a][2] + verts_[t0_.b][2] + verts_[t0_.c][2]) / 3 };
+            var json_ = new Dictionary<string, object>
+            {
+                ["verts"] = verts_, ["tris"] = tris_.Select(t => new Dictionary<string, object> { ["v"] = new[] { t.a, t.b, t.c }, ["links"] = new[] { t.l0, t.l1, t.l2 } }).ToList(),
+                ["doors"] = new[] { new Dictionary<string, object?> { ["name"] = "AGHall2BarrowDoor", ["tri"] = doorTri_ >= 0 ? doorTri_ : null } },
+                ["grid"] = new Dictionary<string, object> { ["div"] = div_, ["maxdx"] = gdx_, ["maxdy"] = gdy_, ["min"] = mn_, ["max"] = mx_, ["cells"] = grid_ },
+                ["point"] = pt_,
+            };
+            File.WriteAllText(out_, System.Text.Json.JsonSerializer.Serialize(json_));
+            Console.WriteLine($"barrow: navmesh {verts_.Count} vertices, {tris_.Count} triangles cut from HighGateRuins03's, door triangle {doorTri_}");
+        }
         AddNav(cell, Path.Combine(dir, "nav_interior.json"));
         if (lcell is not null) AddNav(lcell, Path.Combine(dir, "nav_lookout.json"));
         if (bcell is not null) AddNav(bcell, Path.Combine(dir, "nav_basement.json"));
+        if (rcell is not null) { BarrowNav(rcell, vokunCells_, Path.Combine(dir, "nav_barrow.json")); AddNav(rcell, Path.Combine(dir, "nav_barrow.json")); }
         if (navInfos.Count > 0)
         {
             var navi_ = new NavigationMeshInfoMap(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x012FB4), SkyrimRelease.SkyrimSE) { NavMeshVersion = 12, PreferredPathing = new PreferredPathing() };
@@ -1208,6 +1532,7 @@ static partial class Build
         File_(cell);
         if (lcell is not null) File_(lcell);
         if (bcell is not null) File_(bcell);
+        if (rcell is not null) File_(rcell);
 
         // load doors: each sends one to where its pair's "arrive" says; linked refs by name (a rack to its activator, the
         // activator to its rack and its starting item); owners; scripts a reference carries itself (vanilla's racks do)
@@ -1219,14 +1544,173 @@ static partial class Build
             t.Door.SetTo(other.Ref!.FormKey); return t;
         }
         var byRole = plans.Where(p => p.Role is not null).ToDictionary(p => p.Role!);
+        // (2026-11-19) the outside doors: permanent references in Tamriel's persistent cell (an override of the worldspace record and its
+        // persistent cell, nothing of its exterior cells), initially disabled, each linked both ways with its inside door
+        var pairs_ = new List<DoorPair>();
+        if (outDoors.Count > 0)
+        {
+            var tamKey_ = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x3C);
+            var tamSrc_ = mods.SelectMany(m_ => m_.Worldspaces).Last(w_ => w_.FormKey == tamKey_);
+            var tam_ = tamSrc_.DeepCopy(new Worldspace.TranslationMask(true) { SubCells = false, TopCell = false });
+            tam_.TopCell = tamSrc_.TopCell!.DeepCopy(new Cell.TranslationMask(true) { Persistent = false, Temporary = false, NavigationMeshes = false, Landscape = false });
+            mod.Worldspaces.Add(tam_);
+            foreach (var od_ in outDoors)
+            {
+                if (!byRole.TryGetValue(od_.Pair, out var in_)) throw new Exception($"interior: the outside door {od_.Name} pairs with {od_.Pair}, not placed inside");
+                var r_ = new PlacedObject(Rec(od_.Name), SkyrimRelease.SkyrimSE)
+                {
+                    EditorID = od_.Name, MajorRecordFlagsRaw = 0x400 | 0x800,   // persistent, initially disabled
+                    Placement = new Placement { Position = new P3Float((float)od_.X, (float)od_.Y, (float)od_.Z), Rotation = new P3Float(0, 0, (float)(od_.Yaw * Math.PI / 180)) },
+                };
+                r_.Base.SetTo(od_.Base);
+                if (Math.Abs(od_.Scale - 1) > 1e-4) r_.Scale = (float)od_.Scale;
+                tam_.TopCell.Persistent.Add(r_);
+                var op_ = new Plan("Tamriel", od_.Base, od_.X, od_.Y, od_.Z, od_.Yaw, od_.Scale, false) { Name = od_.Name, Role = od_.Role, Pair = od_.Pair, Ref = r_,
+                    J = JsonDocument.Parse(FormattableString.Invariant($"{{\"arrive\": [{od_.AX:F1}, {od_.AY:F1}, {od_.AZ:F1}], \"arrive_yaw\": {od_.AYaw:F1}}}")).RootElement };
+                byRole[od_.Role] = op_;
+                pairs_.Add(new DoorPair(r_.FormKey, in_.Ref!.FormKey, od_.Site, od_.AX, od_.AY, od_.AZ));
+            }
+            Console.WriteLine($"interior: {outDoors.Count} outside door(s) in Tamriel's persistent cell, initially disabled: {string.Join(", ", outDoors.Select(o_ => o_.Name))}");
+        }
         int doors = 0;
         foreach (var p in plans.Where(p => p.Pair is not null))
         {
             if (!byRole.TryGetValue(p.Pair!, out var other)) throw new Exception($"interior: {p.Role} pairs with {p.Pair}, not placed");
             p.Ref!.TeleportDestination = To(other); doors++;
         }
+        foreach (var od_ in outDoors) { var op_ = byRole[od_.Role]; op_.Ref!.TeleportDestination = To(byRole[od_.Pair]); doors++; }
         var byName = plans.Where(p => p.Name is not null).GroupBy(p => p.Name!).ToDictionary(g => g.Key, g => g.First());
         int links = 0;
+        // a gate worked by a chain or lever elsewhere: its activate parent, by name (the piece's "activate_by"), as vanilla wires them
+        foreach (var p in plans.Where(p => p.J is { } j && j.TryGetProperty("activate_by", out _)))
+        {
+            var by_ = p.J!.Value.GetProperty("activate_by").GetString()!;
+            if (!byName.TryGetValue(by_, out var t)) throw new Exception($"interior: {p.Name} is activated by {by_}, not placed");
+            var ap_ = new ActivateParent(); ap_.Reference.SetTo(t.Ref!.FormKey); ap_.Delay = 0;
+            p.Ref!.ActivateParents ??= new ActivateParents();
+            p.Ref.ActivateParents.Parents.Add(ap_);
+        }
+        // the gate opens only from its chain, as Vahlok's does (its activate parents' flag)
+        if (runEnd_ is not null)
+        {
+            var gate_ = byName.TryGetValue("AGHall2BarrowGate", out var g_) ? g_ : throw new Exception("barrow way down: no AGHall2BarrowGate");
+            gate_.Ref!.ActivateParents ??= new ActivateParents();
+            gate_.Ref.ActivateParents.Flags = vahlokGateFlags_;
+        }
+        // the copied vanilla references' links (a sarcophagus lid to its coffin marker, a lid's activate parent, an enable parent),
+        // each to the copy of its target; a link to a reference that was not copied is dropped, and said
+        var srcMap_ = plans.Where(p_ => p_.Src is not null).ToDictionary(p_ => p_.Src!.FormKey, p_ => p_.Ref!.FormKey);
+        int srcLinks_ = 0; var srcDropped_ = new List<string>();
+        foreach (var p_ in plans.Where(p_ => p_.Src is not null))
+        {
+            var s_ = p_.Src!;
+            foreach (var l_ in s_.LinkedReferences)
+            {
+                if (!srcMap_.TryGetValue(l_.Reference.FormKey, out var to_)) { srcDropped_.Add($"{p_.Ref!.FormKey.ID:X6} linked ref {l_.Reference.FormKey}"); continue; }
+                var lr_ = new LinkedReferences(); lr_.KeywordOrReference.SetTo(l_.KeywordOrReference.FormKey); lr_.Reference.SetTo(to_);
+                p_.Ref!.LinkedReferences.Add(lr_); srcLinks_++;
+            }
+            if (s_.ActivateParents is { } aps_ && p_.Role != "barrow_up")   // (Vokun's door took his wake trigger; ours is a load door)
+                foreach (var a_ in aps_.Parents)
+                {
+                    if (!srcMap_.TryGetValue(a_.Reference.FormKey, out var to_)) { srcDropped_.Add($"{p_.Ref!.FormKey.ID:X6} activate parent {a_.Reference.FormKey}"); continue; }
+                    p_.Ref!.ActivateParents ??= new ActivateParents { Flags = aps_.Flags };
+                    var ap_ = new ActivateParent(); ap_.Reference.SetTo(to_); ap_.Delay = a_.Delay;
+                    p_.Ref.ActivateParents.Parents.Add(ap_); srcLinks_++;
+                }
+            if (s_.EnableParent is { } ep_)
+            {
+                if (srcMap_.TryGetValue(ep_.Reference.FormKey, out var to_)) { p_.Ref!.EnableParent = new EnableParent { Flags = ep_.Flags }; p_.Ref.EnableParent.Reference.SetTo(to_); srcLinks_++; }
+                else srcDropped_.Add($"{p_.Ref!.FormKey.ID:X6} enable parent {ep_.Reference.FormKey}");
+            }
+        }
+        if (srcMap_.Count > 0) Console.WriteLine($"copied vanilla references: {srcMap_.Count}, {srcLinks_} links to copies; dropped (target not copied): {(srcDropped_.Count == 0 ? "none" : string.Join("; ", srcDropped_))}");
+        // (Hero quest) Vodahmin and the four deathlords, woken as vanilla wakes Vokun (and the draugr in vanilla's upright coffins).
+        // Vodahmin: Ahzidal's record (Dragonborn's fire acolyte: his perks and +410 health; vanilla's fire dragon priest's spells) on the dragon priest race, as
+        // Nahkriin's ebony mask is made for it (the mask on his own record, worn only: never dropped); Vokun's coffin package and
+        // vanilla's ambush script, lying on the copied coffin marker; his level the player's, never under 60, no cap; +5,221
+        // health. The deathlords: thin records like vanilla's coffin ambushers (LvlDraugrAmbush*), their template the ebony
+        // deathlord's list, their stats the ebony deathlord's but their level the player's, never under 40, no cap. The wake
+        // trigger activates Vodahmin (1.5 s, as vanilla) and his lid (copied link), then each deathlord and its lid a second apart
+        if (rcell is not null && wakeTrig_ is not null)
+        {
+            T V_<T>(string e) where T : class, Mutagen.Bethesda.Plugins.Records.IMajorRecordGetter => vByEd_.TryGetValue(e, out var r_) && r_ is T t_ ? t_ : throw new Exception($"Vodahmin's Tomb: no {typeof(T).Name} {e} in the masters");
+            // his mask: Nahkriin's, unenchanted and not playable (worn, never looted)
+            var mask_ = V_<IArmorGetter>("ArmorDragonPriestMaskEbonyHelmet").Duplicate(Rec("AGHall2VodahminMask"));
+            mask_.EditorID = "AGHall2VodahminMask"; mask_.Name = "Vodahmin"; mask_.ObjectEffect.Clear(); mask_.Value = 0;
+            mask_.MajorFlags |= Armor.MajorFlag.NonPlayable; mod.Armors.Add(mask_);
+            var outfit_ = new Outfit(Rec("AGHall2VodahminOutfit"), SkyrimRelease.SkyrimSE) { EditorID = "AGHall2VodahminOutfit", Items = new() };
+            outfit_.Items.Add(V_<IArmorGetter>("SkinDragonPriestFXMist").ToLink<IOutfitTargetGetter>()); outfit_.Items.Add(mask_.ToLink<IOutfitTargetGetter>());
+            mod.Outfits.Add(outfit_);
+            var vod_ = V_<INpcGetter>("DLC2AcolyteAhzidal").Duplicate(Rec("AGHall2Vodahmin"));
+            vod_.EditorID = "AGHall2Vodahmin"; vod_.Name = "Vodahmin";
+            vod_.Race.SetTo(V_<IRaceGetter>("DragonPriestRace")); vod_.WornArmor.SetTo(V_<IArmorGetter>("SkinDragonPriest"));
+            vod_.DefaultOutfit.SetTo(outfit_);
+            vod_.Factions.Clear();
+            foreach (var f_ in new[] { "CreatureFaction", "DragonPriestFaction" }) vod_.Factions.Add(new RankPlacement { Faction = V_<IFactionGetter>(f_).ToLink(), Rank = 0 });
+            vod_.CombatOverridePackageList.Clear();   // (Kolbjorn Barrow's hold-position list)
+            vod_.Packages.Clear(); foreach (var k_ in new[] { "ambushSleepLinkedRef", "DefaultMasterPackage" }) vod_.Packages.Add(V_<IPackageGetter>(k_).ToLink());
+            vod_.Configuration.Level = new PcLevelMult { LevelMult = 1f };
+            vod_.Configuration.CalcMinLevel = 60; vod_.Configuration.CalcMaxLevel = 0;
+            vod_.Configuration.HealthOffset = (short)(vod_.Configuration.HealthOffset + 5221);   // (SS harder than S) 7,500 at level 80, the S dragon 5,000
+            // and a better defence: the Lord Stone's ability (vanilla doomLordAbility, +50 armour and 25% magic resistance)
+            // (2026-11-21: the game hung in his combat AI's spell equip, choosing among Ahzidal's Dragonborn spells on the
+            // Skyrim dragon priest race, a pairing vanilla never makes) his spells are vanilla's fire dragon priest's on that race
+            // (EncDragonPriestFire: LSpellDragonPriestFire, Incinerate and Fireball among them), not Ahzidal's
+            vod_.ActorEffect ??= new(); vod_.ActorEffect.Clear();
+            vod_.ActorEffect.Add(V_<ILeveledSpellGetter>("LSpellDragonPriestFire").ToLink<ISpellRecordGetter>());
+            vod_.ActorEffect.Add(V_<ISpellGetter>("doomLordAbility").ToLink<ISpellRecordGetter>());
+            mod.Npcs.Add(vod_);
+            // the deathlords: two one-handed, two two-handed
+            var ebony_ = V_<INpcGetter>("EncDraugr05TemplateEbony");
+            Npc Deathlord(string ed, string ambush, string list)
+            {
+                var n_ = V_<INpcGetter>(ambush).Duplicate(Rec(ed));
+                n_.EditorID = ed; n_.Template.SetTo(V_<Mutagen.Bethesda.Plugins.Records.IMajorRecordGetter>(list).FormKey);
+                var tf_ = n_.Configuration.TemplateFlags;   // (the ambusher's: all but its AI from the list; the deathlord's own have none)
+                n_.Configuration = ebony_.Configuration.DeepCopy();
+                n_.Configuration.Flags &= ~NpcConfiguration.Flag.Respawn;
+                n_.Configuration.TemplateFlags = tf_ & ~NpcConfiguration.TemplateFlag.Stats;
+                n_.Configuration.Level = new PcLevelMult { LevelMult = 1f };
+                n_.Configuration.CalcMinLevel = 40; n_.Configuration.CalcMaxLevel = 0;
+                n_.Class.SetTo(ebony_.Class.FormKey); n_.PlayerSkills = ebony_.PlayerSkills?.DeepCopy();
+                mod.Npcs.Add(n_); return n_;
+            }
+            var dl1_ = Deathlord("AGHall2DeathlordMelee1H", "LvlDraugrAmbushMelee1HMale", "LCharDraugr05EbonyMelee1HMSublist");
+            var dl2_ = Deathlord("AGHall2DeathlordMelee2H", "LvlDraugrAmbushMelee2HMale", "SubCharDraugr05EbonyMelee2HMSublist");
+            var trig_ = wakeTrig_.Ref!.FormKey;
+            void Wake(IPlaced r, float delay, bool parentOnly)
+            {
+                var ap_ = new ActivateParent(); ap_.Reference.SetTo(trig_); ap_.Delay = delay;
+                if (r is PlacedObject po_) { po_.ActivateParents ??= new ActivateParents { Flags = parentOnly ? ActivateParents.Flag.ParentActivateOnly : (ActivateParents.Flag)0 }; po_.ActivateParents.Parents.Add(ap_); }
+                else if (r is PlacedNpc pn_) { pn_.ActivateParents ??= new ActivateParents(); pn_.ActivateParents.Parents.Add(ap_); }
+            }
+            PlacedNpc PlaceNpc(string ed, FormKey b, double x, double y, double z, double rotZ, FormKey linkTo)
+            {
+                var r_ = new PlacedNpc(Rec(ed), SkyrimRelease.SkyrimSE)
+                    { EditorID = ed, Placement = new Placement { Position = new P3Float((float)x, (float)y, (float)z), Rotation = new P3Float(0, 0, (float)rotZ) }, LevelModifier = Level.Medium };
+                r_.Base.SetTo(b); r_.MajorRecordFlagsRaw |= 0x400;
+                var lr_ = new LinkedReferences(); lr_.Reference.SetTo(linkTo); r_.LinkedReferences.Add(lr_);
+                rcell!.Persistent.Add(r_); return r_;
+            }
+            // Vodahmin where Vokun stood, on the copied coffin marker
+            var vokunRef_ = vokunCells_.SelectMany(c_ => c_.Persistent.Concat(c_.Temporary)).OfType<IPlacedNpcGetter>().Last(r_ => r_.FormKey.ID == 0x0327C1 && r_.FormKey.ModKey.FileName == "Skyrim.esm");
+            var coffinMarker_ = plans.Single(p_ => p_.Cell == "AGHall2BarrowCell" && p_.Src is { } s_ && vRecordEd_.GetValueOrDefault(s_.Base.FormKey) == "DragonPriestCoffinMarker");
+            var vp_ = vokunRef_.Placement!;
+            var vodRef_ = PlaceNpc("AGHall2VodahminRef", vod_.FormKey, vp_.Position.X, vp_.Position.Y, vp_.Position.Z, vp_.Rotation.Z, coffinMarker_.Ref!.FormKey);
+            Wake(vodRef_, 1.5f, false);
+            // a deathlord before each upright coffin (Ragnvald's: 72 in front of it, turned with it), linked to its alcove marker
+            for (int i_ = 0; i_ < alcoves_.Count; i_++)
+            {
+                var (cof_, lid_, alc_) = alcoves_[i_];
+                double t_ = cof_.GA?.Z ?? cof_.Yaw * Math.PI / 180;
+                double x_ = cof_.X + 72 * Math.Sin(t_), y_ = cof_.Y + 72 * Math.Cos(t_);
+                var dl_ = PlaceNpc($"AGHall2DeathlordRef{i_ + 1}", (i_ % 2 == 0 ? dl1_ : dl2_).FormKey, x_, y_, cof_.Z + 1, t_, alc_.Ref!.FormKey);
+                Wake(dl_, 2.5f + i_, false);
+                if (lid_ is not null) Wake(lid_.Ref!, 2.5f + i_, true);
+            }
+            Console.WriteLine($"Vodahmin's Tomb: Vodahmin and {alcoves_.Count} deathlords placed, woken by {wakeTrig_.Ref.FormKey.ID:X6}");
+        }
         foreach (var p in plans.Where(p => p.J is { } j && j.TryGetProperty("links", out _)))
         {
             foreach (var l in p.J!.Value.GetProperty("links").EnumerateObject())
@@ -1284,6 +1768,14 @@ static partial class Build
         // until someone takes them, as vanilla's wall displays do
         foreach (var p in plans.Where(p => p.J is { } j && j.TryGetProperty("settled", out _))) p.Ref!.MajorRecordFlagsRaw |= 0x20000000;
         foreach (var p in plans.Where(p => p.J is { } j && j.TryGetProperty("disabled", out _))) p.Ref!.MajorRecordFlagsRaw |= 0x800;   // initially disabled
+        // (2026-11-20) an invisible wall: a collision marker's box primitive (its full size, centred on the marker), as vanilla's
+        // collision boxes are (CollisionMarker with a box primitive); the ward's, enabled and disabled with it
+        foreach (var p in plans.Where(p => p.J is { } j && j.TryGetProperty("box", out _)))
+        {
+            var bx_ = p.J!.Value.GetProperty("box");
+            p.Ref!.Primitive = new PlacedPrimitive { Type = PlacedPrimitive.TypeEnum.Box, Bounds = new P3Float((float)bx_[0].GetDouble(), (float)bx_[1].GetDouble(), (float)bx_[2].GetDouble()),
+                                                      Color = System.Drawing.Color.FromArgb(255, 0, 0), Unknown = 0.4f };
+        }
         // day and night (the daylight plan, measured in a throwaway build: panes and walls follow the region through Wait inside the cell, and the region multiplies a
         // light's colour): as vanilla's and Lux's halls, no script: the panes, the window fills and the bounce lights on vanilla's FXLightRegionSunlightWhite, the candles by the windows on its inverse
         foreach (var p in plans.Where(p => p.Ref is not null && (p.Kind is "window" or "bounce" || paneBases.Contains(p.Base)))) p.Ref!.Emittance.SetTo(V(0x075492));
@@ -1304,6 +1796,11 @@ static partial class Build
         // bracket into the kitchen (2026-11-07); AGHallBannerLock keyframes it as it loads, its sway its own animation
         foreach (var p in plans.Where(p => p.Ref is not null && byEd.TryGetValue("AGHall2BannerCloth", out var bc_) && p.Ref.Base.FormKey == bc_))
             p.Ref!.VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { new ScriptEntry { Name = "AGHallBannerLock" } } };
+        // the ward over the barrow's gate: its mesh shows its first sequence, every layer at zero opacity, until a script plays its loop;
+        // AGHallWard does as it loads, as vanilla's ward has MG07LabyrinthianBarrierScript (on the reference: a moving static's record takes no script)
+        if (plans.FirstOrDefault(p => p.Name == "AGHall2Ward") is { Ref: not null } ward_)
+            ward_.Ref!.VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { new ScriptEntry { Name = "AGHallWard" } } };
+        else throw new InvalidOperationException("no AGHall2Ward reference for its script");
         // the guild board's rotation: its marker carries AGHallBoardRotate, pointed at the three boards
         if (plans.FirstOrDefault(p => p.Name == "AGHall2BoardRotator") is { } rot_)
         {
@@ -1346,7 +1843,7 @@ static partial class Build
         if (patioLand is not null && patioLand.Ref!.FormKey != patioLandKey) throw new Exception($"interior: the back door's landing point is {patioLand.Ref.FormKey}, its door says {patioLandKey}");
         if (patioDoor is not null) Console.WriteLine($"interior: back door out {patioDoor.FormKey}, landing {patioLandKey} at {patioLand!.Ref!.Placement!.Position}");
         ld?.Dispose();
-        return (doorIn.FormKey, patioDoor?.FormKey);
+        return pairs_;
     }
 
     // the fit-out's ledger (2026-10-26): a reference of the last build, and a reference this build places
@@ -1385,12 +1882,26 @@ static partial class Build
         ("AGHall2PlaqueRight", 0x7F1D, @"Clutter\WeaponRack\WRPlaqueRight01.nif", new short[] { -44, -1, -21 }, new short[] { 0, 3, 21 }),
         ("AGHall2DisplayShield", 0x7F1E, @"Armor\Dragonbone\DragonboneShield.nif", new short[] { -23, -45, -14 }, new short[] { 24, 21, 4 }),
         ("AGHall2DisplaySword", 0x7F1F, @"AdventurersGuild\Hall2\AGH2DisplaySword.nif", new short[] { -12, -20, -3 }, new short[] { 12, 72, 4 }),
-        ("AGHall2UrnStatic", 0x7F25, @"Clutter\Glazed02PotteryUrn01.nif", new short[] { -15, -15, 0 }, new short[] { 15, 15, 33 }),   // (the fern's urn by the counter was loose clutter, so both are placed: vanilla's urn as a static, as Barrel02Static is the barrel's)
+        ("AGHall2UrnStatic", 0x7F25, @"Clutter\Glazed02PotteryUrn01.nif", new short[] { -15, -15, 0 }, new short[] { 15, 15, 33 }),
+        // (2026-11-20, Guild Secrets) the ward's source in the Guild's room: High Hrothgar's light pedestal (Solstheim's Nordic pedestal
+        // until replaced the same day) and the Kilkreath crystal in its stone hands, as statics (vanilla's crystal is an
+        // activator with a name: a prompt); both on our own copies at 2K (blender/own_copies.py), as the built-in pieces are
+        ("AGHall2WardPedestal", 0x7F2B, @"AdventurersGuild\Hall2\AGH2Chhlightpedestal01.nif", new short[] { -27, -27, 0 }, new short[] { 27, 27, 201 }),
+        // (2026-11-21) while the ward stands the crystal glows violet with a soft halo (own_copies.py: tint_nif.py); both are the
+        // ward's children, and a plain one, shown while the ward is not, takes their place
+        ("AGHall2WardCrystal", 0x7F2C, @"AdventurersGuild\Hall2\AGH2CcrystalholderLit.nif", new short[] { -9, -10, 59 }, new short[] { 9, 10, 89 }),
+        ("AGHall2WardCrystalDark", 0x7F2F, @"AdventurersGuild\Hall2\AGH2Ccrystalholder.nif", new short[] { -9, -10, 59 }, new short[] { 9, 10, 89 }),
+        ("AGHall2WardHalo", 0x7F30, @"AdventurersGuild\Hall2\AGH2CGlowViolet.nif", new short[] { -256, -256, 0 }, new short[] { 256, 256, 5 }),   // (the fern's urn by the counter was loose clutter, so both are placed: vanilla's urn as a static, as Barrel02Static is the barrel's)
+        // (2026-11-20) over the barrow's gate, the Nordic face (NorSculptureHead01), and the grit at the room's walls (vanilla's small
+        // Imperial rubble, ImpRubblePileSmall03), on vanilla's meshes: Vanilla Remastered's dungeon textures are not in the sources yet
+        ("AGHall2GateFace", 0x7F2D, @"Dungeons\Nordic\Clutter\NorSculptureHead01.nif", new short[] { -82, -91, -118 }, new short[] { 82, 96, 122 }),
+        ("AGHall2Grit", 0x7F2E, @"Dungeons\Imperial\ClutterKits\ImpRubblePileSmall03.nif", new short[] { -132, -73, 7 }, new short[] { 103, 107, 37 }),
     };
     static readonly (string ed, uint id)[] OwnCopies =
     {
         ("BarStraight01", 0x7F05), ("BarLeft01", 0x7F06), ("BarRight01", 0x7F07), ("SSingleDoorInt01L", 0x7F08), ("SHouseIntDoor02Load", 0x7F09), ("SMdCFirePlace01", 0x7F0A),
         ("FarmBTrapdoor01", 0x7F0B), ("FarmBTrapdoor02", 0x7F0C), ("SSingleDoorInt01R", 0x7F0D),
+        ("WRDragonDoor01", 0x7F29),   // (2026-11-19, plans/DOORS.md) the front and back doors: vanilla's Whiterun dragon door, a real load door
         ("ImpWallSconceCandle01", 0x7F16), ("ImpWallSconce02CandleOn01", 0x7F17), ("ImpChandellierCandle01", 0x7F18),   // (2026-11-02: the wall iron, the higher-resolution rule for what is part of the building)
     };
     static readonly Dictionary<FormKey, FormKey> OwnCopyOf = new();
@@ -1403,6 +1914,7 @@ static partial class Build
         public float? LightRadius, LightFade;
         public bool VanillaOff;   // a light that burns only with Light Limit Fix (blender/vanilla_lights.py): it hangs off its cell's marker
         public string? Name, Role, Pair, Kind; public JsonElement? J; public PrevRef? Prev; public PlacedObject? Ref; public FormKey? FixedKey;
+        public IPlacedObjectGetter? Src;   // a vanilla reference copied whole (its primitive, light data, emittance, flags, links)
     }
 
     // The same hall as the quest's properties, for AG's DLL (src/plugin/src/hall), which places and keeps it itself: every piece by its
@@ -1410,7 +1922,8 @@ static partial class Build
     // in a site's layout frame. "version" changes whenever anything placed changes, so a save holding an older hall is
     // rebuilt on load. Written next to the plugin, as SKSE/Plugins/AdventurersGuild/Hall/hall2.json.
     static void WriteLayout(string outDir, List<(FormKey b, float x, float y, float z, float a, float s, int site)> P,
-        List<float> sx, List<float> sy, List<float> syaw, List<(float x0, float x1, float y0, float y1, int site, int kind)> clear, FormKey slate)
+        List<float> sx, List<float> sy, List<float> syaw, List<(float x0, float x1, float y0, float y1, int site, int kind)> clear, FormKey slate,
+        List<DoorPair> doorPairs)
     {
         static string Rec(FormKey k) => $"{k.ModKey.FileName}|0x{k.ID:X6}";
         static double R(float v) => Math.Round(v, 2);
@@ -1431,13 +1944,19 @@ static partial class Build
             pieces = P.Select(p => new { b = Rec(p.b), x = R(p.x), y = R(p.y), z = R(p.z), a = R(p.a), s = R(p.s), site = p.site }),
             clear = clear.Select(c => new { x0 = R(c.x0), x1 = R(c.x1), y0 = R(c.y0), y1 = R(c.y1), site = c.site, kind = c.kind }),
             roof = Rec(slate),
+            // (2026-11-19) the real load doors' pairs: the outside door the DLL enables with the hall (and disables when it comes down),
+            // the inside one whose activation it blocks while the outside is not there, and where one lands outside
+            doors = doorPairs.Select(d => new { outside = Rec(d.Outside), inside = Rec(d.Inside), site = d.Site, landing = new[] { Math.Round(d.LX, 1), Math.Round(d.LY, 1), Math.Round(d.LZ, 1) } }),
         };
         var canon = JsonSerializer.Serialize(body);
         var version = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canon)))[..16];
         var dirOut = Path.Combine(outDir, "SKSE", "Plugins", "AdventurersGuild", "Hall");
         Directory.CreateDirectory(dirOut);
-        var json = JsonSerializer.Serialize(new { version, body.sites, body.pieces, body.clear, body.roof });
+        // (the door pairs written too: left out of this object, the DLL got no pairs, enabled no outside door and blocked no inside
+        // one, and nothing said so; a layout without them is refused)
+        if (!doorPairs.Any()) throw new Exception("hall2: no door pairs for the layout (the outside doors would never be enabled)");
+        var json = JsonSerializer.Serialize(new { version, body.sites, body.pieces, body.clear, body.roof, body.doors });
         File.WriteAllText(Path.Combine(dirOut, "hall2.json"), json);
-        Console.WriteLine($"hall2: layout {version} written ({P.Count} pieces, {clear.Count} hide boxes) -> {Path.Combine(dirOut, "hall2.json")}");
+        Console.WriteLine($"hall2: layout {version} written ({P.Count} pieces, {clear.Count} hide boxes, {doorPairs.Count} door pairs) -> {Path.Combine(dirOut, "hall2.json")}");
     }
 }

@@ -54,7 +54,10 @@ FormKey Key(uint id)
     // ... and the promotion trials' block, 0x9800-0x99FF (spike 0x2000-0x21FF; the hall session's grant, 2026-11-05)
     // ... and the trunks' block, 0x9A00-0x9A3F (spike 0x2200-0x223F; the hall session's grant, 2026-11-17)
     // ... and Marius's practice idles, 0x9A40-0x9A7F (spike 0x2240-0x227F; the hall session's grant, 2026-11-17)
-    if (merge && (at < 0x8000 || at > 0x9A7F)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9A7F of the hall's plugin");
+    // ... and Nessa's, 0x9A80-0x9BFF (spike 0x2280-0x23FF, 2026-11-18): her talk's own trunk, her quest and her lines after it
+    // ... and Guild Secrets, 0x9C00-0x9DFF (spike 0x2400-0x25FF, 2026-11-20): the Hero quest, its global and Willem's lines
+    // ... and the visiting adventurers, 0x9E00-0x9E7F (spike 0x2600-0x267F, 2026-11-20): their factions, steps and base
+    if (merge && (at < 0x8000 || at > 0x9E7F)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9E7F of the hall's plugin");
     if (merge && hallIds.Contains(at)) throw new Exception($"ID 0x{at:X} is already used by the hall's plugin");
     return new(mod.ModKey, at);
 }
@@ -371,6 +374,15 @@ Condition[] OutOfHall(FormKey reference) => hallCells.Select(k =>
     d.Reference.SetTo(reference); d.Cell.Link.SetTo(k);
     return (Condition)new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d };
 }).ToArray();
+ConditionFloat Teammate(FormKey reference, float v, bool or = false)
+{
+    var d = new GetPlayerTeammateConditionData { RunOnType = Condition.RunOnType.Reference };
+    d.Reference.SetTo(reference);
+    return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = v, Data = d, Flags = or ? Condition.Flag.OR : 0 };
+}
+// away from the counter: following the player (the player's teammate, in the hall or out of it), or in none of the hall's
+// cells; one group per cell, (teammate OR not in that cell), the groups ANDed
+Condition[] Away(FormKey reference) => OutOfHall(reference).SelectMany(o => new Condition[] { Teammate(reference, 1, or: true), o }).ToArray();
 // Staff spots come from markers the hall session places and moves with its counters (tools/HallSpike/COORDINATION.md:
 // the hall plugin owns where staff stand, this plugin owns who stands there). Until a marker exists, the last spot
 // agreed by hand is used, and the build says so.
@@ -1150,7 +1162,7 @@ foreach (var n in sched.GetProperty("npcs").EnumerateObject())
             var (from, to) = oEnd > end ? (end, oEnd) : (oAt, at);
             var pk = Make1("lean", $"{me}PkgCover{from:00}", lean.GetProperty("where").GetString()!, null, from, to - from, null,
                 lean.TryGetProperty("else", out var ee) ? ee.GetString() : null, lean.TryGetProperty("elseRadius", out var er) ? er.GetSingle() : null);
-            pk.Conditions.AddRange(OutOfHall(ClerkRef(other)));
+            pk.Conditions.AddRange(Away(ClerkRef(other)));
             npc.Packages.Insert(0, pk.ToLink<IPackageGetter>());
         });
     }
@@ -1219,15 +1231,15 @@ Condition[] At(Npc who)
 }
 ConditionFloat Hour(CompareOperator op, float v, bool or = false) =>
     new() { CompareOperator = op, ComparisonValue = v, Data = new GetCurrentTimeConditionData(), Flags = or ? Condition.Flag.OR : 0 };
-// The counter's cover: while one clerk is out of the hall (her own quest, a SkyrimNet follow),
-// the other counts as on shift through both clerks' hours, so the counter never stands empty with a clerk in the hall.
+// The counter's cover: while one clerk is away from the counter (following the player, or out of the hall: Away),
+// the other counts as on shift through both clerks' hours, so the counter never stands empty.
 // Skyrim reads conditions with the ORs binding first and ANDs joining the groups: the hours both shifts span, AND
-// (her own shift's edge OR the other clerk not in the hall). "Not in the hall" is in none of its cells, so the edge is
-// ORed with each cell's check in turn: (edge OR not in A) AND (edge OR not in B) ...
+// (her own shift's edge OR the other clerk away). "Away" is one group per cell, so the edge joins each in turn:
+// (edge OR teammate OR not in A) AND (edge OR teammate OR not in B) ...
 FormKey ClerkRef(string clerk) => cell.Persistent.OfType<PlacedNpc>().First(r => r.EditorID == clerk + "Ref").FormKey;
 Condition[] InHall(string clerk) => InHallCells(ClerkRef(clerk));
-Condition[] EdgeOrOutOfHall(Func<ConditionFloat> edge, string clerk) =>
-    OutOfHall(ClerkRef(clerk)).SelectMany(o => new[] { (Condition)edge(), o }).ToArray();
+Condition[] EdgeOrAway(Func<ConditionFloat> edge, string clerk) =>
+    OutOfHall(ClerkRef(clerk)).SelectMany(o => new[] { (Condition)edge(), Teammate(ClerkRef(clerk), 1, or: true), o }).ToArray();
 Condition[] OnShift(string clerk)
 {
     var (at, end) = ShiftOf(clerk);
@@ -1235,8 +1247,8 @@ Condition[] OnShift(string clerk)
     var (oAt, oEnd) = ShiftOf(other);
     if (oAt > end || at > oEnd) throw new Exception("schedules.json: the clerks' shifts must meet for the counter's cover");
     var c = new List<Condition> { Hour(CompareOperator.GreaterThanOrEqualTo, Math.Min(at, oAt)), Hour(CompareOperator.LessThan, Math.Max(end, oEnd)) };
-    if (oEnd > end) c.AddRange(EdgeOrOutOfHall(() => Hour(CompareOperator.LessThan, end, or: true), other));
-    if (oAt < at) c.AddRange(EdgeOrOutOfHall(() => Hour(CompareOperator.GreaterThanOrEqualTo, at, or: true), other));
+    if (oEnd > end) c.AddRange(EdgeOrAway(() => Hour(CompareOperator.LessThan, end, or: true), other));
+    if (oAt < at) c.AddRange(EdgeOrAway(() => Hour(CompareOperator.GreaterThanOrEqualTo, at, or: true), other));
     return c.ToArray();
 }
 DialogBranch NewBranch(string stem) { var b = new DialogBranch(NewKey(), SkyrimRelease.SkyrimSE)
@@ -1618,10 +1630,11 @@ if (clerkDlg.TryGetProperty("afterHours", out var hoursDlg))
         var other = ShiftOf(names.First(n => n != c.Name));
         // the hours the other clerk works and she doesn't: after her shift or before it
         var (from, to) = other.End > mine.End ? (mine.End, other.End) : (other.At, mine.At);
-        // ("she has the counter now" only while she is in the hall: otherwise this clerk keeps the counter, OnShift's cover)
+        // ("she has the counter now" only while she is in the hall and not following the player: otherwise this clerk keeps
+        // the counter, OnShift's cover)
         AfterHours(c.Name, "otherClerk", c.Value.GetProperty("otherClerk").GetString()!,
             new Condition[] { Hour(CompareOperator.GreaterThanOrEqualTo, from), Hour(CompareOperator.LessThan, to),
-            }.Concat(InHall(names.First(n => n != c.Name))).ToArray());
+            }.Concat(InHall(names.First(n => n != c.Name))).Append(Teammate(ClerkRef(names.First(n => n != c.Name)), 0)).ToArray());
         AfterHours(c.Name, "closed", c.Value.GetProperty("closed").GetString()!,
             new Condition[] { Hour(CompareOperator.LessThan, open, or: true), Hour(CompareOperator.GreaterThanOrEqualTo, close) });
     }
@@ -2200,6 +2213,7 @@ if (File.Exists(staffPath) && StaffRecorded())
 // that hears the answer), their locked replies below it ('lock', after the list it came from) and
 // 'needs' (a resident who must be alive).
 var lateQuests = new List<(GetQuestCompletedConditionData Data, string Quest, DialogResponses Info)>();
+var lateGlobals = new List<(GetGlobalValueConditionData Data, string Global, DialogResponses Info)>();
 void BuildTalk(string talkPath, uint block, string what, string linesName, bool staff)
 {
     if (!File.Exists(talkPath)) return;
@@ -2223,9 +2237,12 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
     };
     string? OpenedBy(JsonElement n) => n.GetProperty("says").EnumerateObject().SelectMany(w => w.Value.EnumerateObject())
         .Select(v => v.Name).FirstOrDefault(v => v.StartsWith("opened:"))?[7..];
-    Condition QuestDone(string quest, bool done)
+    Condition QuestDone(string quest, bool done, DialogResponses info)
     {
-        var q = new GetQuestCompletedConditionData(); q.Quest.Link.SetTo(Ed<IQuestGetter>(quest).FormKey);
+        var q = new GetQuestCompletedConditionData();
+        // one of the hall's own quests (Nessa's Steady Hands) is built later in this run: linked before the write, with whileOpen's
+        if (quest.StartsWith("AGHall")) lateQuests.Add((q, quest, info));
+        else q.Quest.Link.SetTo(Ed<IQuestGetter>(quest).FormKey);
         return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = done ? 1 : 0, Data = q };
     }
     // rank steps: AG_PlayerRankGlobal 0..5 = E..S
@@ -2247,6 +2264,15 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
         lateQuests.Add((d, x.GetString()!, info));
         return (Condition)new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d };
     }).ToList() : Array.Empty<Condition>();
+    // until: a global that ends the choice once it is 1 (Nessa's bow, AGHallNessaQuestDoneGlobal: gone once her quest is done).
+    // The global is made later in this run, so it is linked just before the write, with lateQuests.
+    IEnumerable<Condition> Until(JsonElement n, DialogResponses info)
+    {
+        if (!n.TryGetProperty("until", out var un)) return Array.Empty<Condition>();
+        var d = new GetGlobalValueConditionData();
+        lateGlobals.Add((d, un.GetString()!, info));
+        return new Condition[] { new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d } };
+    }
     var talkBranches = new List<DialogBranch>();
     var talkTopics = new List<DialogTopic>();
     var talkLines = new List<(string Key, string Npc, uint Id, int Part, string Text, string Topic)>();
@@ -2262,6 +2288,10 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
         string Id(JsonElement n) => n.GetProperty("id").GetString()!;
         JsonElement Node(string id) => nodes.Single(x => Id(x) == id);
         var root = nodes.Single(n => Parent(n) == null);
+        // "trunk": "<ids block>": a node of the group that is a choice of its own in the NPC's list, not under the group's top
+        // (Nessa's bow): its own top-level branch, in that block so no other ID moves; it and its follow-ups keep their IDs
+        bool IsTrunk(JsonElement n) => n.TryGetProperty("trunk", out _);
+        string? Up(JsonElement n) => IsTrunk(n) ? null : Parent(n);
         var hasBack = group.TryGetProperty("back", out var back);
         var backTopics = new Dictionary<string, DialogTopic>();
         var branch = new DialogBranch(NewKey(), SkyrimRelease.SkyrimSE)
@@ -2275,18 +2305,30 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
             Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
         });
         branch.StartingTopic.SetTo(topics[Id(root)].FormKey);
-        IEnumerable<string> Children(string id) => nodes.Where(n => Parent(n) == id).Select(Id);
+        foreach (var tn in nodes.Where(IsTrunk))
+        {
+            var tb = new DialogBranch(KeyIn(Convert.ToUInt32(tn.GetProperty("trunk").GetString(), 16)), SkyrimRelease.SkyrimSE)
+            {
+                EditorID = $"AGHallTalkBranch{stem}{Id(tn)}", Quest = clerkQuest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel,
+            };
+            tb.StartingTopic.SetTo(topics[Id(tn)].FormKey);
+            topics[Id(tn)].Branch = tb.ToNullableLink();
+            talkBranches.Add(tb);
+        }
+        IEnumerable<string> Children(string id) => nodes.Where(n => Parent(n) == id && !IsTrunk(n)).Select(Id);
         // a list of choices: those under x, and below the top the back choice to the list x was picked from ("^" + that node)
         // (from the top answer, "^*": back to the NPC's own list; "*" is that list, which offers nothing of ours)
-        List<string> Menu(string x) => x == "*" ? new List<string>() : Children(x).Concat(x == Id(root) ? new[] { "^*" } : new[] { "^" + Parent(Node(x)) }).ToList();
-        // after an answer: its own follow-ups, or with none the list it was picked from
-        List<string> After(JsonElement n) => Children(Id(n)).Any() || Parent(n) == null ? Menu(Id(n)) : Menu(Parent(n)!);
+        List<string> Menu(string x) => x == "*" ? new List<string>() : Children(x).Concat(Up(Node(x)) is { } up ? new[] { "^" + up } : new[] { "^*" }).ToList();
+        // after an answer: its own follow-ups, or with none the list it was picked from. "noRepeat": that list without the
+        // question just answered, for one that makes no sense asked twice in a row (Nessa's EL2c: its answer leads on)
+        bool NoRepeat(JsonElement n) => n.TryGetProperty("noRepeat", out var nr) && nr.GetBoolean();
+        List<string> After(JsonElement n) => Children(Id(n)).Any() || Up(n) == null ? Menu(Id(n)) : Menu(Up(n)!).Where(o => !NoRepeat(n) || o != Id(n)).ToList();
         List<DialogTopic> Resolve(IEnumerable<string> offer) => offer.Select(o => o[0] == '^' ? backTopics[o[1..]] : topics[o]).ToList();
         // the old links (before the back choice): its own follow-ups first, then the choices it came from
         List<string> Offers(JsonElement n)
         {
             var offer = Children(Id(n)).ToList();
-            for (var at = Parent(n); at != null; at = Parent(nodes.Single(x => Id(x) == at)))
+            for (var at = Up(n); at != null; at = Up(nodes.Single(x => Id(x) == at)))
             {
                 offer.AddRange(Children(at).Where(c => !offer.Contains(c)));
                 if (at == Id(root) || offer.Count > 1) break;
@@ -2301,7 +2343,11 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
                 foreach (var version in who.Value.EnumerateObject())
                 {
                     var suffix = version.Name == "" ? "" : version.Name.StartsWith("opened:") ? ".opened" : $".{version.Name}";
-                    var info = new DialogResponses(BlockOf(n) is { } ib ? KeyIn(ib) : NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{who.Name}_talk_{Id(n)}{suffix.Replace('.', '_')}", Flags = new DialogResponseFlags() };
+                    // "openedIds": an "opened:" answer added after the node's others were recorded takes its ID in that block,
+                    // so no later line of the tree moves (Margot's MA3 after Nessa's quest)
+                    var vKey = version.Name.StartsWith("opened:") && n.TryGetProperty("openedIds", out var oi) ? KeyIn(Convert.ToUInt32(oi.GetString(), 16))
+                        : BlockOf(n) is { } ib ? KeyIn(ib) : NewKey();
+                    var info = new DialogResponses(vKey, SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{who.Name}_talk_{Id(n)}{suffix.Replace('.', '_')}", Flags = new DialogResponseFlags() };
                     var part = 0;
                     foreach (var text in version.Value.EnumerateArray().Select(p => p.GetString()!))
                     {
@@ -2312,14 +2358,15 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
                     foreach (var g in gates) info.Conditions.Add(g.DeepCopy());
                     // "opened:<quest>": the answer once that quest is completed, at any rank (Ghrulek's GH3 and The Cursed Tribe);
                     // the node's other answers then wait for it to be not completed
-                    if (version.Name.StartsWith("opened:")) info.Conditions.Add(QuestDone(version.Name[7..], true));
+                    if (version.Name.StartsWith("opened:")) info.Conditions.Add(QuestDone(version.Name[7..], true, info));
                     else
                     {
                         info.Conditions.AddRange(Installed(version.Name));
-                        if (OpenedBy(n) is { } oq) info.Conditions.Add(QuestDone(oq, false));
+                        if (OpenedBy(n) is { } oq) info.Conditions.Add(QuestDone(oq, false, info));
                     }
                     info.Conditions.AddRange(Needs(n));
                     info.Conditions.AddRange(WhileOpen(n, info));
+                    info.Conditions.AddRange(Until(n, info));
                     // "site": a topic for one hall site only (2: Solitude), so its choice shows only there
                     if (n.TryGetProperty("site", out var st)) info.Conditions.Add(AtSite(st.GetInt32()));
                     if (RankAt(n) is { } rank && !version.Name.StartsWith("opened:")) info.Conditions.Add(GlobalIs(gRank, CompareOperator.GreaterThanOrEqualTo, RankOf(rank)));
@@ -2328,11 +2375,18 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
                     if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
                     t.Responses.Add(info);
                 }
+            // a locked reply taken out after it was recorded: "lock": ["<npc>", ...] keeps its ID, one per speaker, so no later
+            // line of the tree moves (recorded voice files are named by ID); no record is made
+            if (n.TryGetProperty("lock", out var lr) && lr.ValueKind == JsonValueKind.Array && BlockOf(n) is null)
+                foreach (var _ in lr.EnumerateArray()) NewKey();
             // below its rank: the locked reply, in the same topic, and the list it was picked from again
             if (n.TryGetProperty("lock", out var lk) && lk.ValueKind == JsonValueKind.Object)
                 foreach (var who in lk.EnumerateObject())
                 {
-                    var info = new DialogResponses(BlockOf(n) is { } lb ? KeyIn(lb) : NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{who.Name}_talk_{Id(n)}lock", Flags = new DialogResponseFlags() };
+                    // "lockIds": a locked reply added after the tree was recorded takes its ID in that block, so no later line moves
+                    // (Nessa's EL2c below rank C)
+                    var lKey = n.TryGetProperty("lockIds", out var li) ? KeyIn(Convert.ToUInt32(li.GetString(), 16)) : BlockOf(n) is { } lb ? KeyIn(lb) : NewKey();
+                    var info = new DialogResponses(lKey, SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{who.Name}_talk_{Id(n)}lock", Flags = new DialogResponseFlags() };
                     var part = 0;
                     foreach (var text in who.Value.EnumerateArray().Select(p => p.GetString()!))
                     {
@@ -2344,9 +2398,9 @@ void BuildTalk(string talkPath, uint block, string what, string linesName, bool 
                     info.Conditions.AddRange(Needs(n));
                     info.Conditions.AddRange(WhileOpen(n, info));
                     info.Conditions.Add(GlobalIs(gRank, CompareOperator.LessThan, RankOf(RankAt(n) ?? throw new Exception($"{what}: {Id(n)} has a lock but no rank"))));
-                    if (OpenedBy(n) is { } lq) info.Conditions.Add(QuestDone(lq, false));   // (no lock once the quest has opened it)
+                    if (OpenedBy(n) is { } lq) info.Conditions.Add(QuestDone(lq, false, info));   // (no lock once the quest has opened it)
                     var from = Parent(n) ?? throw new Exception($"{what}: the root {Id(n)} cannot be locked");
-                    talkLinks.Add((info, _ => Resolve(Menu(from))));
+                    talkLinks.Add((info, _ => Resolve(Menu(from).Where(o => !NoRepeat(n) || o != Id(n)))));
                     if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
                     t.Responses.Add(info);
                 }
@@ -2503,6 +2557,7 @@ if (File.Exists(room5Path))
     spouseAlias.PackageData.Add(sleep5.ToLink<IPackageGetter>());
     spouseAlias.PackageData.Add(day5.ToLink<IPackageGetter>());
     homeQuest.Aliases.Add(spouseAlias);
+    homeQuest.NextAliasID = 1;   // (ANAM: every vanilla quest with aliases carries it, and Wrye Bash fails to read one without)
     // the hall's own folk: their own sleep block, in the double, ahead of their usual one, while married and at the hall
     foreach (var n in sched.GetProperty("npcs").EnumerateObject())
     {
@@ -3432,6 +3487,23 @@ if (File.Exists(banterPath))
                     // "sitting": both seated (Marius and Willem's chair: they sit together);
                     // GetSitting 3 = sitting
                     if (sitting) a.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 3, Data = new GetSittingConditionData() });
+                    // "whenGlobal": {"<global>": value}: only while that global has that value (Nessa's banter before and after
+                    // her quest, on AGHallNessaQuestDoneGlobal)
+                    // (the hall's own globals, or AdventurersGuild.esp's by their fixed IDs, as gRank and the rest above: npcgen does
+                    // not load that plugin's editor IDs. AG_LB_PassedRival 0xFDD, as LeaderBoard.cpp's kPassedGlobal)
+                    if (ex.ValueKind == JsonValueKind.Object && ex.TryGetProperty("whenGlobal", out var wg))
+                        foreach (var g in wg.EnumerateObject())
+                            a.Conditions.Add(GlobalIs(mod.Globals.FirstOrDefault(x => x.EditorID == g.Name)?.FormKey
+                                ?? (g.Name == "AG_LB_PassedRival" ? new FormKey(agEsp, 0xFDD) : throw new Exception($"banter.json: no global {g.Name}")),
+                                CompareOperator.EqualTo, g.Value.GetInt32()));
+                    // "near": "<marker>": only within 300 of that marker in the hall, where the exchange's cause is in sight
+                    // (Merila and Caralion's quarrel over the Golden Hand's score, at the party board)
+                    if (ex.ValueKind == JsonValueKind.Object && ex.TryGetProperty("near", out var nr))
+                    {
+                        var mk = hallNamed.TryGetValue(nr.GetString()!, out var m) ? m : throw new Exception($"banter.json: no {nr.GetString()} in the hall plugin");
+                        var dist = new GetDistanceConditionData(); dist.Target.Link.SetTo(mk);
+                        a.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 300, Data = dist });
+                    }
                     q.Aliases.Add(a);
                 }
                 for (var k = 0; k < 2; k++)
@@ -3904,6 +3976,26 @@ if (File.Exists(trPath) && Environment.GetEnvironmentVariable("AG_TRIAL_BUILD") 
             var aP = Alias(6, "Player", QuestAlias.Flag.AllowReserved); aP.ForcedReference = new FormLinkNullable<IPlacedGetter>(new FormKey(skyrim, 0x14));
             q.Aliases.Add(aP);
             q.NextAliasID = 7;
+            // A creature that flies (the S trial's dragon) circles its spot until it sees the player, as vanilla's quest dragons
+            // circle a marker (Mirmulnir at the Western Watchtower, the burial mounds): left to its own AI it flies off across
+            // the map, the quest's marker with it. A copy of Mirmulnir's MQ104DragonOrbitFort (vanilla's usual circle: 3000 to
+            // 8000 out, 4000 up; MQ206's High Hrothgar circle is 12000-16000) on the creature's alias, its place the spot alias (5);
+            // one ID per trial at the top of the block, so no other record's ID moves
+            if (t.GetProperty("creature").TryGetProperty("orbit", out var orbitOn) && orbitOn.GetBoolean())
+            {
+                var rank = t.GetProperty("rank").GetString();
+                var orbit = InIds(0x21F0u + (uint)i, 0x21F1u + (uint)i, "the trial creature's orbit", () => (Package)Ed<IPackageGetter>("MQ104DragonOrbitFort").Duplicate(NewKey()));
+                orbit.EditorID = $"AGHallTrial{rank}PkgOrbit"; orbit.Conditions.Clear(); orbit.OwnerQuest.SetTo(q.FormKey); orbit.VirtualMachineAdapter = null;
+                var place = orbit.Data.Values.OfType<PackageDataLocation>().First();
+                place.Location = new LocationTargetRadius
+                {
+                    Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = 5 }, Radius = place.Location.Radius,
+                };
+                q.Aliases.First(a => a.ID == 3).PackageData.Add(orbit.ToLink<IPackageGetter>());
+                trAdd.Add(() => mod.Packages.Add(orbit));
+                Console.WriteLine($"trials: {orbit.EditorID} circles the spot (radius {place.Location.Radius}; " +
+                    string.Join(", ", orbit.Data.Values.OfType<PackageDataFloat>().Select(f => f.Data.ToString("0"))) + ")");
+            }
             var journal = t.GetProperty("journal");
             foreach (var st in new ushort[] { 10, 15, 20, 30, 40, 50, 100 })
             {
@@ -4184,6 +4276,965 @@ InIds(0x2200u, 0x2240u, "the trunks", () =>
     cBox.Items.Add(E<IMiscItemGetter>("Gold001", 200));
     return 0;
 });
+// Nessa's quest, Steady Hands (steady_hands.json; tools/hall-private/plans/nessa-quest.md). Own IDs (0x22C0 here, 0x9AC0
+// merged), after the bow trunk's branch (0x2280), so no other record's ID moves. The quest is the block's first record:
+// AdventurersGuild.dll finds it at 0x9AC0 (her first hit, GuildHall::SteadyHandsHit). Every stage is set by the quest's
+// own script (src/hall/papyrus/AGHallSteadyHandsQuestScript.psc), from its aliases' events and the lines' fragments.
+var shPath = Path.Combine(npcsDir, "steady_hands.json");
+if (File.Exists(shPath)) InIds(0x22C0u, 0x2380u, "Steady Hands", () =>
+{
+    var sh = JsonDocument.Parse(File.ReadAllText(shPath)).RootElement;
+    var shLines = new List<(string Key, string Npc, uint Id, int Part, string Text, string Topic, string Quest, string? CopyOf)>();
+    var skyrim = ModKey.FromFileName("Skyrim.esm");
+    FormKey Sky(string hex) => new(skyrim, Convert.ToUInt32(hex, 16));
+    const string ness = "AGHallClerkEvening";
+    var nessaNpc = Hall(ness);
+    var emb = sh.GetProperty("embershard");
+    var quest = new Quest(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallSteadyHandsQuest", Name = sh.GetProperty("name").GetString(), Priority = 70, Type = Quest.TypeEnum.SideQuest,
+        Flags = Quest.Flag.RunOnce,
+    };
+    mod.Quests.Add(quest);
+    // her SkyrimNet bio's after version reads this faction (rank 1 once the quest is done)
+    var changed = new Faction(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallNessaChangedFaction", Name = "Nessa after Embershard", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(changed);
+    // aliases: 0 Nessa (forced, her placed ref), 1 the player, 2 the chief (the script fills it), 3 the mine's map marker
+    QuestAlias Ref(uint id, string name, QuestAlias.Flag flags) => new() { ID = id, Name = name, Type = QuestAlias.TypeEnum.Reference, Flags = flags };
+    var aNessa = Ref(0, "Nessa", QuestAlias.Flag.Essential | QuestAlias.Flag.AllowReserved | QuestAlias.Flag.Optional);
+    aNessa.ForcedReference = new FormLinkNullable<IPlacedGetter>(ClerkRef(ness));
+    var aPlayer = Ref(1, "Player", QuestAlias.Flag.AllowReserved);
+    aPlayer.ForcedReference = new FormLinkNullable<IPlacedGetter>(new FormKey(skyrim, 0x14));
+    var aChief = Ref(2, "Chief", QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved);
+    var aMine = Ref(3, "Mine", QuestAlias.Flag.AllowReserved);
+    aMine.ForcedReference = new FormLinkNullable<IPlacedGetter>(Sky(emb.GetProperty("mapMarker").GetString()!));
+    quest.Aliases.Add(aNessa); quest.Aliases.Add(aPlayer); quest.Aliases.Add(aChief); quest.Aliases.Add(aMine);
+    quest.NextAliasID = 4;
+    // stages: 10 accepted, 15 in the mine without her, 20 both in the mine (the chief placed), 30 the chief dead, 35 the
+    // fighting over (her talk), 100 done (at the talk's end, in the mine)
+    var journal = sh.GetProperty("journal");
+    foreach (var st in new ushort[] { 10, 15, 20, 30, 35, 100 })
+    {
+        var entry = new QuestLogEntry { Flags = st == 100 ? QuestLogEntry.Flag.CompleteQuest : 0 };
+        if (journal.TryGetProperty(st.ToString(), out var text)) entry.Entry = text.GetString();
+        quest.Stages.Add(new QuestStage { Index = st, LogEntries = { entry } });
+    }
+    foreach (var o in sh.GetProperty("objectives").EnumerateObject())
+    {
+        var ix = ushort.Parse(o.Name);
+        var obj = new QuestObjective { Index = ix, DisplayText = o.Value.GetString() };
+        int? target = ix switch { 10 => 3, 20 => 2, _ => null };   // the mine, then the chief
+        if (target is { } t) obj.Targets.Add(new QuestObjectiveTarget { AliasID = t });
+        quest.Objectives.Add(obj);
+    }
+    ConditionFloat Stage(CompareOperator op, float v) { var d = new GetStageConditionData(); d.Quest.Link.SetTo(quest.FormKey); return new() { CompareOperator = op, ComparisonValue = v, Data = d }; }
+    ConditionFloat IsNessa() { var d = new GetIsIDConditionData(); d.Object.Link.SetTo(nessaNpc.FormKey); return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    DialogTopic Topic(string ed, Quest owner, string? prompt, DialogBranch? branch, float priority = 50)
+    {
+        var t = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)
+        {
+            EditorID = ed, Priority = priority, Quest = owner.ToNullableLink(), Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom,
+            SubtypeName = new RecordType("CUST"), Name = prompt,
+        };
+        if (branch != null) t.Branch.SetTo(branch.FormKey);
+        mod.DialogTopics.Add(t);
+        return t;
+    }
+    DialogResponses Say(DialogTopic t, string key, string[] parts, string? onEnd = null, string? onBegin = null, bool goodbye = false, string?[]? copyOf = null)
+    {
+        var info = new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{ness}_steadyq_{key.Replace(':', '_')}", Flags = new DialogResponseFlags { Flags = goodbye ? DialogResponses.Flag.Goodbye : 0 } };
+        for (var i = 0; i < parts.Length; i++)
+        {
+            info.Responses.Add(new DialogResponse { Text = parts[i], Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = (byte)(i + 1) });
+            shLines.Add(($"{ness}:steadyq:{key}#{i + 1}", ness, info.FormKey.ID, i + 1, parts[i], t.EditorID!, t.Quest.FormKey == quest.FormKey ? quest.EditorID! : clerkQuest.EditorID!, copyOf?[i]));
+        }
+        info.Conditions.Add(IsNessa());
+        if (onEnd != null || onBegin != null)
+            info.VirtualMachineAdapter = new DialogResponsesAdapter
+            {
+                Scripts = { new ScriptEntry { Name = "AGHallSteadyHandsTIF", Properties = {
+                    new ScriptObjectProperty { Name = "SteadyHands", Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Flags = ScriptProperty.Flag.Edited } } } },
+                ScriptFragments = new ScriptFragments
+                {
+                    FileName = "AGHallSteadyHandsTIF",
+                    OnBegin = onBegin == null ? null : new ScriptFragment { ScriptName = "AGHallSteadyHandsTIF", FragmentName = onBegin },
+                    OnEnd = onEnd == null ? null : new ScriptFragment { ScriptName = "AGHallSteadyHandsTIF", FragmentName = onEnd },
+                },
+            };
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+        return info;
+    }
+    string Text(string key) => sh.GetProperty("lines").GetProperty(key).GetProperty("text").GetString()!;
+    string Prompt(string key) => sh.GetProperty("lines").GetProperty(key).GetProperty("prompt").GetString()!;
+
+    // the start: "Do you think you're ready to try again?" (EL2c, rank C, the bow trunk) offers the player's N1; her answer N2
+    // (the Solitude twin at site 2) says goodbye and starts the quest. Only while the quest has never run
+    var trunk = mod.DialogBranches.FirstOrDefault(b => b.EditorID == "AGHallTalkBranchSelfNessaEL2b");
+    var el2c = mod.DialogTopics.SelectMany(t => t.Responses).FirstOrDefault(r => r.EditorID == $"AGHallInfo_{ness}_talk_EL2c");
+    var tN1 = Topic("AGHallSteadyHandsN1", clerkQuest, Prompt("N1"), trunk);
+    foreach (var (key, site) in new[] { ("N2", false), ("N2:solitude", true) })
+    {
+        var r = Say(tN1, key, new[] { Text(key) }, onEnd: "Fragment_Start", goodbye: true);
+        var neverRan = new GetStageDoneConditionData(); neverRan.Quest.Link.SetTo(quest.FormKey); neverRan.Stage = 10;
+        r.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = neverRan });
+        r.Conditions.Add(AtSite(2, site));
+    }
+    if (el2c != null) el2c.LinkTo.Insert(0, new FormLink<IDialogTopicGetter>(tN1.FormKey));
+    else Console.WriteLine("WARNING Steady Hands: EL2c's answer is not in this build (the staff talk held out?); nothing offers N1");
+
+    // her first hit in the mine (FK), Said by the script: a topic above combat chatter, in a branch of its own (Skyrim.esm has
+    // no topic without one) with no flags, as vanilla's Say lines are (WIAddItem03SayBranch, MQ101FriendPickpocketSay): never
+    // in the player's list. (Blocking, as it was, took over every talk with her for the whole quest, with nothing after it.)
+    var fkBranch = new DialogBranch(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallSteadyHandsShotBranch", Quest = quest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    mod.DialogBranches.Add(fkBranch);
+    var tFK = Topic("AGHallSteadyHandsFK", quest, null, fkBranch, 100);
+    fkBranch.StartingTopic.SetTo(tFK.FormKey);
+    var fk = Say(tFK, "FK", new[] { Text("FK") });
+    fk.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 10)); fk.Conditions.Add(Stage(CompareOperator.LessThan, 30));
+
+    // the chief dead and the fighting over (35, the script's, once neither she nor the player has been in combat for a
+    // few seconds): she walks up (a force-greet, its own blocking branch) and the talk runs as one tree: F1; the player's
+    // one reply FCa and her answer; the player's choice of FCb or FCc and her answer; the player's last question (N4's
+    // prompt) and her answer N4, which says goodbye and ends the quest. Walking away at any point ends it too
+    var fcBranch = new DialogBranch(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallSteadyHandsTalkBranch", Quest = quest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.Blocking };
+    mod.DialogBranches.Add(fcBranch);
+    var tF1 = Topic("AGHallSteadyHandsF1", quest, null, fcBranch);
+    fcBranch.StartingTopic.SetTo(tF1.FormKey);
+    var f1 = Say(tF1, "F1", new[] { Text("F1") }, onBegin: "Fragment_Talk");
+    f1.Conditions.Add(Stage(CompareOperator.EqualTo, 35));
+    // (made in the order they always were, topic then line, so their IDs and recorded files stay; N4 is made at the end of
+    // this section, after every other record)
+    var fcInfos = new Dictionary<string, DialogResponses>();
+    foreach (var key in new[] { "FCa", "FCb", "FCc" })
+    {
+        var t = Topic($"AGHallSteadyHands{key}", quest, Prompt(key), fcBranch);
+        var r = Say(t, key, new[] { Text(key) });
+        r.Conditions.Add(Stage(CompareOperator.EqualTo, 35));
+        fcInfos[key] = r;
+        (key == "FCa" ? f1 : fcInfos["FCa"]).LinkTo.Add(new FormLink<IDialogTopicGetter>(t.FormKey));
+    }
+    var fg = (Package)Ed<IPackageGetter>("WEBountyCollectorForcegreet").Duplicate(NewKey());
+    fg.EditorID = "AGHallSteadyHandsPkgTalk"; fg.Conditions.Clear(); fg.OwnerQuest.SetTo(quest.FormKey); fg.VirtualMachineAdapter = null;
+    ((PackageDataLocation)fg.Data[0x4B]).Location.Radius = 200;
+    fg.Conditions.Add(Stage(CompareOperator.EqualTo, 35));
+    // and only out of combat, she and the player both (a bandit who turns up after 35 is fought first)
+    fg.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new IsInCombatConditionData() });
+    { var d = new IsInCombatConditionData { RunOnType = Condition.RunOnType.Reference }; d.Reference.SetTo(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x14)); fg.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d }); }
+    var fgTopics = fg.Data.Values.OfType<PackageDataTopic>().First();
+    fgTopics.Topics.Clear(); fgTopics.Topics.Add(new TopicReference { Reference = new FormLink<IDialogTopicGetter>(tF1.FormKey) });
+    mod.Packages.Add(fg);
+    // she follows the player from the start to the end (the Companions' radiant questgiver's package, as vanilla's companion
+    // on a dungeon run)
+    var follow = (Package)Ed<IPackageGetter>("CR14QuestgiverFollowPlayer").Duplicate(NewKey());
+    follow.EditorID = "AGHallSteadyHandsPkgFollow"; follow.Conditions.Clear(); follow.OwnerQuest.SetTo(quest.FormKey); follow.VirtualMachineAdapter = null;
+    // the follow distances of vanilla's follow template (FollowerPackageTemplate: 128, 256), not the Companions' 300 and 500:
+    // she stood behind her counter until the player was some 5 m off
+    ((PackageDataFloat)follow.Data[1]).Data = 128; ((PackageDataFloat)follow.Data[2]).Data = 256;
+    follow.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 10)); follow.Conditions.Add(Stage(CompareOperator.LessThan, 100));
+    mod.Packages.Add(follow);
+    aNessa.PackageData.Add(fg.ToLink<IPackageGetter>());
+    aNessa.PackageData.Add(follow.ToLink<IPackageGetter>());
+
+    // an archer's combat style (her bow and arrows for the road are the script's, at the start, and she keeps them; the
+    // practice's hunting bow and iron arrows are taken back after each practice)
+    var gear = sh.GetProperty("gear");
+    nessaNpc.CombatStyle.SetTo(Ed<ICombatStyleGetter>(gear.GetProperty("combatStyle").GetString()!).FormKey);
+
+    // the scripts
+    ScriptObjectProperty Obj(string name, FormKey k) => new() { Name = name, Object = new FormLink<ISkyrimMajorRecordGetter>(k), Flags = ScriptProperty.Flag.Edited };
+    ScriptObjectProperty AliasProp(string name, int alias) => new() { Name = name, Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Alias = (short)alias, Flags = ScriptProperty.Flag.Edited };
+    var done = mod.Globals.FirstOrDefault(g => g.EditorID == "AGHallNessaQuestDoneGlobal") ?? throw new Exception("Steady Hands: no AGHallNessaQuestDoneGlobal");
+    var hallLoc = hall.Locations.FirstOrDefault(l => l.EditorID == "AGHall2Location");
+    if (hallLoc == null) Console.WriteLine("WARNING Steady Hands: the hall plugin has no AGHall2Location; the quest ends on the hall's cells only");
+    var hallCellList = new FormList(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallSteadyHandsHallCells" };
+    foreach (var c in hallCells) hallCellList.Items.Add(new FormLink<ISkyrimMajorRecordGetter>(c));
+    mod.FormLists.Add(hallCellList);
+    var qs = new ScriptEntry { Name = "AGHallSteadyHandsQuestScript", Properties = {
+        AliasProp("NessaAlias", 0), AliasProp("PlayerAlias", 1), AliasProp("ChiefAlias", 2),
+        Obj("MineLocation", Sky(emb.GetProperty("location").GetString()!)), Obj("MineCell", Sky(emb.GetProperty("cell").GetString()!)),
+        Obj("BossSpot", Sky(emb.GetProperty("bossSpot").GetString()!)), Obj("ChiefBase", Ed<ILeveledNpcGetter>(emb.GetProperty("chief").GetString()!).FormKey),
+        Obj("ShotTopic", tFK.FormKey), Obj("DoneGlobal", done.FormKey), Obj("ChangedFaction", changed.FormKey),
+        Obj("FollowerFaction", Ed<IFactionGetter>("PotentialFollowerFaction").FormKey), Obj("HallCells", hallCellList.FormKey),
+        Obj("Bow", Ed<IWeaponGetter>(gear.GetProperty("bow").GetString()!).FormKey), Obj("Arrows", Ed<IAmmunitionGetter>(gear.GetProperty("arrows").GetString()!).FormKey),
+        new ScriptIntProperty { Name = "ArrowCount", Data = gear.GetProperty("arrowCount").GetInt32(), Flags = ScriptProperty.Flag.Edited },
+    } };
+    if (hallLoc != null) qs.Properties.Add(Obj("HallLocation", hallLoc.FormKey));
+    QuestFragmentAlias AliasScript(int alias, string script) => new()
+    {
+        Property = new ScriptObjectProperty { Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Alias = (short)alias },
+        Scripts = { new ScriptEntry { Name = script } },
+    };
+    quest.VirtualMachineAdapter = new QuestAdapter
+    {
+        Scripts = { qs },
+        Aliases = { AliasScript(0, "AGHallSteadyHandsAliasNessa"), AliasScript(1, "AGHallSteadyHandsAliasPlayer"), AliasScript(2, "AGHallSteadyHandsAliasChief") },
+    };
+
+    // after the quest: two of her hall idles give way to new ones (AGHallNessaQuestDoneGlobal), in the same random group
+    var idleT = mod.DialogTopics.FirstOrDefault(t => t.EditorID == "AGHallClerkTopicIdle");
+    foreach (var idle in sh.GetProperty("after").GetProperty("idles").EnumerateObject())
+    {
+        var replaces = idle.Value.GetProperty("replaces").GetString();
+        var old = idleT?.Responses.FirstOrDefault(r => r.Conditions.Any(c => c.Data is GetIsIDConditionData id && id.Object.Link.FormKey == nessaNpc.FormKey)
+                                                       && r.Responses.Count == 1 && r.Responses[0].Text.String == replaces);
+        if (idleT == null || old == null) { Console.WriteLine($"WARNING Steady Hands: no idle '{replaces}' to replace"); continue; }
+        var text = idle.Value.GetProperty("text").GetString()!;
+        var mine = old.Duplicate(NewKey());
+        mine.EditorID = $"AGHallInfo_{ness}_steadyq_{idle.Name}";
+        mine.Responses.Clear();
+        mine.Responses.Add(new DialogResponse { Text = text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        mine.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 1));
+        old.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 0));
+        // the random group's end moves to the new line when the old one closed it
+        if (old.Flags!.Flags.HasFlag(DialogResponses.Flag.RandomEnd)) old.Flags.Flags &= ~DialogResponses.Flag.RandomEnd;
+        else mine.Flags!.Flags &= ~DialogResponses.Flag.RandomEnd;
+        var at = idleT.Responses.IndexOf(old);
+        mine.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(old.FormKey);
+        idleT.Responses.Insert(at + 1, mine);
+        if (at + 2 < idleT.Responses.Count) idleT.Responses[at + 2].PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(mine.FormKey);
+        shLines.Add(($"{ness}:steadyq:{idle.Name}#1", ness, mine.FormKey.ID, 1, text, idleT.EditorID!, clerkQuest.EditorID!, null));
+    }
+    // "What happened?" (EL2a) after the quest: its first part as it was (the same take), its second the new line
+    var el2aT = mod.DialogTopics.FirstOrDefault(t => t.EditorID == "AGHallTalkEL2a");
+    var el2a = el2aT?.Responses.FirstOrDefault(r => r.EditorID == $"AGHallInfo_{ness}_talk_EL2a");
+    if (el2aT != null && el2a != null)
+    {
+        var after = el2a.Duplicate(NewKey());
+        after.EditorID = $"AGHallInfo_{ness}_steadyq_EL2a2";
+        var first = el2a.Responses[0].Text.String!;
+        var second = sh.GetProperty("after").GetProperty("EL2a2").GetString()!;
+        after.Responses.Clear();
+        after.Responses.Add(new DialogResponse { Text = first, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        after.Responses.Add(new DialogResponse { Text = second, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 2 });
+        after.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 1));
+        el2a.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 0));
+        var at = el2aT.Responses.IndexOf(el2a);
+        after.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(el2a.PreviousDialog.FormKeyNullable);
+        el2a.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(after.FormKey);
+        el2aT.Responses.Insert(at, after);
+        shLines.Add(($"{ness}:steadyq:EL2a2#1", ness, after.FormKey.ID, 1, first, el2aT.EditorID!, clerkQuest.EditorID!, $"{ness}:talk:EL2a#1"));
+        shLines.Add(($"{ness}:steadyq:EL2a2#2", ness, after.FormKey.ID, 2, second, el2aT.EditorID!, clerkQuest.EditorID!, null));
+    }
+    else Console.WriteLine("WARNING Steady Hands: no EL2a answer in this build; its after-quest version is left out");
+
+    // the talk's last step: the player's question after FCb or FCc, and her answer N4 (goodbye; its end completes the quest).
+    // Made here, after every other record of the section, so no recorded line's ID moves
+    var tN4 = Topic("AGHallSteadyHandsN4", quest, Prompt("N4"), fcBranch);
+    var n4 = Say(tN4, "N4", new[] { Text("N4") }, onEnd: "Fragment_Done", goodbye: true);
+    n4.Conditions.Add(Stage(CompareOperator.EqualTo, 35));
+    foreach (var key in new[] { "FCb", "FCc" }) fcInfos[key].LinkTo.Add(new FormLink<IDialogTopicGetter>(tN4.FormKey));
+
+    // after the talk (100) she walks off home, as a dismissed vanilla follower walks back to her editor location; no actor can
+    // path into the hall, so she walks toward Riverwood (its map marker, steady_hands.json "home") and the quest's script moves
+    // her to her place in the hall once the player cannot see her, then stops the quest
+    var walk = (Package)Ed<IPackageGetter>("SolitudeBardsCollegeClassPanteaIngeAttend8x4").Duplicate(NewKey());
+    walk.EditorID = "AGHallSteadyHandsPkgWalkHome"; walk.Conditions.Clear(); walk.OwnerQuest.SetTo(quest.FormKey); walk.VirtualMachineAdapter = null;
+    walk.ScheduleMonth = follow.ScheduleMonth; walk.ScheduleDayOfWeek = follow.ScheduleDayOfWeek; walk.ScheduleDate = follow.ScheduleDate;
+    walk.ScheduleHour = follow.ScheduleHour; walk.ScheduleMinute = follow.ScheduleMinute; walk.ScheduleDurationInMinutes = follow.ScheduleDurationInMinutes;
+    walk.Data.Values.OfType<PackageDataLocation>().First().Location = new LocationTargetRadius
+    {
+        Target = new LocationTarget { Link = new FormLink<IPlacedGetter>(Sky(sh.GetProperty("home").GetString()!)) }, Radius = 512,
+    };
+    walk.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 100));
+    mod.Packages.Add(walk);
+    aNessa.PackageData.Add(walk.ToLink<IPackageGetter>());
+
+    CheckTakes(shLines.Select(l => (l.Key, l.Id)));
+    if (merge) File.WriteAllText(Path.Combine(npcsDir, "build", "steady_hands_lines.json"), JsonSerializer.Serialize(shLines.Select(l => new { key = l.Key, npc = l.Npc,
+        voice = VoiceOf(l.Npc), info = $"{l.Id:X8}", response = l.Part, quest = l.Quest, topic = l.Topic, text = l.Text, copyOf = l.CopyOf }),
+        new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+    Console.WriteLine($"steady hands: {quest.Stages.Count} stages, {quest.Aliases.Count} aliases, {shLines.Count} spoken parts; quest at 0x{quest.FormKey.ID:X}");
+    return 0;
+});
+
+// Guild Secrets, the Hero quest (guild_secrets.json; tools/hall-private/plans/HERO_QUEST.md). Own IDs (0x2400 here, 0x9C00
+// merged), after Nessa's follower block. Its first two records sit at fixed IDs AdventurersGuild.dll reads: 0x9C00 the
+// quest (the DLL starts it once the player is rank S), 0x9C01 AGHallAllStampsGlobal (1 while the player's card carries all
+// nine hold stamps; the DLL keeps it). Every stage is set by the quest's own script (AGHallGuildSecretsQuestScript.psc),
+// from the lines' fragments, its aliases' events and its own polling while Willem walks.
+var gsPath = Path.Combine(npcsDir, "guild_secrets.json");
+if (File.Exists(gsPath)) InIds(0x2400u, 0x2600u, "Guild Secrets", () =>
+{
+    var gs = JsonDocument.Parse(File.ReadAllText(gsPath)).RootElement;
+    var gsLines = new List<(string Key, string Npc, uint Id, int Part, string Text, string Topic, string Quest, string? CopyOf)>();
+    var skyrim = ModKey.FromFileName("Skyrim.esm");
+    const string W = "AGHallGuildMaster";
+    var willemNpc = Hall(W);
+    var quest = new Quest(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallGuildSecretsQuest", Name = gs.GetProperty("name").GetString(), Priority = 70, Type = Quest.TypeEnum.SideQuest,
+        Flags = Quest.Flag.RunOnce,
+    };
+    mod.Quests.Add(quest);
+    var gAll = new GlobalShort(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallAllStampsGlobal", Data = 0 };
+    mod.Globals.Add(gAll);
+    var msg = new Message(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallTombLockedMessage", Description = gs.GetProperty("message").GetString()!, Flags = Message.Flag.MessageBox,
+        MenuButtons = { new MessageButton { Text = "Ok" } },
+    };
+    mod.Messages.Add(msg);
+    // who knows the secret: Willem joins at rank 1 when he tells the player (WC0), rank 2 once the player is Hero. His
+    // SkyrimNet bio and the knowledge pack's (CHIM's) secret read it (merged 0x9C03, named in chim.json)
+    var told = new Faction(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallGuildSecretsToldFaction", Name = "Guild Secrets: told", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(told);
+
+    // the hall's references: the Guild Master, Vodahmin (a placed NPC in the barrow), the secret door, the ward, the tomb's load
+    // door and Willem's three spots (basement_gen.py)
+    var willemRef = cell.Persistent.OfType<PlacedNpc>().First(r => r.EditorID == W + "Ref").FormKey;
+    var vodahminRef = hall.Cells.Records.SelectMany(b => b.SubBlocks).SelectMany(s => s.Cells).SelectMany(c => c.Persistent.Concat(c.Temporary))
+        .OfType<IPlacedNpcGetter>().FirstOrDefault(r => r.EditorID == "AGHall2VodahminRef")?.FormKey ?? throw new Exception("Guild Secrets: no AGHall2VodahminRef in the hall's plugin");
+    FormKey HallObj(string ed) => hallNamed.TryGetValue(ed, out var k) ? k : throw new Exception($"Guild Secrets: {ed} is not in the hall's plugin");
+    var secretDoor = HallObj("AGHall2SecretDoor"); var ward = HallObj("AGHall2Ward"); var tombDoor = HallObj("AGHall2BarrowDoorDown");
+    var doorMarker = HallObj("AGHallGSDoorMarker"); var wardMarker = HallObj("AGHallGSWardMarker"); var waitMarker = HallObj("AGHallGSWaitMarker");
+
+    // aliases: 0 Willem, 1 the player, 2 Vodahmin (his death ends the fight)
+    QuestAlias Ref(uint id, string name, QuestAlias.Flag flags, FormKey forced)
+    {
+        var a = new QuestAlias { ID = id, Name = name, Type = QuestAlias.TypeEnum.Reference, Flags = flags };
+        a.ForcedReference = new FormLinkNullable<IPlacedGetter>(forced);
+        return a;
+    }
+    var aWillem = Ref(0, "Willem", QuestAlias.Flag.AllowReserved, willemRef);
+    var aPlayer = Ref(1, "Player", QuestAlias.Flag.AllowReserved, new FormKey(skyrim, 0x14));
+    var aVodahmin = Ref(2, "Vodahmin", QuestAlias.Flag.AllowReserved | QuestAlias.Flag.Optional, vodahminRef);
+    quest.Aliases.Add(aWillem); quest.Aliases.Add(aPlayer); quest.Aliases.Add(aVodahmin);
+    quest.NextAliasID = 3;
+    // stages: 10 earning the stamps, 20 talk to Willem, 30 he walks the player to the secret door, 32 the door open (he walks in to
+    // the ward's pedestal; his talk there), 33 the player gone to prepare (he waits there), 35 "I'm ready." (the ward drops where he
+    // stands), 40 the ward down (Vodahmin), 50 Vodahmin dead (the report), 100 Hero
+    var journal = gs.GetProperty("journal");
+    foreach (var st in new ushort[] { 10, 20, 30, 32, 33, 35, 40, 50, 100 })
+    {
+        var entry = new QuestLogEntry { Flags = st == 100 ? QuestLogEntry.Flag.CompleteQuest : 0 };
+        if (journal.TryGetProperty(st.ToString(), out var text)) entry.Entry = text.GetString();
+        quest.Stages.Add(new QuestStage { Index = st, LogEntries = { entry } });
+    }
+    foreach (var o in gs.GetProperty("objectives").EnumerateObject())
+    {
+        var ix = ushort.Parse(o.Name);
+        var obj = new QuestObjective { Index = ix, DisplayText = o.Value.GetString() };
+        int? target = ix switch { 20 or 30 or 31 or 50 => 0, 40 => 2, _ => null };   // Willem; Vodahmin; the stamps have no one place
+        if (target is { } t) obj.Targets.Add(new QuestObjectiveTarget { AliasID = t });
+        quest.Objectives.Add(obj);
+    }
+    ConditionFloat Stage(CompareOperator op, float v) { var d = new GetStageConditionData(); d.Quest.Link.SetTo(quest.FormKey); return new() { CompareOperator = op, ComparisonValue = v, Data = d }; }
+    ConditionFloat IsWillem() { var d = new GetIsIDConditionData(); d.Object.Link.SetTo(willemNpc.FormKey); return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    ConditionFloat Var(string name, float v) { var d = new GetVMQuestVariableConditionData { VariableName = $"::{name}_var" }; d.Quest.Link.SetTo(quest.FormKey); return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = v, Data = d }; }
+    ConditionFloat AllStamps(float v) { var d = new GetGlobalValueConditionData(); d.Global.Link.SetTo(gAll.FormKey); return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = v, Data = d }; }
+    DialogBranch Branch(string ed, bool blocking)
+    {
+        var b = new DialogBranch(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = ed, Quest = quest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player,
+            Flags = blocking ? DialogBranch.Flag.Blocking : DialogBranch.Flag.TopLevel };
+        mod.DialogBranches.Add(b);
+        return b;
+    }
+    DialogTopic Topic(string ed, string? prompt, DialogBranch? branch, float priority = 50)
+    {
+        var t = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)
+        {
+            EditorID = ed, Priority = priority, Quest = quest.ToNullableLink(), Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom,
+            SubtypeName = new RecordType("CUST"), Name = prompt,
+        };
+        if (branch != null) { t.Branch.SetTo(branch.FormKey); if (branch.StartingTopic.IsNull) branch.StartingTopic.SetTo(t.FormKey); }
+        mod.DialogTopics.Add(t);
+        return t;
+    }
+    string Text(string key) => gs.GetProperty("lines").GetProperty(key).GetProperty("text").GetString()!;
+    string Prompt(string key) => gs.GetProperty("lines").GetProperty(key).GetProperty("prompt").GetString()!;
+    DialogResponses Say(DialogTopic t, string key, string? onEnd = null, string? onBegin = null, bool goodbye = false, DialogResponses? template = null)
+    {
+        var info = template != null ? (DialogResponses)template.Duplicate(NewKey()) : new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE);
+        info.EditorID = $"AGHallInfo_{W}_guildsecrets_{key}";
+        info.Flags = new DialogResponseFlags { Flags = goodbye ? DialogResponses.Flag.Goodbye : 0 };
+        info.Responses.Clear(); info.PreviousDialog.Clear(); info.LinkTo.Clear();
+        info.Responses.Add(new DialogResponse { Text = Text(key), Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        gsLines.Add(($"{W}:guildsecrets:{key}#1", W, info.FormKey.ID, 1, Text(key), t.EditorID!, (t.Quest.FormKey == quest.FormKey ? quest.EditorID : mod.Quests.First(q => q.FormKey == t.Quest.FormKey).EditorID)!, null));
+        if (template == null) info.Conditions.Add(IsWillem());
+        if (onEnd != null || onBegin != null)
+            info.VirtualMachineAdapter = new DialogResponsesAdapter
+            {
+                Scripts = { new ScriptEntry { Name = "AGHallGuildSecretsTIF", Properties = {
+                    new ScriptObjectProperty { Name = "GuildSecrets", Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Flags = ScriptProperty.Flag.Edited } } } },
+                ScriptFragments = new ScriptFragments
+                {
+                    FileName = "AGHallGuildSecretsTIF",
+                    OnBegin = onBegin == null ? null : new ScriptFragment { ScriptName = "AGHallGuildSecretsTIF", FragmentName = onBegin },
+                    OnEnd = onEnd == null ? null : new ScriptFragment { ScriptName = "AGHallGuildSecretsTIF", FragmentName = onEnd },
+                },
+            };
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+        return info;
+    }
+
+    // the S trial's hand-in (its dialogue quest's "It's done. Here's the trophy."): W_doneS in two versions by the card's
+    // stamps, in its place; the recorded one is taken out of the topic (made as before, so no ID in the trials' block moves)
+    var tHand = mod.DialogTopics.FirstOrDefault(t => t.Responses.Any(r => r.EditorID == $"AGHallInfo_{W}_trial_doneS"));
+    if (tHand != null)
+    {
+        var old = tHand.Responses.First(r => r.EditorID == $"AGHallInfo_{W}_trial_doneS");
+        var at = tHand.Responses.IndexOf(old);
+        var made = new List<DialogResponses>();
+        foreach (var (key, all) in new[] { ("W_doneS_all", 1f), ("W_doneS_missing", 0f) })
+        {
+            var r = Say(tHand, key, template: old);
+            tHand.Responses.Remove(r);
+            r.VirtualMachineAdapter = old.VirtualMachineAdapter?.DeepCopy();
+            r.Conditions.Add(AllStamps(all));
+            made.Add(r);
+        }
+        tHand.Responses.RemoveAt(at);
+        tHand.Responses.InsertRange(at, made);
+        for (var i = 0; i < tHand.Responses.Count; i++)
+            if (i == 0) tHand.Responses[i].PreviousDialog.Clear(); else tHand.Responses[i].PreviousDialog.SetTo(tHand.Responses[i - 1].FormKey);
+    }
+    else Console.WriteLine("WARNING Guild Secrets: the S trial's hand-in is not in this build (the trials held out?); W_doneS stays as recorded");
+
+    // stage 20: "You wanted to see me?" (WB1): he leads the way (goodbye: the talk ends and he walks)
+    var tGS20 = Topic("AGHallGuildSecretsGS20", Prompt("WB1"), Branch("AGHallGuildSecretsBranchGS20", false));
+    var wb1 = Say(tGS20, "WB1", onEnd: "Fragment_Follow", goodbye: true);
+    wb1.Conditions.Add(Stage(CompareOperator.EqualTo, 20));
+    // stage 32, the secret door open, by the ward's pedestal: he starts it (WC0, a force-greet, once), then one line after another
+    // in order: "Who was this priest?" (WC1a), "Why are you showing me this now?" (WC1b), and then a choice of its
+    // own, "I'm ready." (WC2: goodbye, the ward drops) or "I need to prepare for this first." (WC3, made after the routines below:
+    // goodbye, stage 33, he waits there; his greeting then is WC4). The order is the links alone: no flag is read, as a fragment's
+    // flag is set after the menu that would read it is drawn. Only the first question is on his menu by itself (32 and 33): a
+    // player who walks away mid-talk, or comes back prepared, goes through the three again
+    var tWC0 = Topic("AGHallGuildSecretsWC0", null, Branch("AGHallGuildSecretsBranchDoor", true));
+    var wc0 = Say(tWC0, "WC0", onBegin: "Fragment_DoorTalk");
+    wc0.Conditions.Add(Stage(CompareOperator.EqualTo, 32)); wc0.Conditions.Add(Var("SaidWC0", 0));
+    var tC1a = Topic("AGHallGuildSecretsGSC1a", Prompt("WC1a"), Branch("AGHallGuildSecretsBranchC1a", false));
+    var wc1a = Say(tC1a, "WC1a");
+    wc1a.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 32)); wc1a.Conditions.Add(Stage(CompareOperator.LessThan, 34));
+    var bC1b = Branch("AGHallGuildSecretsBranchC1b", false); bC1b.Flags = 0;   // (only after WC1a: not on his menu by itself)
+    var tC1b = Topic("AGHallGuildSecretsGSC1b", Prompt("WC1b"), bC1b);
+    var wc1b = Say(tC1b, "WC1b");
+    wc1b.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 32)); wc1b.Conditions.Add(Stage(CompareOperator.LessThan, 34));
+    var bC2 = Branch("AGHallGuildSecretsBranchC2", false); bC2.Flags = 0;   // (only after WC1b)
+    var tC2 = Topic("AGHallGuildSecretsGSC2", Prompt("WC2"), bC2);
+    var wc2 = Say(tC2, "WC2", onEnd: "Fragment_Ready", goodbye: true);
+    wc2.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 32)); wc2.Conditions.Add(Stage(CompareOperator.LessThan, 35));
+    wc0.LinkTo.Add(new FormLink<IDialogTopicGetter>(tC1a.FormKey));
+    wc1a.LinkTo.Add(new FormLink<IDialogTopicGetter>(tC1b.FormKey));
+    wc1b.LinkTo.Add(new FormLink<IDialogTopicGetter>(tC2.FormKey));
+    // stage 40, by the gate: his greeting (WD), above his own
+    var tHello = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallGuildSecretsHello", Priority = 50, Quest = quest.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Misc, Subtype = DialogTopic.SubtypeEnum.Hello, SubtypeName = new RecordType("HELO"),
+    };
+    mod.DialogTopics.Add(tHello);
+    var wd = Say(tHello, "WD");
+    wd.Conditions.Add(Stage(CompareOperator.EqualTo, 40));
+    // stage 50, the player back up the stair: he starts it (WE0, a force-greet, once); "Vodahmin is dead." (WE1); "I'm just glad
+    // it's over. What's next?" (WE2: Hero, goodbye). In order by the links alone (2026-11-21: WE2 waited on a flag WE1's fragment
+    // set, after the menu that would show WE2 was drawn, so the talk ended there); "Vodahmin is dead." is on his menu by itself
+    // too, for a player who walks away, and the rest follows from it
+    var tWE0 = Topic("AGHallGuildSecretsWE0", null, Branch("AGHallGuildSecretsBranchReturn", true));
+    var we0 = Say(tWE0, "WE0", onBegin: "Fragment_Return");
+    we0.Conditions.Add(Stage(CompareOperator.EqualTo, 50)); we0.Conditions.Add(Var("SaidWE0", 0));
+    var tGS50 = Topic("AGHallGuildSecretsGS50", Prompt("WE1"), Branch("AGHallGuildSecretsBranchGS50", false));
+    var we1 = Say(tGS50, "WE1");
+    we1.Conditions.Add(Stage(CompareOperator.EqualTo, 50));
+    var bGS51 = Branch("AGHallGuildSecretsBranchGS51", false); bGS51.Flags = 0;   // (only after WE1)
+    var tGS51 = Topic("AGHallGuildSecretsGS51", Prompt("WE2"), bGS51);
+    var we2 = Say(tGS51, "WE2", onEnd: "Fragment_Hero", goodbye: true);
+    we2.Conditions.Add(Stage(CompareOperator.EqualTo, 50));
+    we0.LinkTo.Add(new FormLink<IDialogTopicGetter>(tGS50.FormKey));
+    we1.LinkTo.Add(new FormLink<IDialogTopicGetter>(tGS51.FormKey));
+
+    // his packages, on his alias, first match wins: walk to the secret door, which the quest unlocks for him (30: a travel
+    // package), and in to the pedestal to wait; his talk by the ward's pedestal (32, a force-greet, once: he is there and so is the player); standing by the
+    // pedestal (32-33: he walks in to it once the door is open, and waits there while the player prepares); walking to it if
+    // he has strayed (35); waiting by the gate (40-50), with the force-greet when the player comes back up (50, once)
+    Package Dup(string vanilla, string ed)
+    {
+        var p = (Package)Ed<IPackageGetter>(vanilla).Duplicate(NewKey());
+        p.EditorID = ed; p.Conditions.Clear(); p.OwnerQuest.SetTo(quest.FormKey); p.VirtualMachineAdapter = null;
+        mod.Packages.Add(p);
+        return p;
+    }
+    LocationTargetRadius At(FormKey marker, uint radius) => new() { Target = new LocationTarget { Link = new FormLink<IPlacedGetter>(marker) }, Radius = radius };
+    // (no escort) he walks to the secret door's marker: vanilla's travel package (Cidhna Mine's, as his
+    // walk to the pedestal; no preferred speed, so he walks); there the quest unlocks and opens the door and he walks in to the
+    // pedestal and waits for the player. (Esbern's escort, copied before, had his "run" speed and stood before it set off.)
+    var escort = Dup("CidhnaMineUrzogaTraveltoMarker2ScenePackage", "AGHallGuildSecretsPkgEscort");
+    ((PackageDataLocation)escort.Data[0]).Location = At(doorMarker, 64);
+    escort.Conditions.Add(Stage(CompareOperator.EqualTo, 30));
+    Package Greet(string ed, DialogTopic topic, params ConditionFloat[] when)
+    {
+        var fg = Dup("WEBountyCollectorForcegreet", ed);
+        ((PackageDataLocation)fg.Data[0x4B]).Location.Radius = 400;
+        foreach (var c in when) fg.Conditions.Add(c);
+        var ts = fg.Data.Values.OfType<PackageDataTopic>().First();
+        ts.Topics.Clear(); ts.Topics.Add(new TopicReference { Reference = new FormLink<IDialogTopicGetter>(topic.FormKey) });
+        return fg;
+    }
+    var heAtWard = new GetDistanceConditionData(); heAtWard.Target.Link.SetTo(wardMarker);
+    var playerIn = new GetDistanceConditionData { RunOnType = Condition.RunOnType.Reference }; playerIn.Reference.SetTo(new FormKey(skyrim, 0x14)); playerIn.Target.Link.SetTo(wardMarker);
+    var fgDoor = Greet("AGHallGuildSecretsPkgDoorTalk", tWC0, Stage(CompareOperator.EqualTo, 32), Var("SaidWC0", 0),
+        new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 64, Data = heAtWard },   // (he talked from up to 150 short of his spot by the crystal)
+        new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 220, Data = playerIn });   // (2026-11-21: 450 reached up the stairs; 220 is the room's floor at their foot)
+    // (one place to wait) he walks in to his marker before the pedestal and stands there (vanilla's travel
+    // package, as above), not a sandbox round it
+    var atDoor = Dup("CidhnaMineUrzogaTraveltoMarker2ScenePackage", "AGHallGuildSecretsPkgAtWard");
+    ((PackageDataLocation)atDoor.Data[0]).Location = At(wardMarker, 0);
+    atDoor.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 32)); atDoor.Conditions.Add(Stage(CompareOperator.LessThan, 35));
+    var toWard = Dup("CidhnaMineUrzogaTraveltoMarker2ScenePackage", "AGHallGuildSecretsPkgToWard");
+    ((PackageDataLocation)toWard.Data[0]).Location = At(wardMarker, 0);
+    toWard.Conditions.Add(Stage(CompareOperator.EqualTo, 35));
+    var near = new GetDistanceConditionData { RunOnType = Condition.RunOnType.Reference }; near.Reference.SetTo(new FormKey(skyrim, 0x14)); near.Target.Link.SetTo(waitMarker);
+    var fgReturn = Greet("AGHallGuildSecretsPkgReturnTalk", tWE0, Stage(CompareOperator.EqualTo, 50), Var("SaidWE0", 0),
+        new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 700, Data = near });
+    var wait = Dup("DA16ErandurPostSandbox", "AGHallGuildSecretsPkgWait");
+    ((PackageDataLocation)wait.Data[0]).Location = At(waitMarker, 96);
+    wait.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 40)); wait.Conditions.Add(Stage(CompareOperator.LessThan, 100));
+    foreach (var p in new[] { escort, fgDoor, atDoor, toWard, fgReturn, wait }) aWillem.PackageData.Add(p.ToLink<IPackageGetter>());
+
+    // while he leads the way and waits below (30-99), his hall idles and goodbyes (the board, "No heroics, now.") stay unsaid:
+    // each gets "this quest before 30, or done" (OR binds first: its other conditions AND that pair)
+    var quiet = 0;
+    foreach (var r in mod.DialogTopics.SelectMany(t => t.Responses).Where(r => r.EditorID is { } e &&
+             System.Text.RegularExpressions.Regex.IsMatch(e, $"^AGHallInfo_{W}_(idle\\d+|goodbye\\d+|boardIdle\\d*)$")))
+    {
+        var before = Stage(CompareOperator.LessThan, 30); before.Flags = Condition.Flag.OR;
+        r.Conditions.Add(before); r.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 100)); quiet++;
+    }
+
+    // the scripts: the quest's (with its five flags the lines read), its aliases', the lines' fragments, and the tomb door's
+    ScriptObjectProperty Obj(string name, FormKey k) => new() { Name = name, Object = new FormLink<ISkyrimMajorRecordGetter>(k), Flags = ScriptProperty.Flag.Edited };
+    ScriptObjectProperty AliasProp(string name, int alias) => new() { Name = name, Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Alias = (short)alias, Flags = ScriptProperty.Flag.Edited };
+    var qs = new ScriptEntry { Name = "AGHallGuildSecretsQuestScript", Properties = {
+        AliasProp("WillemAlias", 0), AliasProp("PlayerAlias", 1), AliasProp("VodahminAlias", 2),
+        Obj("SecretDoor", secretDoor), Obj("Ward", ward), Obj("WardCrystal", HallObj("AGHall2WardCrystal")), Obj("TombDoor", tombDoor),
+        Obj("DoorMarker", doorMarker), Obj("WardMarker", wardMarker), Obj("WaitMarker", waitMarker),
+        Obj("AllStampsGlobal", gAll.FormKey), Obj("WardOffSound", Ed<ISoundGetter>("MAGWardDrop").FormKey), Obj("ToldFaction", told.FormKey),
+    } };
+    QuestFragmentAlias AliasScript(int alias, string script) => new()
+    {
+        Property = new ScriptObjectProperty { Object = quest.ToLink<ISkyrimMajorRecordGetter>(), Alias = (short)alias },
+        Scripts = { new ScriptEntry { Name = script } },
+    };
+    quest.VirtualMachineAdapter = new QuestAdapter
+    {
+        Scripts = { qs },
+        Aliases = { AliasScript(1, "AGHallGuildSecretsAliasPlayer"), AliasScript(2, "AGHallGuildSecretsAliasVodahmin") },
+    };
+    // the tomb's load door: blocked, with its message, until the ward is down (AGHallTombDoor); in the merged plugin only
+    if (merge)
+    {
+        var door = mod.Cells.Records.SelectMany(b => b.SubBlocks).SelectMany(s => s.Cells).SelectMany(c => c.Persistent.Concat(c.Temporary))
+            .OfType<PlacedObject>().FirstOrDefault(r => r.FormKey == tombDoor) ?? throw new Exception("Guild Secrets: the tomb's load door is not in the merged plugin");
+        door.VirtualMachineAdapter ??= new VirtualMachineAdapter();
+        door.VirtualMachineAdapter.Scripts.Add(new ScriptEntry { Name = "AGHallTombDoor", Properties = { Obj("GuildSecrets", quest.FormKey), Obj("LockedMessage", msg.FormKey) } });
+    }
+
+    // (2026-11-20, second round) "I need to prepare for this first." and his greeting while he waits: made last, so no ID above
+    // moves (the recorded lines' voice files are named by them)
+    var bC3 = Branch("AGHallGuildSecretsBranchC3", false); bC3.Flags = 0;   // (only after WC1b)
+    var tC3 = Topic("AGHallGuildSecretsGSC3", Prompt("WC3"), bC3);
+    var wc3 = Say(tC3, "WC3", onEnd: "Fragment_Prepare", goodbye: true);
+    wc3.Conditions.Add(Stage(CompareOperator.GreaterThanOrEqualTo, 32)); wc3.Conditions.Add(Stage(CompareOperator.LessThan, 35));
+    wc1b.LinkTo.Add(new FormLink<IDialogTopicGetter>(tC3.FormKey));
+    var wc4 = Say(tHello, "WC4");
+    wc4.Conditions.Add(Stage(CompareOperator.EqualTo, 33));
+    // (2026-11-21) while he waits for the player to come and talk (20) he stands at his spot on the dais (vanilla's travel
+    // package, as his walks below), not on his routine's bar stool: in four runs he was seated when "Follow me." set 30, got up,
+    // and never set off for the secret door (a reset AI left him standing; a disable and enable, his state rebuilt where he
+    // stood, set him walking at once). Vanilla's quest-givers who lead the player wait standing, not in furniture
+    var waitTalk = Dup("CidhnaMineUrzogaTraveltoMarker2ScenePackage", "AGHallGuildSecretsPkgWaitToTalk");
+    ((PackageDataLocation)waitTalk.Data[0]).Location = At(HallObj("AGHallSpotDais"), 64);
+    waitTalk.Conditions.Add(Stage(CompareOperator.EqualTo, 20));
+    aWillem.PackageData.Add(waitTalk.ToLink<IPackageGetter>());
+
+    CheckTakes(gsLines.Select(l => (l.Key, l.Id)));
+    if (merge) File.WriteAllText(Path.Combine(npcsDir, "build", "guild_secrets_lines.json"), JsonSerializer.Serialize(gsLines.Select(l => new { key = l.Key, npc = l.Npc,
+        voice = VoiceOf(l.Npc), info = $"{l.Id:X8}", response = l.Part, quest = l.Quest, topic = l.Topic, text = l.Text, copyOf = l.CopyOf }),
+        new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+    Console.WriteLine($"guild secrets: {quest.Stages.Count} stages, {quest.Objectives.Count} objectives, {gsLines.Count} spoken parts, {quiet} of Willem's idles/goodbyes quiet during it; quest at 0x{quest.FormKey.ID:X}, global at 0x{gAll.FormKey.ID:X}");
+    return 0;
+});
+
+// Nessa as a follower once Steady Hands is done (plans/nessa-quest.md, fourth round). Her own follower quest, as the three
+// followers' (AGHallFollowerQuest): a copy of each vanilla follower topic and branch she speaks in, holding her recorded
+// vanilla lines (vanilla_lines.json) as INFOs of ours with the voice tests swapped for "is Nessa", except where her own
+// answers (steady_hands.json after.follower) take the place of vanilla's: agreeing to follow (RA1, RA2, one at random) and
+// parting ways (RP). Every line also needs the quest done (AGHallNessaQuestDoneGlobal); no follow gate (the quest needs rank
+// C). Own IDs 0x2380-0x23FF (merged 0x9B80-), after Steady Hands'; held out until every voice file is in build/Sound.
+if (File.Exists(shPath)) InIds(0x2380u, 0x2400u, "Nessa as a follower", () =>
+{
+    const string ness = "AGHallClerkEvening";
+    var sh = JsonDocument.Parse(File.ReadAllText(shPath)).RootElement;
+    var own = sh.GetProperty("after").GetProperty("follower");
+    var skyrim = ModKey.FromFileName("Skyrim.esm");
+    var done = mod.Globals.FirstOrDefault(g => g.EditorID == "AGHallNessaQuestDoneGlobal") ?? throw new Exception("Nessa as a follower: no AGHallNessaQuestDoneGlobal");
+    var nessaKey = Hall(ness).FormKey;
+    var vPath = Path.Combine(npcsDir, "..", "..", "hall-private", "npcs", "vanilla_lines.json");
+    var src = JsonDocument.Parse(File.ReadAllText(vPath)).RootElement.GetProperty("lines").EnumerateArray()
+        .Where(l => l.GetProperty("npc").GetString() == ness && l.GetProperty("plugin").GetString() == "Skyrim.esm"
+                    && l.GetProperty("vanillaTopic").GetString() is "DialogueFollower" or "DialogueFavorGeneric")
+        .Select(l => (Key: l.GetProperty("key").GetString()!, Text: l.GetProperty("text").GetString()!,
+                      Info: new FormKey(skyrim, Convert.ToUInt32(l.GetProperty("key").GetString()!.Split(':')[2], 16))))
+        .ToList();
+    var wanted = src.Select(s => s.Info).ToHashSet();
+    var topicOf = new Dictionary<FormKey, FormKey>();
+    foreach (var t in vanilla[0].DialogTopics)
+        foreach (var r in t.Responses)
+            if (wanted.Contains(r.FormKey)) topicOf[r.FormKey] = t.FormKey;
+    // the player's words and vanilla's fragment action for each choice topic, as for the three followers
+    var prompts = new Dictionary<uint, string>
+    {
+        [0x0B0EE6] = "Follow me. I need your help.", [0x075083] = "Follow me.", [0x075084] = "Wait here.",
+        [0x060020] = "I need to trade some things with you.", [0x026E0E] = "I need you to do something.",
+        [0x026DFF] = "Yes. Let me show you.", [0x026DFD] = "No. Never mind.", [0x05C80C] = "It's time for us to part ways.",
+    };
+    var actions = new Dictionary<uint, string>
+    {
+        [0x0B0EE6] = "Fragment_Recruit", [0x075083] = "Fragment_Follow", [0x075084] = "Fragment_Wait", [0x060020] = "Fragment_Trade",
+        [0x026E0E] = "Fragment_FavorStart", [0x026DFD] = "Fragment_FavorEnd", [0x05C80C] = "Fragment_Dismiss",
+    };
+    var dialogueFollower = new FormKey(skyrim, 0x0750BA);
+    var dismissed = Ed<IFactionGetter>("DismissedFollowerFaction").FormKey;
+    var nQuest = new Quest(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallNessaFollowerQuest", Flags = Quest.Flag.StartGameEnabled, Priority = cache.Resolve<IQuestGetter>(dialogueFollower).Priority,
+    };
+    var lines = new List<(string Key, uint Id, string Text, string Topic, string? CopyOf)>();   // CopyOf null: a new line, to record
+    var myTopics = new Dictionary<FormKey, DialogTopic>();
+    var myBranches = new Dictionary<FormKey, DialogBranch>();
+    var infos = new List<(DialogResponses Mine, IDialogResponsesGetter Src)>();
+    ConditionFloat IsNessa() { var d = new GetIsIDConditionData(); d.Object.Link.SetTo(nessaKey); return new() { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    foreach (var s in src)
+    {
+        if (!topicOf.TryGetValue(s.Info, out var tKey)) throw new Exception($"Nessa as a follower: {s.Key} names no INFO of Skyrim.esm");
+        var v = cache.Resolve<IDialogResponsesGetter>(s.Info);
+        // a line with no voice test plays from vanilla in her voice as it is (the idles such as "Don't get too far ahead.")
+        if (!v.Conditions.Any(c => c.Data is GetIsVoiceTypeConditionData)) continue;
+        if (!myTopics.TryGetValue(tKey, out var mt))
+        {
+            var vt = cache.Resolve<IDialogTopicGetter>(tKey);
+            mt = vt.Duplicate(NewKey());
+            mt.Responses.Clear();
+            mt.EditorID = "AGHallNessaFollower" + (vt.EditorID ?? $"{vt.SubtypeName}{tKey.ID:X6}");
+            mt.Quest.SetTo(nQuest);
+            var choice = vt.Subtype == DialogTopic.SubtypeEnum.Custom && vt.Name != null;
+            if (choice && !prompts.ContainsKey(tKey.ID)) throw new Exception($"Nessa as a follower: no prompt for choice topic {vt.EditorID}");
+            mt.Name = choice ? prompts[tKey.ID] : null;
+            if (!vt.Branch.IsNull)
+            {
+                if (!myBranches.TryGetValue(vt.Branch.FormKey, out var mb))
+                {
+                    var vb = cache.Resolve<IDialogBranchGetter>(vt.Branch.FormKey);
+                    mb = vb.Duplicate(NewKey());
+                    mb.EditorID = "AGHallNessaFollower" + (vb.EditorID ?? $"Branch{vb.FormKey.ID:X6}");
+                    mb.Quest.SetTo(nQuest);
+                    myBranches[vt.Branch.FormKey] = mb;
+                }
+                mt.Branch.SetTo(mb);
+            }
+            myTopics[tKey] = mt;
+        }
+        var said = v.Responses.Count > 0 ? v.Responses : v.ResponseData.IsNull ? v.Responses : cache.Resolve<IDialogResponsesGetter>(v.ResponseData.FormKey).Responses;
+        if (said.Count != 1) throw new Exception($"Nessa as a follower: {s.Key} speaks {said.Count} responses; only one was recorded");
+        if (said[0].Text.String != s.Text) throw new Exception($"Nessa as a follower: {s.Key} says '{said[0].Text.String}' in vanilla, '{s.Text}' recorded");
+        var conds = v.Conditions.ToList();
+        for (var k = 0; k < conds.Count; k++)
+            if (conds[k].Data is GetIsVoiceTypeConditionData && (conds[k].Flags.HasFlag(Condition.Flag.OR) || (k > 0 && conds[k - 1].Flags.HasFlag(Condition.Flag.OR))))
+                throw new Exception($"Nessa as a follower: {s.Key} tests a voice type inside an OR group");
+        var frag = v.VirtualMachineAdapter is { } vmad && (vmad.Scripts.Count > 0 || vmad.ScriptFragments != null)
+            ? (actions.TryGetValue(tKey.ID, out var fa) ? fa : throw new Exception($"Nessa as a follower: {s.Key} has a fragment in a topic with no known action"))
+            : null;
+        var onEnd = v.VirtualMachineAdapter?.ScriptFragments?.OnEnd != null;
+        // her own answers in place of vanilla's accept (RA1, RA2) and dismissal (RP)
+        var swap = frag switch { "Fragment_Recruit" => new[] { "RA1", "RA2" }, "Fragment_Dismiss" => new[] { "RP" }, _ => null };
+        foreach (var slot in (swap ?? new string?[] { null }))
+        {
+            var mine = v.Duplicate(NewKey());
+            mine.EditorID = slot == null ? $"AGHallNessaFollower_{s.Info.ID:X6}" : $"AGHallNessaFollower_{slot}";
+            mine.PreviousDialog.Clear();
+            mine.ResponseData.Clear();
+            mine.Responses.Clear();
+            var resp = said[0].DeepCopy(); resp.ResponseNumber = 1;
+            if (slot != null) resp.Text = own.GetProperty(slot).GetString()!;
+            mine.Responses.Add(resp);
+            mine.Conditions.Clear();
+            mine.Conditions.Add(IsNessa());
+            mine.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 1));
+            foreach (var c in conds) if (c.Data is not GetIsVoiceTypeConditionData) mine.Conditions.Add(c.DeepCopy());
+            foreach (var c in mine.Conditions)
+                if (c.Data is GetRelationshipRankConditionData rr && rr.TargetNpc.Link.IsNull) rr.TargetNpc.Link.SetTo(new FormKey(skyrim, 0x14));
+            if (frag != null)
+            {
+                var sf = new ScriptFragments { FileName = "AGHallFollowerTIF" };
+                var piece = new ScriptFragment { ScriptName = "AGHallFollowerTIF", FragmentName = frag };
+                if (onEnd) sf.OnEnd = piece; else sf.OnBegin = piece;
+                mine.VirtualMachineAdapter = new DialogResponsesAdapter
+                {
+                    Scripts = { new ScriptEntry { Name = "AGHallFollowerTIF", Properties = {
+                        new ScriptObjectProperty { Name = "pDialogueFollower", Object = new FormLink<ISkyrimMajorRecordGetter>(dialogueFollower), Flags = ScriptProperty.Flag.Edited },
+                        new ScriptObjectProperty { Name = "DismissedFollowerFaction", Object = new FormLink<ISkyrimMajorRecordGetter>(dismissed), Flags = ScriptProperty.Flag.Edited } } } },
+                    ScriptFragments = sf,
+                };
+            }
+            else mine.VirtualMachineAdapter = null;
+            // two accepts: one at random (the last of the group closes it)
+            if (swap is { Length: > 1 })
+            {
+                mine.Flags ??= new DialogResponseFlags();
+                mine.Flags.Flags |= DialogResponses.Flag.Random;
+                if (slot == swap[^1]) mine.Flags.Flags |= DialogResponses.Flag.RandomEnd;
+            }
+            mt.Responses.Add(mine);
+            infos.Add((mine, v));
+            lines.Add((slot == null ? $"{ness}:follower:{s.Info.ID:X6}" : $"{ness}:steadyq:{slot}", mine.FormKey.ID, resp.Text.String!, mt.EditorID!, slot == null ? s.Key : null));
+        }
+    }
+    foreach (var (mine, v) in infos)
+    {
+        mine.LinkTo.Clear();
+        foreach (var l in v.LinkTo)
+        {
+            if (!myTopics.TryGetValue(l.FormKey, out var to)) throw new Exception($"Nessa as a follower: {mine.EditorID} links to {l.FormKey}, which has no copy");
+            mine.LinkTo.Add(new FormLink<IDialogTopicGetter>(to.FormKey));
+        }
+    }
+    foreach (var (vKey, mb) in myBranches)
+    {
+        var start = cache.Resolve<IDialogBranchGetter>(vKey).StartingTopic.FormKey;
+        if (!myTopics.TryGetValue(start, out var st)) throw new Exception($"Nessa as a follower: branch {mb.EditorID} starts at {start}, which has no copy");
+        mb.StartingTopic.SetTo(st);
+    }
+    foreach (var slot in new[] { "RA1", "RA2", "RP" })
+        if (!lines.Any(l => l.Key == $"{ness}:steadyq:{slot}")) throw new Exception($"Nessa as a follower: no vanilla line of hers for {slot} to take the place of");
+    // her lines on the road (steady_hands.json after.road), after the lines above so their IDs stay. As vanilla's Teldryn
+    // Sero's hireling comments (DLC2HirelingQuestIdles): Idle lines while she follows (a teammate), the player not sneaking,
+    // at most one an hour of game time (a next-allowed time each line's begin sets, AGHallNessaRoadNextGlobal, as
+    // HirelingCommentNextAllowed). A place line by its location's keyword, as his are (any dungeon; a draugr crypt; one in
+    // the Reach by GetInCurrentLoc ReachHoldLocation, as vanilla's hold lines are); the travel lines outdoors, out of towns
+    // and cities. After a fight (CombatToNormal): one fight in three. Back at the hall: one of three, once, as she walks in
+    // with the player (AGHallNessaRoadScript, from the player's location change)
+    var road = sh.GetProperty("after").GetProperty("road");
+    var playerKey = new FormKey(skyrim, 0x14);
+    var hallLocKey = hall.Locations.FirstOrDefault(l => l.EditorID == "AGHall2Location")?.FormKey ?? throw new Exception("Nessa's road lines: the hall plugin has no AGHall2Location");
+    var gNext = new GlobalFloat(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallNessaRoadNextGlobal", Data = 0 };
+    var vIdle = vanilla[0].DialogTopics.First(t => t.Subtype == DialogTopic.SubtypeEnum.Idle);
+    var vAfter = vanilla[0].DialogTopics.First(t => t.Subtype == DialogTopic.SubtypeEnum.CombatToNormal);
+    DialogTopic RoadTopic(IDialogTopicGetter like, string ed)
+    {
+        var t = like.Duplicate(NewKey());
+        t.Responses.Clear(); t.EditorID = ed; t.Quest.SetTo(nQuest); t.Name = null; t.Branch.Clear(); t.Priority = 50;
+        return t;
+    }
+    var tIdle = RoadTopic(vIdle, "AGHallNessaRoadIdle");
+    var tAfter = RoadTopic(vAfter, "AGHallNessaRoadAfterFight");
+    var tHall = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallNessaRoadHall", Priority = 50, Quest = nQuest.ToNullableLink(), Category = DialogTopic.CategoryEnum.Topic,
+        Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    var roadTopics = new[] { tIdle, tAfter, tHall };
+    ConditionFloat Is(ConditionData d, float v, CompareOperator op = CompareOperator.EqualTo) => new() { CompareOperator = op, ComparisonValue = v, Data = d };
+    ConditionData LocHas(string kw) { var d = new LocationHasKeywordConditionData(); d.Keyword.Link.SetTo(Ed<IKeywordGetter>(kw).FormKey); return d; }
+    ConditionData InLoc(string loc) { var d = new GetInCurrentLocConditionData(); d.Location.Link.SetTo(Ed<ILocationGetter>(loc).FormKey); return d; }
+    void RoadLine(DialogTopic t, string slot, IEnumerable<Condition> extra, bool idle)
+    {
+        var text = road.EnumerateObject().Select(g => g.Value.TryGetProperty(slot, out var x) ? x.GetString() : null).First(x => x != null)!;
+        var info = new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallNessaRoad_{slot}", Flags = new DialogResponseFlags { Flags = DialogResponses.Flag.Random } };
+        info.Responses.Add(new DialogResponse { Text = text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        info.Conditions.Add(IsNessa());
+        info.Conditions.Add(GlobalIs(done.FormKey, CompareOperator.EqualTo, 1));
+        info.Conditions.Add(Is(new GetPlayerTeammateConditionData(), 1));
+        if (idle)
+        {
+            var next = new GetGlobalValueConditionData(); next.Global.Link.SetTo(gNext.FormKey);
+            info.Conditions.Add(new ConditionGlobal { CompareOperator = CompareOperator.LessThan, ComparisonValue = new FormLink<IGlobalGetter>(Ed<IGlobalGetter>("GameDaysPassed").FormKey), Data = next });
+            var sneak = new IsSneakingConditionData { RunOnType = Condition.RunOnType.Reference }; sneak.Reference.SetTo(playerKey);
+            info.Conditions.Add(Is(sneak, 0));
+            info.Flags.ResetHours = 0.5f;   // (Teldryn's)
+            info.VirtualMachineAdapter = new DialogResponsesAdapter
+            {
+                Scripts = { new ScriptEntry { Name = "AGHallNessaRoadTIF", Properties = {
+                    new ScriptObjectProperty { Name = "RoadQuest", Object = nQuest.ToLink<ISkyrimMajorRecordGetter>(), Flags = ScriptProperty.Flag.Edited } } } },
+                ScriptFragments = new ScriptFragments { FileName = "AGHallNessaRoadTIF", OnBegin = new ScriptFragment { ScriptName = "AGHallNessaRoadTIF", FragmentName = "Fragment_Said" } },
+            };
+        }
+        info.Conditions.AddRange(extra);
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+        lines.Add(($"{ness}:road:{slot}", info.FormKey.ID, text, t.EditorID!, null));
+    }
+    // the places first (more than one may hold: a Reach crypt is a crypt and a dungeon; each one of a random group)
+    RoadLine(tIdle, "PRC", new Condition[] { Is(LocHas("LocTypeDraugrCrypt"), 1), Is(InLoc("ReachHoldLocation"), 1) }, true);
+    RoadLine(tIdle, "PBF", new Condition[] { Is(LocHas("LocTypeDraugrCrypt"), 1) }, true);
+    foreach (var slot in new[] { "DG1", "DG2", "DG3" })
+        RoadLine(tIdle, slot, new Condition[] { Is(LocHas("LocTypeDungeon"), 1) }, true);
+    foreach (var slot in new[] { "TR1", "TR2", "TR3", "TR4" })
+        RoadLine(tIdle, slot, new Condition[] { Is(new IsInInteriorConditionData(), 0), Is(LocHas("LocTypeCity"), 0), Is(LocHas("LocTypeTown"), 0) }, true);
+    foreach (var slot in new[] { "AF1", "AF2", "AF3" })
+        RoadLine(tAfter, slot, new Condition[] { Is(new GetRandomPercentConditionData(), 33, CompareOperator.LessThan) }, false);
+    foreach (var slot in new[] { "HR", "HR2", "HR3" })
+        RoadLine(tHall, slot, Array.Empty<Condition>(), false);
+    foreach (var t in roadTopics) t.Responses[^1].Flags!.Flags |= DialogResponses.Flag.RandomEnd;
+    // the quest's script and its two aliases: Nessa (for the hall line) and the player (where they go)
+    nQuest.Aliases.Add(new QuestAlias { ID = 0, Name = "Nessa", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.AllowReserved | QuestAlias.Flag.Optional,
+        ForcedReference = new FormLinkNullable<IPlacedGetter>(ClerkRef(ness)) });
+    nQuest.Aliases.Add(new QuestAlias { ID = 1, Name = "Player", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.AllowReserved,
+        ForcedReference = new FormLinkNullable<IPlacedGetter>(playerKey) });
+    nQuest.NextAliasID = 2;
+    ScriptObjectProperty RObj(string name, FormKey k) => new() { Name = name, Object = new FormLink<ISkyrimMajorRecordGetter>(k), Flags = ScriptProperty.Flag.Edited };
+    nQuest.VirtualMachineAdapter = new QuestAdapter
+    {
+        Scripts = { new ScriptEntry { Name = "AGHallNessaRoadScript", Properties = {
+            new ScriptObjectProperty { Name = "NessaAlias", Object = nQuest.ToLink<ISkyrimMajorRecordGetter>(), Alias = 0, Flags = ScriptProperty.Flag.Edited },
+            RObj("DoneGlobal", done.FormKey), RObj("NextAllowed", gNext.FormKey), RObj("GameDaysPassed", Ed<IGlobalGetter>("GameDaysPassed").FormKey),
+            RObj("HallLocation", hallLocKey), RObj("HallTopic", tHall.FormKey) } } },
+        Aliases = { new QuestFragmentAlias { Property = new ScriptObjectProperty { Object = nQuest.ToLink<ISkyrimMajorRecordGetter>(), Alias = 1 },
+            Scripts = { new ScriptEntry { Name = "AGHallNessaRoadPlayer" } } } },
+    };
+    string FileOf(string q, string tp, uint id)
+    {
+        if (q.Length + tp.Length > 25) { q = q[..10]; tp = tp[..Math.Min(tp.Length, 25 - q.Length)]; }
+        return $"{q}_{tp}_{id:X8}_1.fuz".ToLowerInvariant();
+    }
+    CheckTakes(lines.Select(l => (l.Key, l.Id)));
+    if (merge) File.WriteAllText(Path.Combine(npcsDir, "build", "nessa_follower_lines.json"), JsonSerializer.Serialize(lines.Select(l => new { key = l.Key, npc = ness,
+        voice = VoiceOf(ness), info = $"{l.Id:X8}", quest = nQuest.EditorID, topic = l.Topic, text = l.Text, copyOf = l.CopyOf }),
+        new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+    var missing = lines.Count(l => !File.Exists(Path.Combine(npcsDir, "build", "Sound", "Voice", hall.ModKey.FileName, VoiceOf(ness), FileOf(nQuest.EditorID!, l.Topic, l.Id))));
+    if (missing > 0 && Environment.GetEnvironmentVariable("AG_FOLLOWER_VOICES") != "1")
+        Console.WriteLine($"WARNING Nessa as a follower held out of this build: {missing} of {lines.Count} voice files not in build/Sound yet");
+    else
+    {
+        mod.Quests.Add(nQuest);
+        foreach (var b in myBranches.Values) mod.DialogBranches.Add(b);
+        foreach (var t in myTopics.Values) mod.DialogTopics.Add(t);
+        mod.Globals.Add(gNext);
+        foreach (var t in roadTopics) mod.DialogTopics.Add(t);
+    }
+    Console.WriteLine($"Nessa as a follower: {lines.Count} lines in {myTopics.Count + roadTopics.Length} topics, {myBranches.Count} branches");
+    return 0;
+});
+// Visiting adventurers (2.0, tools/hall-private/plans/visiting-adventurers.md, decided 2026-11-20): random adventurers who
+// come in at the front door, read the Guild Board, stop at the counter while a clerk is on shift, eat and sit in the
+// tavern, and walk out again. Made fresh each visit and deleted after, by the DLL (Visitors.cpp), at most four at a time.
+// Their own block, 0x2600-0x267F here (0x9E00-0x9E7F merged, the hall session's grant, 2026-11-20); the DLL finds them by
+// these IDs, so their order is fixed: the two factions, the eight steps' packages, the base.
+InIds(0x2600u, 0x267Fu, "the visiting adventurers", () =>
+{
+    // the way out: the front door's outside half, a persistent ref in Tamriel's persistent cell (the hall's Hall2.cs)
+    var frontDoorOut = hall.Worldspaces.Select(w => w.TopCell).Where(c => c != null).SelectMany(c => c!.Persistent.Concat(c.Temporary))
+        .FirstOrDefault(r => r.EditorID == "AGHall2FrontDoorOut")?.FormKey;
+    // who is a visitor (the DLL adds them at spawn): friendly to the Guild's own faction, not of it, so the hall's owned
+    // beds and goods are not theirs
+    var visitor = new Faction(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallVisitorFaction", Name = "Visiting adventurers", Flags = Faction.FactionFlag.HiddenFromPC };
+    visitor.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(guildFaction.FormKey), Reaction = CombatReaction.Friend });
+    mod.Factions.Add(visitor);
+    // which step of the visit they are on: its rank picks the package (the DLL sets it and re-evaluates their AI), as
+    // skyrim-alife drives its squads by a faction rank
+    var stage = new Faction(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallVisitorStageFaction", Name = "Visiting adventurer: step", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(stage);
+    ConditionFloat AtStep(int rank)
+    {
+        var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(stage.FormKey);
+        return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = rank, Data = d };
+    }
+    // one package per step, any time of day (schedule -1), ahead of the template's default list: 1-3 the Guild Board's
+    // three reading spots, 4 and 5 the counter's customer spots facing the day and the evening clerk, 6 a meal in the
+    // tavern, 7 sitting about there, 8 out through the front door
+    var steps = new List<Package>();
+    Package Step(int rank, string kind, string ed, string where, float? radius = null, bool noSpecial = false)
+    {
+        var known = where == "AGHall2FrontDoorOut" ? frontDoorOut : hallNamed.TryGetValue(where, out var w) ? w : (FormKey?)null;
+        if (known is null)
+        {
+            // a spot the hall has not placed yet: the step walks to the great hall instead, and the build says so
+            Console.WriteLine($"WARNING visitors: {where} is not in the hall plugin yet; step {rank} walks to AGHallSpotGreatHall");
+            kind = "walkto"; known = hallNamed["AGHallSpotGreatHall"]; radius = 300;
+        }
+        var pk = (Package)pkgSrc[kind].Duplicate(NewKey());
+        pk.EditorID = ed;
+        pk.Conditions.Clear(); pk.OwnerQuest.Clear();
+        pk.ScheduleHour = -1; pk.ScheduleMinute = -1; pk.ScheduleDurationInMinutes = 0; pk.ScheduleDayOfWeek = Package.DayOfWeek.Any;
+        if (kind is "lean" or "use")
+            pk.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetSpecificReference { Reference = new FormLink<IPlacedGetter>(known.Value) };
+        else if (kind == "walkto")
+            pk.Data.Values.OfType<PackageDataLocation>().First().Location = new LocationTargetRadius { Target = new LocationTarget { Link = new FormLink<IPlacedGetter>(known.Value) }, Radius = (uint)(radius ?? 64) };
+        else
+            ((PackageDataLocation)pk.Data[0]).Location = new LocationTargetRadius { Target = new LocationTarget { Link = new FormLink<IPlacedGetter>(known.Value) }, Radius = (uint)(radius ?? 450) };
+        if (noSpecial && pk.Data.TryGetValue(31, out var sp) && sp is PackageDataBool spb) spb.Data = false;   // Sandbox: Allow Special Furniture
+        pk.Conditions.Add(AtStep(rank));
+        mod.Packages.Add(pk);
+        steps.Add(pk);
+        return pk;
+    }
+    Step(1, "use", "AGHallVisitorPkgBoard1", "AGHallGuildBoardReadMarker1");
+    Step(2, "use", "AGHallVisitorPkgBoard2", "AGHallGuildBoardReadMarker2");
+    Step(3, "use", "AGHallVisitorPkgBoard3", "AGHallGuildBoardReadMarker3");
+    Step(4, "lean", "AGHallVisitorPkgCounterDay", "AGHallVisitorCounterDayLean");
+    Step(5, "lean", "AGHallVisitorPkgCounterEve", "AGHallVisitorCounterEveLean");
+    Step(6, "eat", "AGHallVisitorPkgEat", "AGHallSpotTavern");
+    Step(7, "leisure", "AGHallVisitorPkgTavern", "AGHallSpotTavern", noSpecial: true);
+    Step(8, "walkto", "AGHallVisitorPkgLeave", "AGHall2FrontDoorOut");
+    // the visitor: vanilla's road adventurer (LvlWEAdventurer: the nine class lists of WEAdventurerSubChar, 31 faces) with
+    // its own name, AI and packages. Not Use Base Data, so the name is this record's "Adventurer", as a generic NPC's base
+    // name, which the Real Names mods read and rename from; not Use AI Data or Use AI Packages, so it keeps these
+    var src = Ed<INpcGetter>("LvlWEAdventurer");
+    var v = src.Duplicate(NewKey());
+    v.EditorID = "AGHallVisitor";
+    v.Name = "Adventurer";
+    v.Configuration.TemplateFlags &= ~(NpcConfiguration.TemplateFlag.BaseData | NpcConfiguration.TemplateFlag.AIData | NpcConfiguration.TemplateFlag.AIPackages);
+    // they fight back and help each other but start nothing; nothing of the hall's is theirs to take (as the staff's)
+    v.AIData.Aggression = Aggression.Unaggressive; v.AIData.Confidence = Confidence.Average;
+    v.AIData.Responsibility = Responsibility.NoCrime; v.AIData.Assistance = Assistance.HelpsAllies;
+    // a crime against a visitor is a crime against the Guild, whose guests they are; a visitor who attacks the player
+    // commits none (vanilla's rule for any attacker)
+    v.CrimeFaction.SetTo(guildFaction.FormKey);
+    v.Packages.Clear();
+    foreach (var p in steps) v.Packages.Add(p.ToLink<IPackageGetter>());
+    mod.Npcs.Add(v);
+    Console.WriteLine($"visitors: AGHallVisitor {v.FormKey.ID:X} from LvlWEAdventurer ({v.Configuration.TemplateFlags}), {steps.Count} steps, factions {visitor.FormKey.ID:X} {stage.FormKey.ID:X}");
+
+    // On the roads (step two of the plan): the DLL (Roads.cpp) makes the same adventurer on a road ahead of the player and
+    // sends him to an inn in the hold, or toward the hall in its own hold. Vanilla's road quests (WERoad06, WERoad07) run
+    // their walkers by alias packages: a Travel to a destination alias, then a sandbox there. This quest is their slots: 0 the
+    // leader, 1-3 the rare party's others, 4 where they are going; the DLL fills them (ForceRefIntoAlias) and clears them.
+    // The step faction's rank picks the package, as at the hall: 9 the leader walks, 10 the others follow him, 11 they have
+    // arrived and stay about the place. After the base, so no ID above moves.
+    var road = new Quest(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallRoadQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 50, NextAliasID = 5 };
+    road.Aliases.Add(new QuestAlias { ID = 0, Name = "Leader", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional });
+    for (uint i = 1; i <= 3; i++) road.Aliases.Add(new QuestAlias { ID = i, Name = $"Companion{i}", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional });
+    road.Aliases.Add(new QuestAlias { ID = 4, Name = "Destination", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    mod.Quests.Add(road);
+    Package Road(IPackageGetter src, string ed, int rank)
+    {
+        var pk = (Package)src.Duplicate(NewKey());
+        pk.EditorID = ed; pk.Conditions.Clear(); pk.OwnerQuest.SetTo(road.FormKey); pk.VirtualMachineAdapter = null;
+        pk.ScheduleHour = -1; pk.ScheduleMinute = -1; pk.ScheduleDurationInMinutes = 0; pk.ScheduleDayOfWeek = Package.DayOfWeek.Any;
+        pk.Flags &= ~Package.Flag.WeaponDrawn;
+        pk.Conditions.Add(AtStep(rank));
+        mod.Packages.Add(pk);
+        return pk;
+    }
+    // 9: walk to the destination alias (the visitors' way out: a Bards College student's Travel, no flags)
+    var walk = Road(pkgSrc["walkto"], "AGHallRoadPkgTravel", 9);
+    walk.Data.Values.OfType<PackageDataLocation>().First().Location = new LocationTargetRadius
+    { Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = 4 }, Radius = 256 };
+    // 10: the others follow the leader (alias 0), as MS11's guard follows Jorleif, weapon away
+    var follow = Road(Ed<IPackageGetter>("MS11GuardFollowJorleif"), "AGHallRoadPkgFollow", 10);
+    follow.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetAlias { Alias = 0 };
+    // 11: arrived: about the place, sitting, eating and drinking (the residents' leisure, no special furniture)
+    var stay = Road(pkgSrc["leisure"], "AGHallRoadPkgStay", 11);
+    ((PackageDataLocation)stay.Data[0]).Location = new LocationTargetRadius
+    { Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = 4 }, Radius = 600 };
+    if (stay.Data.TryGetValue(31, out var sp31) && sp31 is PackageDataBool sp31b) sp31b.Data = false;
+    road.Aliases.First(a => a.ID == 0).PackageData.AddRange(new[] { walk.ToLink<IPackageGetter>(), stay.ToLink<IPackageGetter>() });
+    foreach (var a in road.Aliases.Where(a => a.ID is >= 1 and <= 3)) a.PackageData.AddRange(new[] { follow.ToLink<IPackageGetter>(), stay.ToLink<IPackageGetter>() });
+    Console.WriteLine($"road adventurers: {road.EditorID} {road.FormKey.ID:X}, packages {walk.FormKey.ID:X} {follow.FormKey.ID:X} {stay.FormKey.ID:X}");
+    return 0;
+});
+
 // The header's next ID is past every record the plugin holds: sections in fixed blocks (InIds: the about questions at
 // merged 0x9000, the trials at 0x9800) reset `next` behind them, so `next` alone left it at 0x8FE7, inside those blocks,
 // where xEdit or the CK would hand out colliding IDs (AG Detail Work, 2026-11-05).
@@ -4205,6 +5256,9 @@ foreach (var (lqData, qed, info) in lateQuests)
     if (q != null) lqData.Quest.Link.SetTo(q.FormKey);
     else { info.Conditions.RemoveAll(c => c.Data == lqData); Console.WriteLine($"whileOpen: {qed} is not in this build; {info.EditorID} shows without it"); }
 }
+// until's globals, now that every global is built; a missing one is an error (the choice would never go)
+foreach (var (lgData, ged, info) in lateGlobals)
+    lgData.Global.Link.SetTo((mod.Globals.FirstOrDefault(x => x.EditorID == ged) ?? throw new Exception($"until: no global {ged} for {info.EditorID}")).FormKey);
 // Marius's idles while he watches practice (marius_training.json "watch"): said to himself at his post (within "near" of
 // AGHallTrainWatchMarker), and only while a trainee of that pool is at it: melee while one of the "train" packages runs
 // (the dummies), archery while one of the "archery" packages runs (the targets). Checking the trainee's package, not the
@@ -4306,6 +5360,43 @@ InIds(0x2240u, 0x2280u, "Marius's practice idles", () =>
 });
 
 mod.WriteToBinary(outPath, new BinaryWriteParameters { ModKey = ModKeyOption.CorrectToPath, MastersListContent = MastersListContentOption.Iterate, MastersListOrdering = new MastersListOrderingByLoadOrder(loadOrder) });
+// Mutagen writes a message's INAM (its unused icon) with no data; vanilla's is 4 zero bytes on every MESG, and Wrye Bash fails to
+// read a message without them. Set to vanilla's in the written plugin: each MESG record's empty INAM given its 4 zero bytes,
+// the record's and the MESG group's sizes grown to match
+Console.WriteLine($"message icons: {FixMessageIcons(outPath)} empty INAM given vanilla's 4 zero bytes");
+static int FixMessageIcons(string path)
+{
+    var b = File.ReadAllBytes(path); var o = new List<byte>(b.Length + 256); int p = 0, n = 0;
+    uint U32(int at) => BitConverter.ToUInt32(b, at);
+    while (p < b.Length)
+    {
+        var type = System.Text.Encoding.ASCII.GetString(b, p, 4);
+        if (type != "GRUP") { int len = 24 + (int)U32(p + 4); o.AddRange(new ArraySegment<byte>(b, p, len)); p += len; continue; }
+        int gsz = (int)U32(p + 4);
+        if (System.Text.Encoding.ASCII.GetString(b, p + 8, 4) != "MESG" || U32(p + 12) != 0) { o.AddRange(new ArraySegment<byte>(b, p, gsz)); p += gsz; continue; }
+        var g = new List<byte>(gsz + 64); int r = p + 24, end = p + gsz;
+        while (r < end)
+        {
+            int dsz = (int)U32(r + 4); uint flags = U32(r + 8);
+            if (System.Text.Encoding.ASCII.GetString(b, r, 4) != "MESG" || (flags & 0x40000) != 0) { g.AddRange(new ArraySegment<byte>(b, r, 24 + dsz)); r += 24 + dsz; continue; }
+            var d = new List<byte>(dsz + 4); int s = r + 24;
+            while (s < r + 24 + dsz)
+            {
+                var st = System.Text.Encoding.ASCII.GetString(b, s, 4); int ssz = BitConverter.ToUInt16(b, s + 4);
+                if (st == "XXXX") throw new Exception("FixMessageIcons: an oversized subrecord in a MESG");
+                if (st == "INAM" && ssz == 0) { d.AddRange(new byte[] { (byte)'I', (byte)'N', (byte)'A', (byte)'M', 4, 0, 0, 0, 0, 0 }); n++; }
+                else d.AddRange(new ArraySegment<byte>(b, s, 6 + ssz));
+                s += 6 + ssz;
+            }
+            var hdr = new byte[24]; Array.Copy(b, r, hdr, 0, 24); BitConverter.GetBytes((uint)d.Count).CopyTo(hdr, 4);
+            g.AddRange(hdr); g.AddRange(d); r += 24 + dsz;
+        }
+        var gh = new byte[24]; Array.Copy(b, p, gh, 0, 24); BitConverter.GetBytes((uint)(24 + g.Count)).CopyTo(gh, 4);
+        o.AddRange(gh); o.AddRange(g); p += gsz;
+    }
+    if (n > 0) File.WriteAllBytes(path, o.ToArray());
+    return n;
+}
 // Start-game-enabled quests that own dialogue must be listed in SEQ/<plugin>.seq or their topics can fail to appear
 // (AG's EspGen, the same format: uint32 FormIDs as stored in the plugin, the top byte the plugin's own index = its
 // master count). Written to npcs/build/SEQ; merge_npcs.sh puts it beside the hall's plugin.

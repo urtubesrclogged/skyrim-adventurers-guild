@@ -12,8 +12,9 @@
 #include <tuple>
 #include <vector>
 
-// Guild Wares (1.6.0): a gear piece bought at the counter and enchanted on the spot (wares.json). The piece comes from
-// vanilla's leveled lists at the player's level; its enchantment is made at run time the way the enchanting table makes
+// Guild Wares (1.6.0): a gear piece bought at the counter and enchanted on the spot (wares.json). Weapons and armor come
+// from the gear pool (2.0: the load order's ordinary gear by material, weighed by the player's exact level), jewelry from
+// vanilla's leveled list at the player's level; its enchantment is made at run time the way the enchanting table makes
 // one (BGSCreatedObjectManager + InventoryChanges::EnchantObject), from vanilla's base enchantments at a strength set by
 // the tier: Guild (weak), Blessed (strong), Cursed (twice the strongest vanilla, plus a curse), Heroic (two effects).
 // A worn Cursed Item carries its curse inside its enchantment; a cursed weapon's owner gets the curse as an ability
@@ -27,14 +28,15 @@ namespace AG::Wares
 	nlohmann::json Saved();
 	void           Restore(const nlohmann::json& a_j);  // an empty object on a new game or revert; never throws
 
-	// What the counter offers: the tiers with a rank (Heroic has none until Hero status exists), in order, with the
-	// player's text translated.
+	// What the counter offers: the tiers with a rank (a tier with rank -1 is not offered), in order, with the player's
+	// text translated. A "hero" tier (Heroic) is offered to Hero of the Guild only (Guild::IsHero).
 	struct Offer
 	{
 		int         tier{ 0 };
 		std::string id;          // "cursed"
 		std::string name, desc;  // "Cursed Box", what is in it
 		int         rank{ 0 }, merit{ 0 }, reputation{ 0 }, gold{ 0 };
+		bool        hero{ false };  // for Hero of the Guild only (the first one bought is free: Guild::HeroBoxFree)
 	};
 	std::vector<Offer> Offers();
 	// The strongbox's sounds for a tier (wares.json "sounds"): (ms from the start of the notice, sound record FormID, dB
@@ -58,4 +60,5 @@ namespace AG::Wares
 
 	void        SyncCurses();  // equipped cursed weapons -> curse abilities (main thread)
 	std::string DebugDump();   // families, their vanilla ranges, the cursed weapons known
+	std::string DebugRoll(int a_count);  // rolls a_count Guild boxes without making them: how materials, slots and enchantments spread
 }

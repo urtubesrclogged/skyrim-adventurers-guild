@@ -7,7 +7,7 @@
 <!--
   Adventurers Guild toast: a parchment notice that unrolls beneath the carved guild emblem (registration,
   promotion, missive turn-ins). Non-interactive, plays over live gameplay. Same visual language as
-  the guild counter (tex/ is shared). Entry point: window.rkFlourish({title, subtitle}); a Guild Ware bought: window.agLootBox (below).
+  the guild counter (tex/ is shared). Entry point: window.rkFlourish({title, subtitle, seal, lines}); a Guild Ware bought: window.agLootBox (below).
   Timeline: 0.3s fade-in (0.5s unroll), hold d.hold seconds (MCM "Notice duration", default 5), 0.5s fade-out.
   PrismaToast.cpp hides the view shortly after.
 -->
@@ -24,9 +24,17 @@
          background: linear-gradient(#6a5436, #3b2d1c); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6); }
   .rod.top { top: -10px; } .rod.bottom { bottom: -10px; }
   .seal { position: absolute; left: 36px; top: 50%; height: 118px; width: 100px; object-fit: contain; margin-top: -59px; }
+  /* the SS badge (Hero of the Guild) carries a baked glow, 28 px round a badge the other ranks' size (568 for 512): its box
+     568/512 larger about the same centre, so the badge itself is drawn as large as any rank's (the stamp animation owns transform) */
+  .seal.ss { left: 30.53px; width: 110.94px; height: 130.91px; margin-top: -65.45px; }
   #title { font-size: 34px; font-variant: small-caps; letter-spacing: 0.08em; line-height: 1.1; color: #3a2616; }
   #sub { font-size: 20px; font-style: italic; color: #49351d; margin-top: 8px; }
   .rule { height: 1px; background: rgba(80, 60, 30, 0.4); margin-top: 10px; }
+  /* details under the subtitle (a dungeon's foes, with Appraisal II): upright, not italic, in the title's ink, at the
+     subtitle's size - read in a headset */
+  #lines .rule { margin-top: 8px; background: rgba(80, 60, 30, 0.25); }
+  #lines .detail { font-size: 20px; color: #3a2616; margin-top: 6px; line-height: 1.25; }
+  #lines .rule + .detail { margin-top: 8px; }
 
   #notice.play .scroll { animation: unroll 0.55s cubic-bezier(.2, .8, .2, 1) both; }
   #notice.play .seal { animation: stamp 0.45s cubic-bezier(.3, 1.6, .5, 1) 0.4s both; }
@@ -127,6 +135,7 @@
     <div id="title"></div>
     <div class="rule"></div>
     <div id="sub"></div>
+    <div id="lines"></div>
     <div class="rod bottom"></div>
   </div>
 </div>
@@ -164,8 +173,22 @@ window.rkFlourish = (json) => {
   n.style.zoom = scale > 0 && scale !== 1 ? scale : "";
   document.getElementById("title").textContent = d.title || "";
   document.getElementById("sub").textContent = d.subtitle || "";
+  const lines = document.getElementById("lines");   // details under the subtitle: a dungeon's foes (Appraisal II)
+  while (lines.firstChild) lines.removeChild(lines.firstChild);
+  if (Array.isArray(d.lines) && d.lines.length) {
+    const rule = document.createElement("div");
+    rule.className = "rule";
+    lines.appendChild(rule);
+    for (const text of d.lines) {
+      const line = document.createElement("div");
+      line.className = "detail";
+      line.textContent = text;
+      lines.appendChild(line);
+    }
+  }
   const seal = document.querySelector("#notice .seal");
   seal.src = d.seal || "tex/emblem.png";   // a rank plaque (dungeon threat, promotion) or the guild emblem
+  seal.classList.toggle("ss", /rank_SS\.png$/.test(d.seal || ""));   // the Hero's badge, drawn larger for its glow
   n.classList.remove("play");
   void n.offsetWidth;  // restart the animation
   n.classList.add("play");

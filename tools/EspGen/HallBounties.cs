@@ -3,8 +3,8 @@ using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Skyrim;
 
-// The Guild Hall's "A new bounty?" (2.0): the hall hands out a Jarl's bounty for a hold that has none, the target unseen
-// until the letter is read, as the game's own "I'm looking for work". The game's four bounty quests (BQ01 bandit leader, BQ02 Forsworn, BQ03 giant, BQ04 dragon)
+// A requested bounty (2.0): a counter asks a hold's Jarl for a bounty when the hold has none (the hall any hold's, an inn
+// its own hold's), the target unseen until the letter is read, as the game's own "I'm looking for work". The game's four bounty quests (BQ01 bandit leader, BQ02 Forsworn, BQ03 giant, BQ04 dragon)
 // cannot be started for a chosen hold: they take their town from the player's change of location, which no script can
 // send. So these are copies of them, started the way the game starts a quest for a place of its choosing: a Script Event
 // (Keyword.SendStoryEventAndWait, the town as its location) and a Story Manager node of ours that lists the four.
@@ -50,7 +50,10 @@ static class HallBounties
             // first among its siblings, as the DLCs' own nodes there: it answers only our keyword, so order is no matter
             PreviousSibling = new FormLinkNullable<IAStoryManagerNodeGetter>(FormKey.Null),
             Flags = AStoryManagerNode.Flag.Random,
-            QuestFlags = StoryManagerQuestNode.QuestFlag.DoAllBeforeRepeating,
+            // not the game's "Do all before repeating": its memory of which kinds have run is the node's, not the hold's, so
+            // after a bandit and a giant bounty a hold with no Forsworn would start nothing until a Forsworn and a dragon
+            // bounty had run elsewhere. A request is for one hold; each kind runs once at a time either way.
+            QuestFlags = 0,
             MaxConcurrentQuests = 0,
         };
         node.Conditions.Add(new ConditionFloat

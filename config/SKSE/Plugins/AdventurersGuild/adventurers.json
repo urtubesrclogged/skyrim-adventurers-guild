@@ -1,5 +1,5 @@
 {
-	"_comment": "Who holds a GUILD rank. Everyone else you fight shows a THREAT rank instead. Editor IDs are resolved by tools/EspGen against the vanilla masters (a typo fails the build) into adventurers.resolved.json. Order of checks: player -> already recruited -> current teammate (joins on the spot) -> joinOnRecruit exception (no guild rank until recruited) -> members -> chance groups -> none.",
+	"_comment": "Who holds a GUILD rank. Everyone else you fight shows a THREAT rank instead. Editor IDs are resolved by tools/EspGen against the vanilla masters (a typo fails the build) into adventurers.resolved.json. Order of checks: player -> already recruited -> a quest companion while their quest runs (questCompanions: their being a teammate does not count) -> current teammate (joins on the spot) -> joinOnRecruit exception (no guild rank until recruited) -> members -> chance groups -> none.",
 
 	"_members": "Guild members from the start: anyone who can be a follower or hired. Custom followers usually add PotentialFollowerFaction; ones that don't are caught when they first become your teammate.",
 	"members": { "factions": ["PotentialFollowerFaction", "PotentialHireling", "CurrentHireling", "CurrentFollowerFaction"] },
@@ -86,7 +86,7 @@
 		}
 	],
 
-	"_notes": "Lines for an NPC's SkyrimNet bio that do not depend on their being a named member (above): someone who dreams of joining, the one who keeps a counter after an innkeeper's death, the one who has to say a town's counter has closed. whenDead = the line applies only once that NPC is dead. Editor IDs, resolved by tools/EspGen.",
+	"_notes": "Lines for an NPC's SkyrimNet bio that do not depend on their being a named member (above): someone who dreams of joining, the one who keeps a counter after an innkeeper's death, the one who has to say a town's counter has closed. whenDead = the line applies only once that NPC is dead; whenFaction / unlessFaction (\"Plugin.esp|0x123456\") = only while the NPC is, or is not, in that faction. Editor IDs, resolved by tools/EspGen.",
 	"notes": [
 		{ "npcs": ["Erik"], "note": "Not an adventurer yet, though he talks of little else: a Rorikstead farmhand who dreams of registering with the Adventurers Guild, has practised signing his name for its ledger, and is in awe of anyone who carries a guild card. His father needs him on the farm and he has no armor." },
 		{ "npcs": ["HirelingErikTheSlayer"], "note": "Erik the Slayer, as he now calls himself: a farm boy turned adventurer, newly armored and eager to prove it. Guild ranks, guild cards and adventuring parties thrill him, and he registers with the Adventurers Guild the first chance the road gives him." },
@@ -105,7 +105,7 @@
 		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x008038"], "note": "The Guild Hall tavern's server: she does not join adventuring parties or go out on the road with adventurers." },
 		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x008036"], "note": "The Guild Hall's old cook, long past the road: she does not join adventuring parties or travel with anyone." },
 		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x008000"], "note": "The Guild Hall's day clerk: her place is behind the counter, and she does not join adventuring parties or go out with adventurers." },
-		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x00800E"], "note": "The Guild Hall's evening clerk, never yet registered herself: she is not ready to go out with a party, and for now turns down any offer to join one." },
+		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x00800E"], "unlessFaction": "AdventurersGuild - Guild Hall.esp|0x009AC1", "note": "The Guild Hall's evening clerk, never yet registered herself: she is not ready to go out with a party, and for now turns down any offer to join one." },
 		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x008032"], "note": "The Guild Hall's assistant to the Guild Master, who keeps its books and letters: she does not join adventuring parties or travel with adventurers. She welcomes each new member to the hall once and shows them around; the bunk just inside the attic door, by the window, and its chest belong to the player." }
 	],
 
@@ -118,6 +118,32 @@
 		"notNames": ["Ghost", "Fallen", "Dead", "Spirit"],
 		"not": { "factions": ["BanditFaction"] }
 	},
+
+	"_questCompanions": "People a quest brings along as the player's teammate for that quest only (Erandur in Waking Nightmare, a Companion on a radiant job, Nessa on her own quest). While the quest runs and they fill the alias, being a teammate does not make them an adventurer, whatever MCM > Guild Hall says about registering followers, and a counter will not register them by hand. A SkyrimNet or CHIM NPC can still be talked into joining. quest: an editor ID (or \"Plugin.esp|0x123456\" for a plugin that cannot be a master here); aliases: the alias names, checked against the quest at build time. The vanilla list is every quest whose scripts make a story companion a teammate (SetPlayerTeammate), surveyed 2026-11-18; real followers, pets, summons and charmed creatures are not here.",
+	"questCompanions": [
+		{ "quest": "C01", "aliases": ["Observer"] },
+		{ "quest": "C03", "aliases": ["Aela"] },
+		{ "quest": "C05", "aliases": ["Vilkas"] },
+		{ "quest": "CR12", "aliases": ["QuestGiver"] },
+		{ "quest": "CR13", "aliases": ["Questgiver"] },
+		{ "quest": "CR14", "aliases": ["Questgiver"] },
+		{ "quest": "DA11", "aliases": ["Glooredhel", "BrotherVerulus"] },
+		{ "quest": "DA16", "aliases": ["ErandurAlias"] },
+		{ "quest": "dunHillgrundsTombQST", "aliases": ["Golldir"] },
+		{ "quest": "MQ202", "aliases": ["Esbern"] },
+		{ "quest": "TG05", "aliases": ["TG05MercerAlias"] },
+		{ "quest": "TG08B", "aliases": ["KarliahAlias", "BrynjolfAlias"] },
+		{ "quest": "T01", "aliases": ["Enmon"] },
+		{ "quest": "T03", "aliases": ["Maurice"] },
+		{ "quest": "DLC1LD", "aliases": ["Katria"] },
+		{ "quest": "DLC1VQ04", "aliases": ["DLC1VQ04RNPC"] },
+		{ "quest": "DLC1VQ05", "aliases": ["DLC1VQ05RNPCAlias"] },
+		{ "quest": "DLC1VQ07", "aliases": ["DLC1VQ07RNPCAlias"] },
+		{ "quest": "DLC1VQ08", "aliases": ["DLC1VQ08RNPCAlias"] },
+		{ "quest": "DLC2MQ02", "aliases": ["Frea"] },
+		{ "quest": "DLC2SV01", "aliases": ["Tharstan"] },
+		{ "_who": "Nessa on her own quest, Steady Hands (the Guild Hall)", "quest": "AdventurersGuild - Guild Hall.esp|0x009AC0", "aliases": ["Nessa"] }
+	],
 
 	"_joinOnRecruit": "Followers whose story makes guild membership unlikely until they travel with you. They register when first recruited.",
 	"joinOnRecruit": {

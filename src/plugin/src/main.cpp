@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "Faces.h"
+#include "Console.h"
 #include "ControlsGuard.h"
 #include "Adventurers.h"
 #include "BountyWatch.h"
@@ -34,6 +35,8 @@
 #include "ChimData.h"
 #include "UiHost.h"
 #include "Wares.h"
+#include "Visitors.h"
+#include "Roads.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -85,6 +88,8 @@ namespace
 		AG::SkyrimNetData::OnGameLoaded();  // SkyrimNet reads this save's Guild record from now on
 		AG::ChimData::OnGameLoaded();       // ... and CHIM's server is sent it
 		AG::Wares::OnGameLoaded();
+		AG::Visitors::OnGameLoaded();  // visitors and road adventurers a save left behind: taken up again, or taken away
+		AG::Roads::OnGameLoaded();
 		AG::GuildHall::SwitchVanillaLights();  // every load, so a save follows Light Limit Fix being added or removed
 		// Taking a posted job down cannot be undone, and here it would be done on what the save said a moment ago.
 		// Only a save read whole is believed; otherwise it waits until the player walks up to a board.
@@ -148,7 +153,7 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPostPostLoad:
 			Hall::GrassInstall();  // every SKSE plugin loaded: off when No Grass In Objects is one of them
-			AG::Faces::ApplyTint();  // every SKSE plugin loaded, no game plugin read yet: the hall's faces keep their skin tint
+			AG::Faces::LogTint();  // every SKSE plugin loaded: whether the tint sites still hold the patch
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
 			AG::Diag::LogEnvironment();
@@ -169,6 +174,7 @@ namespace
 			AG::GuildHall::TuneLighting();
 			AG::GuildHall::ApplyLux();     // the hall's cells on Lux's house lighting when Lux is loaded
 			AG::GuildHall::ApplyHelios();  // the hall's windowed cells follow the sky when Helios is loaded
+			AG::GuildHall::BasementAcoustics();  // the basement hears no weather mod's rain; its reverb follows vanilla's stone cellar
 			AG::GuildHall::VanillaLighting();  // without Light Limit Fix: fewer lights, more ambient (after Lux's template)
 			AG::GuildHall::JoinVoiceLists();  // the hall folk's own voices on vanilla's follower and marriage voice lists
 			AG::GuildBoard::Install();  // the Guild Hall's board (2.0): its page, opened by activating it
@@ -187,6 +193,7 @@ namespace
 			AG::SkyrimNetData::Install();
 			AG::Faces::OnDataLoaded();  // High Poly Head's heads on the Guild Hall's people, when it is loaded
 			AG::ChimData::Install();  // CHIM, when installed: the Guild's state to its server, the ledger's news to its NPCs
+			AG::Console::Install();   // the console command "ag" (after Loc: its help text is translated)
 			if (auto* ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(StartSink::Get());  // coc at the main menu
 			SKSE::log::info("Data loaded; sinks registered");
 			break;
@@ -224,7 +231,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	AG::LoadConfig();
 	SKSE::AllocTrampoline(4096 + 256);  // one for the whole plugin: the name hook's call sites (4096 of it), ChoiceSwap's two, the hall's grass fix's three
 	AG::Names::Install();
-	AG::Faces::InstallTint();  // logs the tint sites' bytes; ApplyTint patches them once every SKSE plugin has loaded
+	AG::Faces::InstallTint();  // the tint fix, here as Face Discoloration Fix patches inside its own load
 	AG::Guild::SetupSerialization();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 	SKSE::GetPapyrusInterface()->Register(AG::RegisterPapyrus);

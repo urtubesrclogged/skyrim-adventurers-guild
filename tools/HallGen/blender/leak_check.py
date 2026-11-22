@@ -18,7 +18,7 @@ import sys, json, math, collections
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 args = sys.argv[sys.argv.index("--") + 1:]; opt = {}
-for k in ("--seed", "--rays", "--eye-grid", "--top", "--json"):
+for k in ("--seed", "--rays", "--eye-grid", "--top", "--json", "--kit"):
     if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
 NR, TOP = int(opt.get("--rays", 384)), int(opt.get("--top", 25))
 G = 12.0; EG = max(1, int(round(float(opt.get("--eye-grid", 24)) / G)))      # the walk's grid, the eyes' (in walk cells)
@@ -32,6 +32,42 @@ for key, sh in d["shapes"].items():
     o = len(V); V += [Vector(v) for v in sh["v"]]
     for f in sh["f"]:
         if len(f) >= 3: P.append([o + i for i in f]); K.append(key)
+# (2026-11-18) --kit <root>: the part's vanilla dungeon kit pieces (the barrow's big-hall stair, hall and end) are walls and
+# floors the eye meets, though they are pieces, not the part: their meshes, read with PyNifly from <root>, join the ray scene
+if "--kit" in opt:
+    import os, re, bpy, addon_utils, mathutils
+    addon_utils.enable("io_scene_nifly", default_set=True, persistent=True)
+    KIT_ = re.compile(r"(?i)^meshes[\\/]dungeons[\\/]nordic[\\/](bghalls|bgrooms|smrooms|smhalls|temple)[\\/]")
+    # (and the barrow's load door, whose leaf fills the doorway the kit leaves open; the portcullis gate stays out: the walk
+    # passes it raised. 2026-11-19: and the front and back doors, vanilla's Whiterun dragon door, real load doors in a real
+    # doorway as vanilla's are: their leaves and the black card behind them fill it)
+    DOOR_ = re.compile(r"(?i)^meshes[\\/](dungeons[\\/]nordic[\\/]doors[\\/]animated[\\/]mediumdoor[\\/]|architecture[\\/]whiterun[\\/]wrdragondoor01\.nif$)")
+    nkit_ = 0
+    for pc_ in d.get("pieces", []):
+        if not (KIT_.match(pc_["model"]) or DOOR_.match(pc_["model"])): continue
+        before_ = set(bpy.data.objects)
+        for ob_ in bpy.context.selected_objects: ob_.select_set(False)
+        bpy.context.view_layer.objects.active = None   # (PyNifly imports into an active mesh as a shape key when it can)
+        bpy.ops.import_scene.pynifly(filepath=os.path.join(opt["--kit"], *re.split(r"[\\/]", pc_["model"])))
+        M_ = mathutils.Matrix.Translation(pc_["pos"]) @ mathutils.Matrix.Rotation(-math.radians(pc_.get("yaw", 0)), 4, "Z") @ mathutils.Matrix.Scale(pc_.get("scale", 1.0), 4)
+        new_ = set(bpy.data.objects) - before_
+        ri_ = next((ob_.matrix_world.inverted() for ob_ in new_ if ob_.name.endswith(":ROOT")), mathutils.Matrix.Identity(4))   # (the importer
+        # applies the NIF root's transform; the game puts the reference's own there: render_cell.py's correction)
+        for ob_ in new_:
+            if ob_.type != "MESH" or "bhk" in ob_.name.lower() or "multibound" in ob_.name.lower(): continue
+            # (a shape with an alpha property is the kit's overlay cards, roots and growth laid over its stone: alpha-tested, so it
+            # hides nothing whole, and from behind it is simply not drawn; 771 of 782 faces "seen from behind" were these)
+            if ob_.active_material is not None and "NiAlphaProperty_flags" in ob_.active_material.keys(): continue
+            W_ = M_ @ ri_ @ ob_.matrix_world; o_ = len(V)
+            V += [W_ @ v_.co for v_ in ob_.data.vertices]
+            for f_ in ob_.data.polygons:
+                P.append([o_ + i_ for i_ in f_.vertices]); K.append("kit:" + os.path.basename(pc_["model"]) + ":" + ob_.name.rsplit(":", 1)[-1])
+                # (the kit's own collision stops the player in game, so its faces stop the walk: a fan of triangles into the
+                # part's collision)
+                for j_ in range(1, len(f_.vertices) - 1):
+                    d["coll"].append([tuple(V[o_ + f_.vertices[k_]]) for k_ in (0, j_, j_ + 1)])
+        nkit_ += 1
+    print(f"LEAK: {nkit_} dungeon kit pieces in the ray scene")
 vis = BVHTree.FromPolygons(V, P)
 CV = [Vector(p) for t in d["coll"] for p in t]
 col = BVHTree.FromPolygons(CV, [[3 * i, 3 * i + 1, 3 * i + 2] for i in range(len(d["coll"]))])
