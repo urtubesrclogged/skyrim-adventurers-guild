@@ -1,7 +1,7 @@
 # Translating the Adventurers Guild
 
-Everything the player reads can be translated without touching code. A translation is a small patch mod with up to
-three parts, all optional:
+Everything the player reads can be translated without touching code or the plugins. A translation is a small patch mod
+with up to three parts, all optional:
 
 ## 1. The interface text: one file
 
@@ -18,13 +18,23 @@ counter messages, Intel descriptions, rank labels), the guild counter window and
 Lines you leave out simply stay English, so a partial translation works. The game picks the file for its language
 automatically; MCM Helper reads the same file for the mod's menu.
 
-## 2. Dialogue, notes, quest and spell names: the plugin
+## 2. Dialogue, notes, quest and spell names: the Strings files
 
 Innkeeper and world dialogue, topic choices, the Guild Missive notes, the registration missive, Appraisal and training
-names live in `AdventurersGuild.esp`. Translate it with **xTranslator** as usual. The plugin is a light plugin (ESL-flagged) and not
-localized (strings are embedded), which xTranslator handles directly. Dynamic String Distributor works as well: ship a
-`SKSE/Plugins/DynamicStringDistributor/AdventurersGuild.esp/<name>.json` and the plugin file itself stays untouched. Its records keep fixed FormIDs between versions,
-so a saved xTranslator dictionary re-applies to updates.
+names are the text of `AdventurersGuild.esp`. Since 2.0 the plugin is **localized**, like `Skyrim.esm`: its text is not in
+the plugin but in its Strings files, three per language:
+`Strings/AdventurersGuild_<Language>.STRINGS`, `.DLSTRINGS` and `.ILSTRINGS`. The mod ships the English set and a copy of
+it for each language the game ships in, so a game in any language shows the text.
+
+1. Open `AdventurersGuild.esp` in **xTranslator** (it reads the Strings files beside the plugin), translate, and save the
+   Strings files for your game's language (`sLanguage`; a game run in English uses the `_English` files).
+2. Ship **only the Strings files**, never a copy of the plugin. A plugin copy made for one version replaces every record
+   of the next one and takes back whatever came since. Your Strings files replace ours for your language and nothing else.
+3. Each string keeps its ID from one version to the next (the ID is made from the record's FormID and the field), so a
+   translation made for an older version still fits every line that is still there; a line added since shows blank
+   until you update. A saved xTranslator dictionary re-applies to updates.
+
+Dynamic String Distributor works as well: ship a `SKSE/Plugins/DynamicStringDistributor/AdventurersGuild.esp/<name>.json`.
 
 ## 3. Voices (optional)
 
@@ -134,8 +144,11 @@ have:
   `$AG_UI_GBoardRowRankHold` (a bounty's line: `{0}` = the rank, `{1}` = the hold). And `$AG_Hud_BoardNoPrisma`, the
   message shown when PrismaUI is missing.
 
-The Guild Hall has a plugin of its own, `AdventurersGuild - Guild Hall.esp` (a full plugin, not localized): translate it
-with xTranslator like `AdventurersGuild.esp`. Its text: the hall's people (the twelve NPCs' names, and Old Henriette's
+The Guild Hall has a plugin of its own, `AdventurersGuild - Guild Hall.esp` (a full plugin, localized like the main
+one): translate its Strings files, `Strings/AdventurersGuild - Guild Hall_<Language>.*`, with xTranslator the same way, and
+ship only those. The Riverwood and Solitude halls share the plugin's name: their `.DLSTRINGS` and `.ILSTRINGS` are the
+same, and their `.STRINGS` differ in two names, so a translation ships a `.STRINGS` for each hall (made from each hall's
+plugin) beside the shared two. Its text: the hall's people (the twelve NPCs' names, and Old Henriette's
 short name Henriette), its cells' names, and the clerks' dialogue (topic `AGHallClerkTopicBusiness`, the player's `I
 have guild business.` and the two clerks' replies). Their voice files are
 `Sound/Voice/AdventurersGuild - Guild Hall.esp/<VoiceType>/<name>.fuz`, named from the plugin's fixed FormIDs like the

@@ -257,6 +257,24 @@ if not CROSS:
     for f in range(len(O["feet"])):
         if not any(f_ == f for _, f_ in joined): FAILS.append(f"foot {f} joined both ways to no door")
     print(f"(nav_cross false: each door joined to a foot of its own, each foot to a door: {sorted(joined)})")
+# (2026-11-25) no navmesh with nothing of its own under the hall may be changed: the DLL swaps a changed navmesh whole for a copy of
+# ours, taken once at the hall's cell load (the grand stair's gate pier re-cut three ground triangles on Riverwood's border, and all of
+# 001098B5, Riverwood's west half, went on a copy; followers were reported stuck there). A cut triangle lets go of the link across;
+# a re-cut one keeps it only where the part holding that edge can take the triangle's index with the edge in its place: the first
+# cell-border edge a part holds (outdoor.cpp's carve). Every other border link of a re-cut triangle is re-pointed.
+under = {mid for mid, _ in cut} | {mid for mid, _ in parts}
+for key in sorted(cut | set(parts)):
+    tri_ = M[key[0]]["tris"][key[1]]
+    first = None
+    for k in range(3):
+        if not tri_[6] & (1 << k): continue
+        n = gneigh(*key, k)
+        held = key not in cut and holder_of(key, k) is not None
+        if first is None and held: first = k; continue
+        if n and n[0] not in under:
+            why = "cut" if key in cut else "the part holding the edge already gives the triangle's index to another border edge" if held else "its part on the edge is dropped"
+            FAILS.append(f"{n[0]} #{n[1]} (nothing of it under the hall) would be changed across the border from {key[0]} #{key[1]}: {why}")
+print("navmeshes the carve changes:", sorted(under))
 json.dump(dict(parts={f"{k[0]}:{k[1]}": [v[0], v[1], v[2]] for k, v in parts.items()}, cut=[list(c) for c in cut], touched=[list(t) for t in touched]), open(OUT, "w"))
 if "--debug" in sys.argv:
     bad = collections.Counter(); ex = []

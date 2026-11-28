@@ -37,7 +37,7 @@ git ls-files -z | python -c '
 import os, re, sys
 files = [f for f in sys.stdin.buffer.read().decode("utf-8").split("\0") if f]
 bad = []
-private_path = re.compile(r"(^|/)\.claude/|^(BACKLOG\.md$|local\.env$|tools/(?!EspGen/|HallGen/)|config/Sound/|docs/images/|docs/SCREENSHOTS\.md$|snapshots/|release/|build/)|\.(wav|lip|fuz|xwm)$", re.I)
+private_path = re.compile(r"(^|/)\.claude/|^(BACKLOG\.md$|local\.env$|tools/(?!EspGen/|HallGen/|Localize/)|config/Sound/|docs/images/|docs/SCREENSHOTS\.md$|snapshots/|release/|build/)|\.(wav|lip|fuz|xwm)$", re.I)
 for f in files:
     if private_path.search(f):
         bad.append(f"private path is tracked: {f}")

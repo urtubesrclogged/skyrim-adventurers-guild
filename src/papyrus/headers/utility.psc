@@ -3,3 +3,4 @@
 ScriptName Utility Hidden
 
 Function Wait(Float afSeconds) global native
+Function WaitMenuMode(Float afSeconds) global native

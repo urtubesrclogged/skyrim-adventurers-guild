@@ -105,11 +105,47 @@ namespace AG::Visitors
 			return pc->HasLineOfSight(a_actor, unused);
 		}
 
-		void Remove(RE::Actor* a_actor)
+		// (2026-11-25, a crash in the hall: a visitor's movement update ran on an actor already freed, FormID 0) taken away
+		// in two parts, as vanilla's Disable() and Delete() are: disabled now, deleted on a later beat. Deleted at once, inside
+		// the task pass this beat runs in, a created actor that nothing persists is freed while the engine still holds work
+		// queued for it (the movement messages from being placed, or from a package re-evaluated).
+		struct Doomed
 		{
-			if (!a_actor) return;
-			a_actor->Disable();
-			a_actor->SetDelete(true);
+			RE::ObjectRefHandle ref;
+			int                 beat = 0;   // the beat it was disabled on
+		};
+		std::mutex          g_doomLock;    // (its own: Remove runs with g_lock held and without it, from Roads)
+		std::vector<Doomed> g_doomed;
+		int                 g_beat = 0;
+		constexpr int       kDoomBeats = 2;   // beats between the disable and the delete (about ten seconds)
+
+		void Remove(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) return;
+			a_ref->Disable();
+			const auto h = a_ref->GetHandle();
+			std::lock_guard l(g_doomLock);
+			if (std::ranges::none_of(g_doomed, [&](const Doomed& d) { return d.ref == h; })) g_doomed.push_back({ h, g_beat });
+		}
+
+		// each beat: a reference disabled two beats ago or more, its 3D gone, is deleted; one still drawn waits for the next
+		void DeleteDoomed()
+		{
+			std::lock_guard l(g_doomLock);
+			++g_beat;
+			std::erase_if(g_doomed, [](Doomed& d) {
+				auto r = d.ref.get();
+				if (!r || r->IsDeleted()) return true;
+				if (g_beat - d.beat < kDoomBeats) return false;
+				if (!r->IsDisabled()) {   // (enabled again since: disabled again, and its wait starts over)
+					r->Disable();
+					d.beat = g_beat;
+					return false;
+				}
+				if (r->Is3DLoaded()) return false;
+				r->SetDelete(true);
+				return true;
+			});
 		}
 
 		// a step's time counts from arriving at its spot (in a test: a five-minute stop at the counter ended on
@@ -325,8 +361,7 @@ namespace AG::Visitors
 				return nullptr;
 			}
 			auto* a = MakeAt(spot.get());
-			spot->Disable();
-			spot->SetDelete(true);
+			Remove(spot.get());
 			if (!a) return nullptr;
 			if (auto* door = doorIn->GetBaseObject() ? doorIn->GetBaseObject()->As<RE::TESObjectDOOR>() : nullptr; door && door->openSound)
 				if (auto* m = RE::BSAudioManager::GetSingleton()) {
@@ -374,6 +409,10 @@ namespace AG::Visitors
 			cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
 				auto* a = a_ref ? a_ref->As<RE::Actor>() : nullptr;
 				if (!a || a->IsDeleted() || a->GetFactionRank(visitor, false) < 0) return RE::BSContainer::ForEachResult::kContinue;
+				if (a->IsDisabled()) {   // taken away before a save, not yet deleted: deleted now, on the beats to come
+					Remove(a);
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
 				const auto h = a->GetHandle();
 				if (std::ranges::any_of(g_visitors, [&](const Visitor& v) { return v.actor == h; })) return RE::BSContainer::ForEachResult::kContinue;
 				Visitor v;
@@ -401,7 +440,7 @@ namespace AG::Visitors
 	void SetEnabled(bool a_on) { g_on = a_on; }
 
 	RE::Actor* Make(RE::TESObjectREFR* a_at) { return MakeAt(a_at); }
-	void       Unmake(RE::Actor* a_actor) { Remove(a_actor); }
+	void       Unmake(RE::TESObjectREFR* a_ref) { Remove(a_ref); }
 	void       SetStepOf(RE::Actor* a_actor, int a_step)
 	{
 		auto* f = Hall<RE::TESFaction>(kStepFaction);
@@ -421,10 +460,15 @@ namespace AG::Visitors
 	{
 		std::lock_guard l(g_lock);
 		g_visitors.clear();
+		{
+			std::lock_guard d(g_doomLock);
+			g_doomed.clear();   // (handles from the game before; what a save holds disabled is found again below)
+		}
 		auto* visitor = Hall<RE::TESFaction>(kVisitorFaction);
 		auto* pc = RE::PlayerCharacter::GetSingleton();
-		if (!visitor || !pc || InMainHall(pc)) return;
-		std::vector<RE::Actor*> left;
+		if (!visitor || !pc) return;
+		const bool inHall = InMainHall(pc);
+		std::vector<RE::Actor*> left, disabled;
 		{
 			const auto& [map, lock] = RE::TESForm::GetAllForms();
 			const RE::BSReadLockGuard g{ lock.get() };
@@ -432,10 +476,16 @@ namespace AG::Visitors
 				for (auto& [id, form] : *map)
 					if (id >= 0xFF000000)
 						if (auto* a = form ? form->As<RE::Actor>() : nullptr; a && !a->IsDeleted() && a->GetFactionRank(visitor, false) >= 0) {
+							// one taken away before the save (a visitor or the road's), disabled and not yet deleted: deleted on the beats to come
+							if (a->IsDisabled()) {
+								disabled.push_back(a);
+								continue;
+							}
 							const int step = StepOf(a);
-							if (step >= 0 && step <= kLeave) left.push_back(a);
+							if (!inHall && step >= 0 && step <= kLeave) left.push_back(a);
 						}
 		}
+		for (auto* a : disabled) Remove(a);
 		for (auto* a : left) {
 			SKSE::log::info("Visitors: {:08X} left in a save outside the hall, taken away", a->GetFormID());
 			Remove(a);
@@ -471,6 +521,7 @@ namespace AG::Visitors
 
 	void Tick()
 	{
+		DeleteDoomed();   // (first, and with or without the hall: what was taken away is deleted on its beat)
 		std::lock_guard l(g_lock);
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		auto* cal = RE::Calendar::GetSingleton();

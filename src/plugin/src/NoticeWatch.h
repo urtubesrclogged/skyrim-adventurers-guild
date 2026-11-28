@@ -21,11 +21,26 @@
 //  - When in doubt, do not gate. A quest is rank-gated only if the boards start it themselves (so a failed start is
 //    simply retried the next time a board loads) and it has an alias the condition can sit on. The rest are labelled
 //    and counted, and open to every rank.
+//
+// Refresh: a board starts each quest of its list when its cell loads, and starting a running quest does nothing, so a
+// notice nobody takes would stay up for good (and keep the hold of the board it first went up at). A notice the boards
+// start themselves, marked "refresh" in notices.json, that has been posted, untaken, for the MCM's number of days is
+// taken down (on game load, after waiting or sleeping, when a board loads and when the counter opens) and put up again,
+// anew, by the boards' own start as soon as it is down. One that cannot start then goes up when a board next loads.
+// Only notices that go up again at almost any board are marked: the others, taken down, might stay down a long while.
+// The day each went up is kept in the co-save.
 namespace AG::NoticeWatch
 {
 	void Register();  // at kDataLoaded: read notices.json, gate and label, watch stages and board use
 	bool Active();    // "notice board.esp" is loaded and its quests resolved
 	void WithdrawAboveRank();  // on game load and when a board is used: take down posted, untaken notices above rank
+
+	void SetRefreshDays(int a_days);  // MCM: days a notice stays posted before it comes down; 0 = never (default 7)
+	int  RefreshDays();
+	bool Renew(const char* a_why);    // take down the notices posted longer than that and post them again; true if any
+	nlohmann::json Save();            // the day each notice went up (co-save, in the Guild's record)
+	void           Load(const nlohmann::json& a_j);
+	void           Revert();
 
 	void Post();  // the counter was opened: post what a board would on loading (the list refreshes when it is done)
 

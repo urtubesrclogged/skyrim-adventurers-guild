@@ -25,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <deque>
 #include <cmath>
 #include <fstream>
@@ -127,6 +128,32 @@ namespace
 		RE::FormID     id = 0;
 		int            cx = 0, cy = 0;
 	};
+
+	// (2026-11-25, a follower pausing at the cell border before the grand stair) which edge of triangle a_tri in a_m lies across a
+	// portal from a_fromTri in a_fromId, whose edge runs a_A to a_B: the edge whose own portal names that triangle back, else the one
+	// whose ends are a_A and a_B; -1 when none. Never the portal's stored edge index: vanilla's rarely names the edge (29 of 422
+	// portals round the Riverwood site), and 00068B0C #316's says edge 0 of 001098B5 #39, whose border edge is 1: the fit wrote its
+	// link into #39's open north edge, an edge the two do not share, and swapped Riverwood's navmesh for a copy to keep it
+	int EdgeAcross(const Mesh* a_m, std::uint16_t a_tri, RE::FormID a_fromId, std::uint16_t a_fromTri, const RE::NiPoint3& a_A, const RE::NiPoint3& a_B)
+	{
+		const auto& m = *a_m->m;
+		if (a_tri >= m.triangles.size()) return -1;
+		const auto& t = m.triangles[a_tri];
+		int back = -1, n = 0;
+		for (int e = 0; e < 3; ++e) {
+			if (!t.triangleFlags.any(static_cast<TriFlag>(1 << e)) || t.triangles[e] >= m.extraEdgeInfo.size()) continue;
+			const auto& pe = m.extraEdgeInfo[t.triangles[e]].portal;
+			if (pe.otherMeshID == a_fromId && pe.triangle == a_fromTri) { back = e; ++n; }
+		}
+		if (n == 1) return back;
+		auto at = [](const RE::NiPoint3& p, const RE::NiPoint3& q) { return std::abs(p.x - q.x) < 2.0f && std::abs(p.y - q.y) < 2.0f && std::abs(p.z - q.z) < 16.0f; };
+		for (int e = 0; e < 3; ++e) {
+			const auto& P = m.vertices[t.vertices[e]].location;
+			const auto& Q = m.vertices[t.vertices[(e + 1) % 3]].location;
+			if ((at(P, a_B) && at(Q, a_A)) || (at(P, a_A) && at(Q, a_B))) return e;
+		}
+		return -1;
+	}
 
 	// ---- what the fit changed, to take it out again
 	struct TriEdit { RE::NavMesh* nm; std::uint16_t idx; RE::BSNavmeshTriangle was; };
@@ -997,6 +1024,26 @@ namespace
 			keptParts += static_cast<int>(keep.size());
 			res[key] = std::move(r);
 		}
+		// (2026-11-25, a Nexus report: followers stuck in Riverwood) the part that holds a cell-border edge goes first, turned so that
+		// edge keeps its place: the navmesh across still names this triangle and edge and is left as it is. Re-pointed, it was swapped
+		// whole for a copy of ours: the grand stair's gate pier re-cuts three ground triangles whose far edge is Riverwood's border,
+		// and all of 001098B5, Riverwood's west half, went on a copy taken once at the hall's cell load.
+		for (auto& [key, r] : res) {
+			bool placed = false;
+			for (int k = 0; k < 3 && !placed; ++k) {
+				if (!r.G.triangleFlags.any(static_cast<TriFlag>(1 << k))) continue;
+				const auto a = r.G.vertices[k], b = r.G.vertices[(k + 1) % 3];
+				for (std::size_t q = 0; q < r.parts.size() && !placed; ++q)
+					for (int c = 0; c < 3; ++c)
+						if (r.parts[q][c] == a && r.parts[q][(c + 1) % 3] == b) {
+							const auto p = r.parts[q];
+							for (int i = 0; i < 3; ++i) r.parts[q][i] = p[(i + c - k + 3) % 3];   // a turn: the winding stays
+							std::swap(r.parts[0], r.parts[q]);
+							placed = true;
+							break;
+						}
+			}
+		}
 		// write the parts: the first takes the original's index (or, none kept, the original goes as cut)
 		for (auto& [key, r] : res) {
 			auto& m = *r.mm->m;
@@ -1054,7 +1101,8 @@ namespace
 					if (portal) {
 						if (nbv < m.extraEdgeInfo.size()) {
 							const auto pe = m.extraEdgeInfo[nbv].portal;
-							if (auto f = byId.find(pe.otherMeshID); f != byId.end() && pe.triangle < f->second->m->triangles.size() && pe.edgeIndex >= 0 && pe.edgeIndex <= 2) { om = f->second; ot = pe.triangle; oe = pe.edgeIndex; }
+							if (auto f = byId.find(pe.otherMeshID); f != byId.end() && pe.triangle < f->second->m->triangles.size())
+								if (const int e = EdgeAcross(f->second, pe.triangle, r.mm->id, key.second, m.vertices[a].location, m.vertices[b].location); e >= 0) { om = f->second; ot = pe.triangle; oe = e; }
 						}
 					} else if (nbv < m.triangles.size()) {
 						om = r.mm; ot = nbv;
@@ -1071,10 +1119,21 @@ namespace
 					const bool    theirs = live && holder({ om->nm, ot }, oe, tt, tc);
 					if (mine && theirs) linkTo(r.mm, mt, mc, om, tt, tc);
 					if (live && !res.contains({ om->nm, ot })) {   // the untouched side: pointed at the part now holding the edge, or let go
-						Touch(om->nm, ot);
 						auto& T_ = om->m->triangles[ot];
-						if (mine) linkTo(om, ot, oe, r.mm, mt, mc);
-						else { T_.triangles[oe] = kNone; T_.triangleFlags.reset(static_cast<TriFlag>(1 << oe)); }
+						bool  already = false;   // (the part holding a border edge keeps the triangle's index and the edge's place, above)
+						if (mine && om != r.mm && T_.triangleFlags.any(static_cast<TriFlag>(1 << oe)) && T_.triangles[oe] < om->m->extraEdgeInfo.size()) {
+							const auto& pe = om->m->extraEdgeInfo[T_.triangles[oe]].portal;
+							// (the edge across is EdgeAcross's, never the portal's stored edge index; nor is that index compared here)
+							already = pe.otherMeshID == r.mm->id && pe.triangle == mt && mt == key.second && mc == k;
+						}
+						if (!already) {
+							if (om != r.mm && !cutCount.contains(om->nm) && std::ranges::none_of(res, [&](const auto& q) { return q.first.first == om->nm; }))
+								SKSE::log::warn("outdoor navmesh: {} #{} across a cell border from {} #{} is changed, though nothing of {} is under the hall: "
+								                "it is swapped whole for a copy of ours", Hex(om->id), ot, Hex(r.mm->id), key.second, Hex(om->id));
+							Touch(om->nm, ot);
+							if (mine) linkTo(om, ot, oe, r.mm, mt, mc);
+							else { T_.triangles[oe] = kNone; T_.triangleFlags.reset(static_cast<TriFlag>(1 << oe)); }
+						}
 					}
 					continue;
 				}
@@ -1475,14 +1534,14 @@ namespace
 			// the region, its boundary (each outer edge's neighbour as it was), and the new triangles over it
 			std::vector<std::uint16_t> region{ best.g1 };
 			if (best.g2 != best.g1) region.push_back(best.g2);
-			struct Edge { std::uint16_t nb; bool portal; };
+			struct Edge { std::uint16_t nb; bool portal; std::uint16_t from; };   // (from: the region's triangle that held it)
 			std::map<std::pair<std::uint16_t, std::uint16_t>, Edge> outer;
 			for (auto r : region) {
 				const auto& tr = m.triangles[r];
 				for (int c = 0; c < 3; ++c) {
 					const bool portal = tr.triangleFlags.any(static_cast<TriFlag>(1 << c));
 					if (!portal && std::find(region.begin(), region.end(), tr.triangles[c]) != region.end()) continue;
-					outer[{ tr.vertices[c], tr.vertices[(c + 1) % 3] }] = { tr.triangles[c], portal };
+					outer[{ tr.vertices[c], tr.vertices[(c + 1) % 3] }] = { tr.triangles[c], portal, r };
 				}
 			}
 			const auto ia = static_cast<std::uint16_t>(m.vertices.size()), ib = static_cast<std::uint16_t>(m.vertices.size() + 1);
@@ -1555,9 +1614,11 @@ namespace
 							if (o->second.nb >= m.extraEdgeInfo.size()) continue;
 							const auto pe = m.extraEdgeInfo[o->second.nb].portal;
 							auto       om = byId.find(pe.otherMeshID);
-							if (om == byId.end() || pe.edgeIndex < 0 || pe.edgeIndex > 2 || pe.triangle >= om->second->m->triangles.size()) continue;
+							if (om == byId.end() || pe.triangle >= om->second->m->triangles.size()) continue;
+							const int oe = EdgeAcross(om->second, pe.triangle, best.gm->id, o->second.from, m.vertices[x].location, m.vertices[y].location);
+							if (oe < 0) continue;   // (the edge across not found: its link is left as it was, never written into another edge)
 							Touch(om->second->nm, pe.triangle);
-							link(om->second, pe.triangle, pe.edgeIndex, best.gm, idx[q], c);
+							link(om->second, pe.triangle, oe, best.gm, idx[q], c);
 						} else if (o->second.nb < m.triangles.size()) {
 							Touch(best.gm->nm, o->second.nb);
 							auto& nt = m.triangles[o->second.nb];
@@ -2071,6 +2132,18 @@ namespace
 		DoApply();
 		g_override = false;
 		if (!g_app.in) { SKSE::log::info("outdoor navmesh left out: the fit on the copies did not go in ({}); {}", g_app.summary, RetryNote()); g_app = Applied{}; RetryLater(); return; }
+		// (2026-11-25) a copy the fit left as its source was is not swapped in: the navmesh keeps its own, live, with the game's
+		// obstacle work (a target is taken by where its triangles lie, before the fit; Riverwood's 001098B5 is one, by the stair foot)
+		auto same = [](const RE::BSNavmesh& a, const RE::BSNavmesh& b) {
+			auto eq = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0); };
+			return eq(a.vertices, b.vertices) && eq(a.triangles, b.triangles) && eq(a.extraEdgeInfo, b.extraEdgeInfo);
+		};
+		std::string unchanged;
+		std::erase_if(entries, [&](const SwapEntry& e) {
+			if (!same(*static_cast<RE::BSNavmesh*>(e.src), *static_cast<RE::BSNavmesh*>(e.copy))) return false;
+			unchanged += std::format("{}{}", unchanged.empty() ? "" : ", ", Hex(e.id));
+			return true;
+		});
 		// the swap, each entry re-checked under the lock: one the game swapped meanwhile is not taken
 		auto* map = RE::TES::GetSingleton()->GetRuntimeData2().navMeshInfoMap;
 		int   swapped = 0, moved = 0;
@@ -2110,7 +2183,7 @@ namespace
 		g_redoing = false;
 		std::string ids;
 		for (const auto& e : g_swap) ids += std::format("{}{}", ids.empty() ? "" : ", ", Hex(e.id));
-		g_swapSummary = std::format("{} (copies behind {})", g_app.summary, ids);
+		g_swapSummary = std::format("{} (copies behind {}{})", g_app.summary, ids, unchanged.empty() ? std::string() : "; left as they are: " + unchanged);
 		SKSE::log::info("outdoor navmesh in by swap: {} ({} ms)", g_swapSummary, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 		g_retries = 0;
 		SchedulePoll();

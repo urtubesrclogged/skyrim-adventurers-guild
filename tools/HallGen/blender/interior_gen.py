@@ -3552,8 +3552,7 @@ if HEARTH:
         shelf_books((BRF + 24.5, 414), (BRF + 24.5, 470), 17, 180, "OF0", room=40, fill=0.9, bake="office")
         ware("meshes/clutter/basketclosed01.nif", "BasketClosed01", (BRF + 26, 500, 17.3), 10)
         piece("meshes/furniture/noble/noblechestdrawers02.nif", "NobleChestDrawers02", (BRF + 12.5, 640, 0), 270)
-        ware("meshes/clutter/candles/candlehorntable01.nif", "CandleHornTable01", (BRF + 24, 668, 63.3), 0)
-        NEW_LIGHTS.append((BRF + 24, 668, 63.3 + 40, 0.4e6, (1.0, 0.72, 0.45), "candle_small"))
+        # (2026-11-23: the horn candle on the drawers and its light went; the chandelier over the room lights it)
         for k_ in range(3):                                       # the day's letters, waiting to be filed
             piece(f"meshes/clutter/books/note0{k_ + 1}.nif", f"AGHall2Note0{k_ + 1}", (1126 + k_ * 0.7, 618 - k_ * 0.9, 63.3 + 0.35 + 0.3 * k_), 4 + k_ * 7, exact=True, bake="office")
         # the cupboard past the second window (UpperCupboard01 at x 1371, y 700, its back on the wall; measured: its counter
@@ -3745,17 +3744,18 @@ if HEARTH:
     # (the nightstand's top is 34 x 30: a small candlestick and one thing beside it)
     # (the walk of 2026-11-01: the rings hung over rooms 4 and 6 went; a single candle lantern is enough there: on the nightstand, where the candlestick stood, not on the chest, whose lid opens)
     STAFF_NT = (((450, 295), None, True),                                                     # Merila (room 6 since 2026-11-06: the clerks next door; her book since the lived-in pass)
-                ((450, 515), ("ingredients/mead01", "FoodMead"), False),                  # Brynja
+                ((450, 515), ("ingredients/mead01", "FoodMead"), "stick"),                # Brynja
                 ((1418, B4_ - 75), ("books/note01", "AGHall2Note01"), "candle"),         # Margot, her lists and a candle (room 4)
                 ((1418, B3_ - 75), None, "candle"))                                       # Nessa, a candle (room 3; its wall sconce stood on the window)
     # (lit_: True a candle lantern, "candle" vanilla's single candle (ImpCandle01, 10 across: the horn candle's 37 is longer than
-    # this top's 34) at the top's back left, False a candlestick)
+    # this top's 34) at the top's back left, "stick" a candlestick; each with its light, the room's own (2026-11-23: room 7's
+    # candlestick was unlit beside a wall sconce; the sconce went))
     def nt_light(nx_, ny_, lit_): return (nx_ - 12, ny_ + 3) if lit_ == "candle" else (nx_ - 8, ny_ + 6)
     for (nx_, ny_), it_, lit_ in STAFF_NT:
         piece("meshes/clutter/upperclass/uppernightstand01.nif", "UpperNightstand01", (nx_, ny_, ZG), 0)
         if lit_ is True: sit("meshes/clutter/common/candlelanternwithcandle01.nif", "CandleLanternwithCandle01", nx_ - 8, ny_ + 6, ZG + 31.6, 0)
         elif lit_ == "candle": sit("meshes/clutter/imperial/impcandle01.nif", "ImpCandle01", *nt_light(nx_, ny_, lit_), ZG + 30, 0)
-        elif lit_ is False: sit("meshes/clutter/silver/silvercandlestick03.nif", "SilverCandleStick03", nx_ - 8, ny_ + 6, ZG + 30, 0)
+        elif lit_ == "stick": sit("meshes/clutter/silver/silvercandlestick03.nif", "SilverCandleStick03", nx_ - 8, ny_ + 6, ZG + 30, 0)
         if it_ is None: continue
         m_, e_ = it_
         if e_.startswith("AGHall2"):
@@ -3826,10 +3826,10 @@ if HEARTH:
     piece("meshes/furniture/noble/noblebeddouble01.nif", "NobleBedDouble01", (1452 - 9 - 101, B5_, ZG), 270, name="AGHallBedRoom5")
     # the spouse's spot in the room, by the fire
     MARKERS += [("AGHallRoom5SpouseMarker", "XMarkerHeading", (1190, 760, ZG), 270)]
-    # the night table against the end wall beside the head (52 x 38, its back local +y: turned 90), the candle and the cup on it
+    # the night table against the end wall beside the head (52 x 38, its back local +y: turned 90), the cup on it
     NTX_, NTY_ = 1452 - 5.5 - 19, B5_ - 82 - 9 - 26
     piece("meshes/furniture/noble/noblenighttable01.nif", "NobleNightTable01", (NTX_, NTY_, ZG), 90)
-    piece("meshes/clutter/silver/silvercandlestick01.nif", "SilverCandleStick01", (NTX_ - 3.5, NTY_ - 8.4, ZG + 63.3), 0, owner="guild", settled=True)
+    # (2026-11-23: its candlestick went, an unlit third flame beside the fire and the sconce)
     piece("meshes/clutter/silver/silvergoblet01.nif", "SilverGoblet01", (NTX_ + 4.5, NTY_ + 8.6, ZG + 63.3), 40, owner="guild", settled=True)
     # (the lived-in pass, 2026-11-17) two good wines by them: he drinks alone more than he admits
     sit("meshes/clutter/wine/winebottle01b.nif", "FoodWineAlto", NTX_ - 6, NTY_ + 17, ZG + 63.3, 0)
@@ -3842,7 +3842,7 @@ if HEARTH:
     piece("meshes/clutter/upperclass/upperchest01.nif", "AGHall2Chest", (1452 - 9 - 49, 906 - 9 - 23, ZG), 180, name="AGHallChestRoom5")   # along the back wall, lid to the bed; 9 off both walls (the rail)
     piece("meshes/clutter/common/rug02.nif", "Rug02", (1258, 812, ZG + 0.3), 90)
     NEW_LIGHTS += [(916, 373, ZG + 200, 1.5e6, (1.0, 0.78, 0.55), "lamp")] + [(x_, y_, ZG + z_, 1.0e6, (1.0, 0.78, 0.55), "candle", 122, f_)
-                                                                            for x_, y_, z_, f_ in [(*nt_light(nx_, ny_, lit_), 72 if lit_ is True else 52, 0.0 if lit_ is True else -1.1) for (nx_, ny_), it_, lit_ in STAFF_NT if lit_]]   # (a lantern's flame 42 up, a candle's 18)   # (each lit lantern's own, plan D)   # (the two lanterns: 250, the room's length from its corner)
+                                                                            for x_, y_, z_, f_ in [(*nt_light(nx_, ny_, lit_), {True: 72, "stick": 70}.get(lit_, 52), 0.0 if lit_ is True else -1.1) for (nx_, ny_), it_, lit_ in STAFF_NT if lit_]]   # (a lantern's flame 42 up, a candlestick's 37, a candle's 18)   # (each lit lantern's own, plan D)   # (the two lanterns: 250, the room's length from its corner)
     for nm_, r_ in (("room 6", [416, 158, 760, 366]), ("room 7", [416, 378, 760, 588]), ("common room", [772, 158, 1060, 588]),
                     ("room 3", [1072, 134, 1452, Y34]), ("room 4", [1072, Y34 + 12, 1452, Y45]), ("room 5", [1072, Y45 + 12, 1452, 906])):
         PLAN.append({"t": "room", "level": 1, "name": nm_, "r": r_})
@@ -4225,7 +4225,9 @@ if HEARTH:
     # was rejected), but C of four on a plan, the wall behind the strip, across from the painting (unproven against the flip).
     # (2026-11-03, C flipped too; through the textures session, moved off the failing spot to location A, the wall
     # facing room 5: the wing's left wall, mid-face and mid-height, out of the strip)
-    for x_, y_, z_, n_, l_ in ((720, 819, ZG + 150, (1, 0), 300), (416, 483, ZG + 150, (1, 0), 200), (1394, 906, ZG + 150, (0, -1), 200)):   # (room 3's, at (1230, 143), went 2026-11-17: it stood on the window)   # (room 5's: the test walk of 2026-11-06, it blocked the way along the far side of the bed: option A, the back wall over the chest)   # (plan D: rooms 3 and 5's along their front walls, 130 from their windows' daylight)
+    # (2026-11-23: room 7 had a sconce and a candlestick in a small room; the sconce went and the candlestick
+    # gives the room's light, as rooms 3, 4 and 6 have none on their walls)
+    for x_, y_, z_, n_, l_ in ((720, 819, ZG + 150, (1, 0), 300), (1394, 906, ZG + 150, (0, -1), 200)):   # (room 3's, at (1230, 143), went 2026-11-17: it stood on the window)   # (room 5's: the test walk of 2026-11-06, it blocked the way along the far side of the bed: option A, the back wall over the chest)   # (plan D: rooms 3 and 5's along their front walls, 130 from their windows' daylight)
         wall_sconce(x_, y_, z_, n_, l_)
     # the kitchen's, off the wall and out of the corner (the walk: wrong both in height and in nearness to a wall): over the middle of its floor, 150 tall, clear of a head
     piece("meshes/clutter/candles/candlehornchandelier01.nif", "CandleHornChandelier01", (-1250, 470, 400 - 220 * 0.6), 0, 0.6, exact=True)

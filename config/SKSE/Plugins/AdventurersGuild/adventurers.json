@@ -119,7 +119,7 @@
 		"not": { "factions": ["BanditFaction"] }
 	},
 
-	"_questCompanions": "People a quest brings along as the player's teammate for that quest only (Erandur in Waking Nightmare, a Companion on a radiant job, Nessa on her own quest). While the quest runs and they fill the alias, being a teammate does not make them an adventurer, whatever MCM > Guild Hall says about registering followers, and a counter will not register them by hand. A SkyrimNet or CHIM NPC can still be talked into joining. quest: an editor ID (or \"Plugin.esp|0x123456\" for a plugin that cannot be a master here); aliases: the alias names, checked against the quest at build time. The vanilla list is every quest whose scripts make a story companion a teammate (SetPlayerTeammate), surveyed 2026-11-18; real followers, pets, summons and charmed creatures are not here.",
+	"_questCompanions": "People a quest brings along as the player's teammate for that quest only (Erandur in Waking Nightmare, a Companion on a radiant job, Nessa on her own quest). While the quest runs and they fill the alias, being a teammate does not make them an adventurer, whatever MCM > Guild Hall says about registering followers, and a counter will not register them by hand. A SkyrimNet or CHIM NPC can still be talked into joining. quest: an editor ID (or \"Plugin.esp|0x123456\" for a plugin that cannot be a master here); aliases: the alias names, checked against the quest at build time. The vanilla list is every quest whose scripts make a story companion a teammate (SetPlayerTeammate), surveyed 2026-11-18, except Serana (the RNPC alias of Dawnguard's DLC1VQ04, 05, 07 and 08): she travels at the player's side through most of the Dawnguard questline and can be registered then. Real followers, pets, summons and charmed creatures are not here.",
 	"questCompanions": [
 		{ "quest": "C01", "aliases": ["Observer"] },
 		{ "quest": "C03", "aliases": ["Aela"] },
@@ -136,10 +136,6 @@
 		{ "quest": "T01", "aliases": ["Enmon"] },
 		{ "quest": "T03", "aliases": ["Maurice"] },
 		{ "quest": "DLC1LD", "aliases": ["Katria"] },
-		{ "quest": "DLC1VQ04", "aliases": ["DLC1VQ04RNPC"] },
-		{ "quest": "DLC1VQ05", "aliases": ["DLC1VQ05RNPCAlias"] },
-		{ "quest": "DLC1VQ07", "aliases": ["DLC1VQ07RNPCAlias"] },
-		{ "quest": "DLC1VQ08", "aliases": ["DLC1VQ08RNPCAlias"] },
 		{ "quest": "DLC2MQ02", "aliases": ["Frea"] },
 		{ "quest": "DLC2SV01", "aliases": ["Tharstan"] },
 		{ "_who": "Nessa on her own quest, Steady Hands (the Guild Hall)", "quest": "AdventurersGuild - Guild Hall.esp|0x009AC0", "aliases": ["Nessa"] }

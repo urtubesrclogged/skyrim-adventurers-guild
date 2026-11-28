@@ -336,8 +336,7 @@ namespace AG::Roads
 				Visitors::SetStepOf(a, i == 0 ? kWalk : kFollow);
 				g.who.push_back(a->GetHandle());
 			}
-			marker->Disable();
-			marker->SetDelete(true);
+			Visitors::Unmake(marker.get());
 			if (g.who.empty()) return 0;
 			const auto n = static_cast<int>(g.who.size());
 			SKSE::log::info("Roads: {} on the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player, going to {:08X} ({})", n == 1 ? "an adventurer" : fmt::format("a party of {}", n),
@@ -466,7 +465,8 @@ namespace AG::Roads
 			if (map)
 				for (auto& [id, form] : *map)
 					if (id >= 0xFF000000)
-						if (auto* a = form ? form->As<RE::Actor>() : nullptr; a && !a->IsDeleted() && a->GetFactionRank(visitor, false) >= 0) {
+						// (a disabled one was taken away before the save: Visitors::OnGameLoaded deletes it)
+						if (auto* a = form ? form->As<RE::Actor>() : nullptr; a && !a->IsDeleted() && !a->IsDisabled() && a->GetFactionRank(visitor, false) >= 0) {
 							const int step = Visitors::StepOf(a);
 							if (step >= kWalk && step <= kStay) found.push_back(a);
 						}

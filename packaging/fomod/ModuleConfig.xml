@@ -5,8 +5,10 @@
      own site. The last installs no files; it only sets the installer flag "GuildHall" to "None" (a plugin needs files or flags).
      Nothing in the mod reads the choice: AG's DLL finds the hall's plugin and its site in the installed files at run time, and
      a game whose hall stood at the other site (or that has none now) has it taken down there.
-     package.sh builds the archive this describes: "00 Core", "01 Guild Hall", "02 Guild Hall Solitude" and "docs" beside this
-     fomod folder; packaging/fomod_check.py works out what each choice installs and checks it against the builds. -->
+     package.sh builds the archive this describes: "00 Core", "01 Guild Hall Shared" (the files both halls hold alike, byte for
+     byte), "02 Guild Hall Riverwood" and "03 Guild Hall Solitude" (each hall's own) and "docs" beside this fomod folder; each hall
+     installs the shared folder and its own, which share no file. packaging/fomod_check.py works out what each choice installs
+     and checks it against the builds. -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
 	<moduleName>Adventurers Guild</moduleName>
 	<requiredInstallFiles>
@@ -22,7 +24,8 @@
 							<description>A proper guild hall next to Riverwood with new NPCs, quests, and all the traditional adventure guild stuff you'd expect.&#10;&#10;To change your choice later, run this installer again.</description>
 							<image path="fomod\images\hall_riverwood.jpg" />
 							<files>
-								<folder source="01 Guild Hall" destination="" />
+								<folder source="01 Guild Hall Shared" destination="" />
+								<folder source="02 Guild Hall Riverwood" destination="" />
 							</files>
 							<conditionFlags>
 								<flag name="GuildHall">Riverwood</flag>
@@ -35,7 +38,8 @@
 							<description>The same hall, but on the snowy hillside north of Solitude, on the road to the Thalmor Embassy. Use this if you have mod conflicts with the Riverwood location.&#10;&#10;To change your choice later, run this installer again.</description>
 							<image path="fomod\images\hall_solitude.jpg" />
 							<files>
-								<folder source="02 Guild Hall Solitude" destination="" />
+								<folder source="01 Guild Hall Shared" destination="" />
+								<folder source="03 Guild Hall Solitude" destination="" />
 							</files>
 							<conditionFlags>
 								<flag name="GuildHall">Solitude</flag>

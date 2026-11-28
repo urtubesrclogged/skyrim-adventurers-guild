@@ -1064,34 +1064,6 @@
 }
 },
 {
-"id": "03000A51",
-"base": "WRCandleFlickerNS",
-"pos": [
--668,
-1102,
-103
-],
-"kind": "other",
-"now": {
-"r": 128,
-"fade": 1.7,
-"rgb": [
-254,
-234,
-152
-]
-},
-"new": {
-"r": 128,
-"fade": 0.63,
-"rgb": [
-254,
-234,
-152
-]
-}
-},
-{
 "id": "0300092D",
 "base": "WRCandleFlickerNS",
 "pos": [

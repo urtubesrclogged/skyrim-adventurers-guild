@@ -32,6 +32,10 @@ if (-not $Only -or $Only -eq "esp") {
   $env:MISSIVES_BADGUYS = $cfg["MISSIVES_BADGUYS"]    # optional: regenerates missives_badguys.json
   dotnet run -c Release --project "$root\tools\EspGen" -- "$root\build\esp" "$root\config\SKSE\Plugins\AdventurersGuild" (Need "MISSIVES_ESP")
   if ($LASTEXITCODE -ne 0) { throw "EspGen failed" }
+  # (2026-11-25) the plugin localized, as Skyrim.esm is (tools/Localize): build\esp\loc holds the shipped plugin and its Strings
+  # files; the plain one stays in build\esp, which the hall's build and the checks read
+  dotnet run -c Release --project "$root\tools\Localize" -- "$root\build\esp\AdventurersGuild.esp" "$root\build\esp\loc"
+  if ($LASTEXITCODE -ne 0) { throw "Localize failed" }
 }
 
 if (-not $Only -or $Only -eq "papyrus") {

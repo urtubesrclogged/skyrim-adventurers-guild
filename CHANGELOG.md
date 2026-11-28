@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+**Fixes & Improvements**
+- Notices that sit untaken on The Notice Board now get refreshed (MCM option for how often).
+- Fixed a rare crash when adventurers leave the hall.
+- Followers no longer get stuck around Riverwood's west street (navmesh cleanup).
+- Serana can now be registered at the counter during the Dawnguard questline.
+- Hall windows no longer glare white with Lux installed.
+- AG hall plugin is now fully translatable with just Strings files, so translations no longer need to replace the plugins.
+
+## 2.0.0-beta.2
+
+**Fixes & Improvements**
+- Fix for hang on game load issue
+- Reduced zip size
+- Small performance improvements inside of the hall
+
 ## 2.0.0-beta.1
 
 **New**

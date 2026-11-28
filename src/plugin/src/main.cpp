@@ -91,11 +91,13 @@ namespace
 		AG::Visitors::OnGameLoaded();  // visitors and road adventurers a save left behind: taken up again, or taken away
 		AG::Roads::OnGameLoaded();
 		AG::GuildHall::SwitchVanillaLights();  // every load, so a save follows Light Limit Fix being added or removed
+		AG::GuildHall::SwitchWindowGlow();     // ... and Lux
 		// Taking a posted job down cannot be undone, and here it would be done on what the save said a moment ago.
 		// Only a save read whole is believed; otherwise it waits until the player walks up to a board.
 		if (AG::Guild::SaveState() == AG::Guild::SaveData::kClean) {
 			AG::MissiveWatch::WithdrawAboveRank();
 			AG::NoticeWatch::WithdrawAboveRank();
+			AG::NoticeWatch::Renew("game loaded");  // notices up too long come down and go up again
 		} else {
 			SKSE::log::info("Game loaded without the Guild's own record ({}): posted jobs are left as they are until a board is visited",
 				a_newGame ? "a new game" : AG::Guild::SaveState() == AG::Guild::SaveData::kBroken ? "it could not be read" : "this save has none");

@@ -975,6 +975,15 @@ static partial class Build
             if (vanillaOffUsed_.Count(u_ => u_.Item1 == ce_) != (vanillaOff_.GetValueOrDefault(ce_)?.Count ?? 0))
                 throw new Exception($"vanilla_lights.json: {(vanillaOff_.GetValueOrDefault(ce_)?.Count ?? 0) - vanillaOffUsed_.Count(u_ => u_.Item1 == ce_)} entries in {ce_} met no light");
         }
+        // (2026-11-28) each windowed cell's switch for its windows' glow cards (the "region" pieces, vanilla's FXGlowFillRoundBrt): an X
+        // marker, their enable parent, which AG's DLL disables at every load when Lux is loaded (AG::GuildHall::SwitchWindowGlow), as Lux
+        // turns vanilla's own glow-fill cards off (initially disabled, opposite to the player); at fixed IDs, which the DLL names
+        foreach (var (ce_, id_, nm_) in new[] { ("AGHall2InteriorCell", 0x7F32u, "AGHall2WindowGlowInterior"), ("AGHall2LookoutCell", 0x7F33u, "AGHall2WindowGlowLookout") })
+        {
+            var at_ = plans.FirstOrDefault(p_ => p_.Cell == ce_ && p_.J is { } j_ && j_.TryGetProperty("region", out _));
+            if (at_ is null) continue;
+            Add(new Plan(ce_, V(0x00003B), at_.X, at_.Y, at_.Z, 0, 1, false) { Name = nm_, Persistent = true, FixedKey = new FormKey(mod.ModKey, id_) });   // XMarker
+        }
 
         // the match, cell by cell: every (plan, ledger ref) pair of the same kind, nearest first, a shared name before all
         foreach (var (cellEd, prevs) in prevByCell)
@@ -1552,6 +1561,10 @@ static partial class Build
             var tamKey_ = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x3C);
             var tamSrc_ = mods.SelectMany(m_ => m_.Worldspaces).Last(w_ => w_.FormKey == tamKey_);
             var tam_ = tamSrc_.DeepCopy(new Worldspace.TranslationMask(true) { SubCells = false, TopCell = false });
+            // (2026-11-23) no OFST: the copy's offset table locates the source plugin's exterior cells in that plugin's file (Dragonborn.esm's, 26
+            // cells); in ours its offsets land on unrelated bytes, and a reader that seeks cells through it (Community Shaders 1.8's water
+            // cache, at data load) never finished: an endless load before the main menu. This plugin has no exterior cells (wrld_check.py)
+            tam_.OffsetData = null;
             tam_.TopCell = tamSrc_.TopCell!.DeepCopy(new Cell.TranslationMask(true) { Persistent = false, Temporary = false, NavigationMeshes = false, Landscape = false });
             mod.Worldspaces.Add(tam_);
             foreach (var od_ in outDoors)
@@ -1754,6 +1767,17 @@ static partial class Build
             p.Ref.EnableParent = ep_;
         }
         Console.WriteLine($"interior: without Light Limit Fix: {string.Join(", ", vanillaSwitch_.Keys.Select(c_ => $"{c_} {plans.Count(p => p.Cell == c_ && p.VanillaOff)} of {plans.Count(p => p.Cell == c_ && p.IsLight)} lights off ({vanillaSwitch_[c_].ID:X})"))}");
+        // the windows' glow cards, on their cell's switch (above): every one, or the build fails
+        var glowSwitch_ = plans.Where(p => p.Name is { } n_ && n_.StartsWith("AGHall2WindowGlow")).ToDictionary(p => p.Cell, p => p.Ref!.FormKey);
+        var glowCards_ = plans.Where(p => p.Ref is not null && p.J is { } j && j.TryGetProperty("region", out _)).ToList();
+        if (glowCards_.Count == 0 || !glowSwitch_.ContainsKey("AGHall2InteriorCell")) throw new Exception($"window glow: {glowCards_.Count} glow cards, switches in {string.Join(", ", glowSwitch_.Keys)}");
+        foreach (var p in glowCards_)
+        {
+            if (p.Ref!.EnableParent is not null) throw new Exception($"a window glow card in {p.Cell} has an enable parent already");
+            var ep_ = new EnableParent(); ep_.Reference.SetTo(glowSwitch_[p.Cell]);
+            p.Ref.EnableParent = ep_;
+        }
+        Console.WriteLine($"interior: with Lux off: {string.Join(", ", glowSwitch_.Keys.Select(c_ => $"{c_} {glowCards_.Count(p => p.Cell == c_)} window glow cards ({glowSwitch_[c_].ID:X})"))}");
         // (2026-10-28) a locked door: "key" is the basement's secret room (big, obvious and locked: the secret is what lies
         // behind that door): it needs its key, which no one has until the quest that gives it
         // (the upstairs display case, locked at Expert as Jorrvaskr's cases; the GM has its key) any level

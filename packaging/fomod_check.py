@@ -9,16 +9,25 @@ and checks:
     some choice (nothing packed for nobody);
   - no two entries install to the same path (paths compared without case, as Windows does);
   - the default choice is everything the installer marks Recommended or Required, and it equals the staging folder: core + the
-    Riverwood hall + docs (to docs/Adventurers Guild/), byte for byte; the Solitude hall's choice equals core + its hall + docs;
-  - no choice installs both halls;
+    whole Riverwood hall (full/Riverwood) + docs (to docs/Adventurers Guild/), byte for byte; the Solitude hall's choice equals
+    core + its whole hall (full/Solitude) + docs. (The archive holds the halls as a shared folder and each hall's own: this is
+    what proves a choice of either installs exactly that hall.)
+  - no choice installs both halls' own folders;
+  - each plugin a choice installs comes with its Strings files in every language (both plugins are localized);
   - without the hall, both plugins' rule holds: the core plugin and DLL go in, nothing of the hall does (its plugin, its
     SKSE/Plugins/AdventurersGuild/Hall/ data, its scripts, meshes, textures and voices).
 """
 import hashlib, itertools, os, re, sys, zipfile
 import xml.etree.ElementTree as ET
 
-CORE_MUST = ["AdventurersGuild.esp", "SKSE/Plugins/AdventurersGuild.dll"]
+# (2026-11-25) both plugins are localized (tools/Localize): each needs its Strings files in every language the game ships in, or
+# its names show blank
+LANGS = ["English", "French", "German", "Italian", "Spanish", "Polish", "Russian", "Japanese", "Chinese"]
+def strings_of(plugin):
+    return [f"Strings/{plugin}_{l}.{e}" for l in LANGS for e in ("STRINGS", "DLSTRINGS", "ILSTRINGS")]
+CORE_MUST = ["AdventurersGuild.esp", "SKSE/Plugins/AdventurersGuild.dll"] + strings_of("AdventurersGuild")
 HALL_ESP = "AdventurersGuild - Guild Hall.esp"
+HALL_MUST = [HALL_ESP] + strings_of("AdventurersGuild - Guild Hall")
 ORDER = {  # schema 5.0 (ModConfig5.0.xsd): each element's children, in the order allowed
     "config": ["moduleName", "moduleImage", "moduleDependencies", "requiredInstallFiles", "installSteps", "conditionalFileInstalls"],
     "installStep": ["visible", "optionalFileGroups"],
@@ -126,9 +135,10 @@ for gname, gtype, opts in groups:
     if pre not in picks(gtype, opts):
         bad.append(f"group '{gname}' ({gtype}): its preselected options {sorted(pre)} are not a choice the group allows")
     default |= pre
-HALL_TOPS = ("01 Guild Hall/", "02 Guild Hall Solitude/")
+HALL_OWN = ("02 Guild Hall Riverwood/", "03 Guild Hall Solitude/")   # (each hall's own; package.py's OWN)
+HALL_TOPS = ("01 Guild Hall Shared/",) + HALL_OWN
 hall_opts = {o[0] for o in options if any(e.startswith(HALL_TOPS) for _, e in o[2])}
-sol_opts = {o[0] for o in options if any(e.startswith("02 Guild Hall Solitude/") for _, e in o[2])}
+sol_opts = {o[0] for o in options if any(e.startswith("03 Guild Hall Solitude/") for _, e in o[2])}
 combos = [set().union(*c) for c in itertools.product(*[picks(t, o) for _, t, o in groups])] if groups else [set()]
 without = 0
 for combo in combos:
@@ -137,12 +147,16 @@ for combo in combos:
     for f in CORE_MUST:
         if f.lower() not in keys:
             bad.append(f"choice {sorted(combo) or 'none'}: the core's {f} is not installed")
-    if {e.split("/")[0] for e in got.values() if e.startswith(HALL_TOPS)} == {t.rstrip("/") for t in HALL_TOPS}:
+    if combo & hall_opts:
+        for f in HALL_MUST:
+            if f.lower() not in keys:
+                bad.append(f"choice {sorted(combo)}: the hall's {f} is not installed")
+    if {t.rstrip("/") for t in HALL_OWN} <= {e.split("/")[0] for e in got.values() if e.startswith(HALL_OWN)}:
         bad.append(f"choice {sorted(combo)}: installs both halls")
     if not combo & hall_opts:
         without += 1
         hall_entries = [k for k, e in got.items() if e.startswith(HALL_TOPS)]
-        if HALL_ESP.lower() in keys or hall_entries or any(k.startswith("skse/plugins/adventurersguild/hall/") for k in keys):
+        if HALL_ESP.lower() in keys or hall_entries or any(k.startswith(("skse/plugins/adventurersguild/hall/", "strings/adventurersguild - guild hall_")) for k in keys):
             bad.append(f"choice {sorted(combo) or 'none'}: no hall chosen, but hall files are still installed ({len(hall_entries)})")
 if not without:
     bad.append("no choice installs the core without the hall")
@@ -168,12 +182,12 @@ def against_stage(chosen, hall_top, what):
     return d_
 
 
-d = against_stage(default, "01 Guild Hall", "default")
+d = against_stage(default, "full/Riverwood", "default")
 sol = next((c for c in combos if c & sol_opts), None)
 if sol is None:
     bad.append("no choice installs the Solitude hall")
 else:
-    ds = against_stage(sol, "02 Guild Hall Solitude", "Solitude hall's")
+    ds = against_stage(sol, "full/Solitude", "Solitude hall's")
 
 if bad:
     print("INSTALLER CHECK FAILED:", *bad[:40], sep="\n  ")

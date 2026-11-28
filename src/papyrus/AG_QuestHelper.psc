@@ -195,6 +195,21 @@ Function WithdrawNotice(Quest akQuest, String asNoteAlias, ObjectReference akBoa
 	akQuest.Stop()
 EndFunction
 
+; The Notice Board SE: a notice posted too long (NoticeWatch.h, "Refresh") comes down as WithdrawNotice takes it.
+; Returns once the quest is done stopping (a quest still stopping cannot be started), at most about 10 seconds, in
+; menu time too as the counter may be open; NoticeWatch then runs the boards' own start (PostNotices).
+Function TakeDownNotice(Quest akQuest, String asNoteAlias, ObjectReference akBoard) Global
+	If !akQuest
+		Return
+	EndIf
+	WithdrawNotice(akQuest, asNoteAlias, akBoard)
+	Int tries = 0
+	While (akQuest.IsRunning() || akQuest.IsStopping()) && akQuest.GetStage() == 0 && tries < 100
+		Utility.WaitMenuMode(0.1)
+		tries += 1
+	EndWhile
+EndFunction
+
 ; A Jarl's bounty (the game's own BQ01-BQ04) taken from the guild counter: exactly what the innkeeper's and the
 ; steward's line does (TIF__00095123: GetOwningQuest().SetStage(10)). The stage gives the letter and the map marker.
 ; A bounty just requested from a Jarl is still starting when this runs (IsRunning is false until it is up): wait for it.

@@ -6,6 +6,8 @@ build/
 src/plugin/build/
 tools/EspGen/bin/
 tools/EspGen/obj/
+tools/Localize/bin/
+tools/Localize/obj/
 tools/HallGen/**/bin/
 tools/HallGen/**/obj/
 tools/HallGen/bin/
@@ -24,6 +26,7 @@ BACKLOG.md
 /tools/*
 !/tools/EspGen/
 !/tools/HallGen/
+!/tools/Localize/
 
 # check-public.sh (the pre-push hook) refuses a push if any of the above is tracked anyway.
 

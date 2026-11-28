@@ -3,7 +3,7 @@ project(AdventurersGuild VERSION 2.0.0 LANGUAGES CXX)  # the mod's version: the 
 # The pre-release label, part of the version wherever it is shown (AG's log, CHIM's data, package.sh's zip and installer):
 # "-alpha.N", then "-beta.N", until 2.0.0 is published, then "" (bumped per published pre-release). The
 # environment variable AG_VERSION_LABEL, if set when CMake configures, overrides it for that build.
-set(AG_VERSION_LABEL "-beta.1")
+set(AG_VERSION_LABEL "-beta.3")
 if(DEFINED ENV{AG_VERSION_LABEL})
 	set(AG_VERSION_LABEL "$ENV{AG_VERSION_LABEL}")
 endif()

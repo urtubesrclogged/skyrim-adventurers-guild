@@ -2,8 +2,9 @@
 # Builds and packages an Adventurers Guild release: one FOMOD archive, release/Adventurers Guild <label>.zip in the main checkout:
 #   fomod/          the installer (packaging/fomod: info.xml with the label filled in, and ModuleConfig.xml)
 #   00 Core/        always installed: exactly what deploy.sh puts in an install
-#   01 Guild Hall/  the hall near Riverwood, ticked by default: its build (build/hall), less its build-only files
-#   02 Guild Hall Solitude/  the hall near Solitude, the other choice: its build (build/hall-solitude)
+#   01 Guild Hall Shared/     what the two halls' builds hold alike, byte for byte: installed with either hall
+#   02 Guild Hall Riverwood/  the hall near Riverwood's own files, ticked by default (its build: build/hall, less its build-only files)
+#   03 Guild Hall Solitude/   the hall near Solitude's own files, the other choice (its build: build/hall-solitude)
 #   docs/           installed to Data/docs/Adventurers Guild/: the README, changelog, licences, notices and translator's guide
 # One command, from the last COMMIT: everything is built fresh first (build.sh --no-deploy --force: the core and the Riverwood hall,
 # then the Solitude hall), every gate on both halls, nothing deployed anywhere; then the parts are staged and zipped. It refuses unless

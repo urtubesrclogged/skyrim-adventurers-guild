@@ -23,7 +23,7 @@ namespace AG::Visitors
 
 	// shared with the road's adventurers (Roads.cpp), who are the same adventurer on another errand
 	RE::Actor* Make(RE::TESObjectREFR* a_at);            // made at a_at: in the visitor faction, area spells gone; none without the hall's records
-	void       Unmake(RE::Actor* a_actor);               // taken away: disabled and deleted
+	void       Unmake(RE::TESObjectREFR* a_ref);         // taken away (an adventurer or the marker he was made at): disabled now, deleted on a later beat
 	void       SetStepOf(RE::Actor* a_actor, int a_step);  // the step faction's rank (it picks the package), AI re-evaluated
 	int        StepOf(RE::Actor* a_actor);               // -1 when not on a step
 }

@@ -639,6 +639,28 @@ namespace AG::GuildHall
 		if (vanillaLighting) ApplyAmbient(WantedAmbient());
 	}
 
+	// The windows' glow cards (vanilla's FXGlowFillRoundBrt, on the window fills' light region) have a switch in each windowed cell,
+	// their enable parent (the hall build's AGHall2WindowGlow* X markers). Lux turns vanilla's own glow-fill cards off (initially
+	// disabled, opposite to the player), so with Lux.esp loaded the hall's go off too and its windows look as Lux's houses do.
+	void SwitchWindowGlow()
+	{
+		constexpr std::array<RE::FormID, 2> kGlowSwitches{ 0x007F32, 0x007F33 };   // interior, lookout
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh || !Loaded()) return;
+		const bool lux = dh->LookupModByName("Lux.esp") != nullptr;
+		int found = 0, changed = 0;
+		for (const auto id : kGlowSwitches)
+			for (const auto name : kPlugins)
+				if (auto* r = dh->LookupForm<RE::TESObjectREFR>(id, name)) {
+					++found;
+					if (lux && !r->IsDisabled()) r->Disable(), ++changed;
+					else if (!lux && r->IsDisabled()) r->Enable(false), ++changed;
+				}
+		if (found != static_cast<int>(kGlowSwitches.size()))
+			SKSE::log::warn("GuildHall: {} of the hall's {} window glow switches found", found, kGlowSwitches.size());
+		if (changed) SKSE::log::info("GuildHall: Lux {}: the windows' glow cards switched {}", lux ? "loaded" : "not loaded", lux ? "off" : "on");
+	}
+
 	// Which vanilla lists each of the hall folk's voices joins (the followers Ghrulek, Ylva and
 	// Zhasim; the marriageable Margot, Nessa, Brynja and Ylva; Nessa a follower for her own quest). Vanilla's marriage and
 	// combat lines test GetIsVoiceType against these lists, so a custom voice is in none of them until added: the lists

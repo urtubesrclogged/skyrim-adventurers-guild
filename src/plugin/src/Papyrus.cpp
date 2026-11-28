@@ -22,6 +22,7 @@
 #include "LevelDisplay.h"
 #include "MissiveWatch.h"
 #include "NameHook.h"
+#include "NoticeWatch.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
 #include "Shop.h"
@@ -123,6 +124,9 @@ namespace AG
 		bool         GetWorkAbove(Tag*) { return Guild::WorkAbove(); }
 		bool         GetDefaultWorkAbove(Tag*) { return Guild::WorkAboveDefault(); }
 		void         SetWorkAbove(Tag*, bool a_on) { Guild::SetWorkAbove(a_on); }
+		std::int32_t GetNoticeRefreshDays(Tag*) { return NoticeWatch::RefreshDays(); }
+		void         SetNoticeRefreshDays(Tag*, std::int32_t a_days) { NoticeWatch::SetRefreshDays(a_days); }
+		bool         GetNoticeBoardActive(Tag*) { return NoticeWatch::Active(); }
 		std::string CancelUninstall(Tag*) { return Guild::CancelUninstall(); }
 		std::string UninstallText(Tag*, std::int32_t a_which)
 		{
@@ -526,6 +530,9 @@ namespace AG
 		REG(GetWorkAbove);
 		REG(GetDefaultWorkAbove);
 		REG(SetWorkAbove);
+		REG(GetNoticeRefreshDays);
+		REG(SetNoticeRefreshDays);
+		REG(GetNoticeBoardActive);
 		REG(IsSaveFromBefore140);
 		REG(CancelUninstall);
 		REG(UninstallText);

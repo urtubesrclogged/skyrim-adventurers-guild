@@ -88,6 +88,11 @@ Int Function GetRankReputation(Int aiRank) Global Native
 Bool Function GetWorkAbove() Global Native
 Bool Function GetDefaultWorkAbove() Global Native
 Function SetWorkAbove(Bool abOn) Global Native
+; The Notice Board's notices (2.0): days one stays posted, untaken, before it is replaced; 0 = never. NoticeBoardActive:
+; "notice board.esp" is loaded and its quests found (the option is greyed without it).
+Int Function GetNoticeRefreshDays() Global Native
+Function SetNoticeRefreshDays(Int aiDays) Global Native
+Bool Function GetNoticeBoardActive() Global Native
 Bool Function GetAudioOption(Int aiWhich) Global Native      ; MCM > Audio: 1 NPC greetings, 2 NPC interactions, 3 the representatives' own lines, 4 follower comments
 Function SetAudioOption(Int aiWhich, Bool abOn) Global Native
 ; MCM > Guild Hall (2.0): 0 registration, 1 promotion, 2 training, 3 Guild Boxes, 4 library, 5 spell tomes, 6 augments,

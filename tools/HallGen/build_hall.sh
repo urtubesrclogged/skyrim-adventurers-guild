@@ -67,25 +67,45 @@ rm -f "$TX"/AGH2Banner*.png; cp "$TX/AGH2Banner.dds" "$TX/AGH2Banner_n.dds" "$TD
 python "$HG/textures/make_sign_texture.py" "$C/textures" "$PRIV/assets/textures/AdventurersGuild/Hall/AGHallCrest.dds" "$TX" "$AG_ROOT/config/PrismaUI/views/AdventurersGuild/fonts/Cyrodiil.otf" > "$L/sign_tex.log" 2>&1 || fail "sign texture"
 cp "$TX"/AGH2SignGuild*.dds "$TD/"
 export MESH_TEX_FP="$(python "$B/gate_cache.py" fp "$W/gate-cache" "$TD")"
-cached() { out="$1"; shift; python "$B/mesh_cache.py" hit "$K" "$out" "$TD" "$HN" "$@"; }
-stamp_() { out="$1"; shift; python "$B/mesh_cache.py" put "$K" "$out" "$TD" "$HN" "$@"; }
+cached() { out="$1"; shift; python "$B/mesh_cache.py" hit "$K" "$out" "$TD" "$HN" "$B/weld_nif.py" "$@"; }   # (the weld too: a mesh
+stamp_() { out="$1"; shift; python "$B/mesh_cache.py" put "$K" "$out" "$TD" "$HN" "$B/weld_nif.py" "$@"; }   # cached before it is not welded)
 nif() {   # nif <export json> <out nif> [extra]: the mesh, unless what it is made from is unchanged
   local j="$1" o="$2"; shift 2
   if cached "$o" "$j" "$@"; then echo "$(basename "$o"): unchanged"; return 0; fi
   timeout 1500 "$BL" -b -P hall_nif.py -- "$j" "$C" "$o" "$@" > "$L/nif_$(basename "$o").log" 2>&1; local r=$?
+  # (the performance pass, 2026-11-23) Blender's export writes a vertex per face corner: the byte-identical ones merged,
+  # lossless (weld_nif.py proves it), before the cache's stamp, so a cached mesh is the welded one
+  [ $r -eq 0 ] && { python weld_nif.py "$o" >> "$L/nif_$(basename "$o").log" 2>&1 || r=1; }
   [ $r -eq 0 ] && stamp_ "$o" "$j" "$@"; echo "$(basename "$o"): exit $r"; return $r
 }
 ROOMS=$(python -c "import json; print(' '.join(json.load(open(r'$E/rooms_parts.json'))))")
 set -- $ROOMS; bad=0
 while [ $# -gt 0 ]; do RP=(); for k in 1 2 3 4 5 6; do [ $# -gt 0 ] && { nif "$E/hall2_interior_room_$1.json" "$O/AGHall2Room$1.nif" & RP+=($!); shift; }; done; wait "${RP[@]}"; done   # (its own six: not GX)
 nif "$E/hall2_basement.json" "$O/AGHall2Basement.nif" || bad=1
-timeout 1800 "$BL" -b -P bake_clutter.py -- "$E/hall2_interior.json" "$C" "$O" > "$L/bake.log" 2>&1 || bad=1
-"$BL" -b --python-exit-code 1 -P pool_seat_nif.py -- "$C" "$O/AGHall2PoolSeat.nif" > "$L/pool_seat.log" 2>&1 || bad=1
+# (2026-11-23) the bakes, the pool seat and the banners through the cache too: each was made again on every build (a minute of
+# Blender) though nothing it is made from had changed. The bakes are one set (a mesh per room); their key is every file
+# bake_clutter.py opens (bake_inputs.py lists the data root's meshes), and AG_BOOK_GAP. A survey run (AG_BOOK_SURVEY) writes no
+# mesh, so it is never served from the cache nor kept in it
+mapfile -t BAKE_IN < <(python bake_inputs.py "$E/hall2_interior.json" "$C")
+BAKE_KEY=("$B/bake_clutter.py" "$B/rooms.py" "$B/weld_nif.py" "$B/bake_inputs.py" "$E/hall2_interior.json" "$E/nav_interior.json" "$E/rooms.json" "gap=${AG_BOOK_GAP:-}" "${BAKE_IN[@]}")
+if [ -z "${AG_BOOK_SURVEY:-}" ] && python "$B/mesh_cache.py" hitset "$K" "$O/AGHall2Bake*.nif" "$TD" "${BAKE_KEY[@]}"; then echo "bakes: unchanged"
+elif timeout 1800 "$BL" -b -P bake_clutter.py -- "$E/hall2_interior.json" "$C" "$O" > "$L/bake.log" 2>&1 && python weld_nif.py "$O"/AGHall2Bake*.nif > "$L/weld_bake.log" 2>&1; then
+  [ -n "${AG_BOOK_SURVEY:-}" ] || python "$B/mesh_cache.py" putset "$K" "$O/AGHall2Bake*.nif" "$TD" "${BAKE_KEY[@]}" || bad=1
+else bad=1; fi
+small() {   # small <script> <out nif> <log> <data root meshes it opens, then -- > <its own arguments...>: the mesh, unless unchanged
+  local s="$1" o="$2" lg="$3" in_=(); shift 3
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do in_+=("$1"); shift; done; shift
+  if python "$B/mesh_cache.py" hit "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"; then echo "$(basename "$o"): unchanged"; return 0; fi
+  "$BL" -b --python-exit-code 1 -P "$s" -- "$C" "$o" "$@" > "$L/$lg" 2>&1 || return 1
+  python "$B/mesh_cache.py" put "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"
+}
+BRY="$C/meshes/architecture/solitude/sbryling house.nif"; BAN="$C/meshes/architecture/whiterun/wrclutter/wrjovaskrbanner02.nif"
+small pool_seat_nif.py "$O/AGHall2PoolSeat.nif" pool_seat.log "$C/meshes/furniture/chairinvisibletriple.nif" "$BRY" -- || bad=1
 python pool_seat_check.py "$O/AGHall2PoolSeat.nif" >> "$L/pool_seat.log" 2>&1 || fail "pool seat check"
-"$BL" -b --python-exit-code 1 -P banner_nif.py -- "$C" "$O/AGHall2Banner330.nif" 330 90 20 > "$L/banner.log" 2>&1 || bad=1
-for v_ in A B C D; do "$BL" -b --python-exit-code 1 -P banner_nif.py -- "$C" "$O/AGHall2Banner330$v_.nif" 330 90 20 $v_ > "$L/banner_$v_.log" 2>&1 || bad=1
+small banner_nif.py "$O/AGHall2Banner330.nif" banner.log "$BRY" "$BAN" -- 330 90 20 || bad=1
+for v_ in A B C D; do small banner_nif.py "$O/AGHall2Banner330$v_.nif" "banner_$v_.log" "$BRY" "$BAN" -- 330 90 20 $v_ || bad=1
   cp "$O/AGHall2Banner330$v_.nif" "$C/meshes/adventurersguild/hall2/aghall2banner330$(echo $v_ | tr A-D a-d).nif"; done
-for v_ in E F; do "$BL" -b --python-exit-code 1 -P banner_nif.py -- "$C" "$O/AGHall2Banner160$v_.nif" 160 44 12 $v_ > "$L/banner_$v_.log" 2>&1 || bad=1
+for v_ in E F; do small banner_nif.py "$O/AGHall2Banner160$v_.nif" "banner_$v_.log" "$BRY" "$BAN" -- 160 44 12 $v_ || bad=1
   cp "$O/AGHall2Banner160$v_.nif" "$C/meshes/adventurersguild/hall2/aghall2banner160$(echo $v_ | tr A-F a-f).nif"; done
 python sign_nif.py "$C" "$O/AGHall2Sign.nif" > "$L/sign.log" 2>&1 || fail "sign"; cp "$O/AGHall2Sign.nif" "$C/meshes/adventurersguild/hall2/aghall2sign.nif"
 nif "$E/hall2_site_1.json" "$O/AGHall2Site1.nif" || bad=1
@@ -125,6 +145,7 @@ timeout 600 dotnet run -c Release --no-build -- refdiff "$W/ledger/$ESP" "$HALL_
 [ $rd_ -eq 0 ] || fail "refdiff (log: refdiff.log)"
 rm -rf "$HALL_BUILD/Sound"; bash npcs/merge_npcs.sh "$HALL_BUILD" > "$L/merge.log" 2>&1 || { tail -5 "$L/merge.log"; fail "NPC merge"; }
 timeout 600 dotnet run -c Release --no-build -- verify "$HALL_BUILD/$ESP" > "$L/verify.log" 2>&1 || { tail -5 "$L/verify.log"; fail "verify"; }
+python wrld_check.py "$HALL_BUILD/$ESP" > "$L/wrld_check.log" 2>&1 || { cat "$L/wrld_check.log"; fail "a worldspace record carries an offset table (log: wrld_check.log)"; }
 stamp plugin
 # (2026-11-13) the outdoor navmesh: the terrace, porch, walks, forecourt and stairs, which the DLL fits into the loaded ground navmesh
 # (src/plugin/src/hall/outdoor.cpp; plan: hall-private/plans/OUTDOOR_NAVMESH.md). It replaces the old navmesh/patch_stair.json
@@ -166,5 +187,13 @@ cd "$B"; BUILD="$HALL_BUILD" bash "$HG/gates_all.sh" "$E" "$C" "$W/gates-base" >
 grep -E "^(listed ok|NEW FAILURES|  )" "$L/gates.log" | cut -c1-170   # (2026-11-13: new failures in full and first; behind a head -20 the
 grep -E "^OPEN" "$L/gates.log" | cut -c1-170 | head -8                    # 17 open lines hid 11 of 12 new ones)
 [ $g -eq 0 ] || fail "a gate (log: gates.log)"
+
+# ---- (2026-11-25) the plugin localized, as Skyrim.esm is (tools/Localize): its text in Strings/, a file per language, so a translation
+# ships those files and never a copy of the plugin (a translated copy made for an older version takes back what came since). Last,
+# after every gate: the gates read the plain plugin, and the ledger is the plain .unmerged one
+rm -rf "$W/loc"; (cd "$AG_ROOT" && timeout 600 dotnet run -c Release --project tools/Localize -- "$HALL_BUILD/$ESP" "$W/loc") > "$L/localize.log" 2>&1 \
+  || { tail -3 "$L/localize.log"; fail "localizing the plugin (log: localize.log)"; }
+cp "$W/loc/$ESP" "$HALL_BUILD/$ESP" && rm -rf "$HALL_BUILD/Strings" && cp -r "$W/loc/Strings" "$HALL_BUILD/Strings" || fail "the localized plugin"
+stamp "localized: $(tail -1 "$L/localize.log" | sed 's/^localized [^:]*: //' | cut -c1-110)"
 stamp done
 echo "BUILD OK: $HALL_BUILD"

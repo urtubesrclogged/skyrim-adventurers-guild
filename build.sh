@@ -175,7 +175,7 @@ for round in $(seq 1 960); do
     if game_running "$t"; then left+=("$t"); [[ " ${said[*]:-} " == *" $t "* ]] || { echo "$t: ${INSTALL_EXE[$t]} is running; deploying there once it closes"; said+=("$t"); }; continue; fi
     if [ $ag -eq 1 ]; then
       AG_MOD_DIR="$d" AG_DEPLOY_EXE="${INSTALL_EXE[$t]}" bash "$S/deploy.sh" > "$L/ag_deploy_$t.log" 2>&1 || { tail -3 "$L/ag_deploy_$t.log"; echo "DEPLOY STOPPED: AG's deploy to $t"; exit 1; }
-      cmp -s "$S/src/plugin/build/AdventurersGuild.dll" "$d/SKSE/Plugins/AdventurersGuild.dll" && cmp -s "$agesp" "$d/AdventurersGuild.esp" \
+      cmp -s "$S/src/plugin/build/AdventurersGuild.dll" "$d/SKSE/Plugins/AdventurersGuild.dll" && cmp -s "$S/build/esp/loc/AdventurersGuild.esp" "$d/AdventurersGuild.esp" \
         || { echo "DEPLOY STOPPED: $t's AG files differ from the build after its deploy"; exit 1; }
     fi
     if [ $hall -eq 1 ]; then

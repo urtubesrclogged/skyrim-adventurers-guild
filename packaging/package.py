@@ -1,14 +1,18 @@
 """Builds the FOMOD archive from package.sh's staging folder (package.sh runs it; see there).
 
-  1. The halls: build/hall (Riverwood's) copied to "01 Guild Hall" and build/hall-solitude to "02 Guild Hall Solitude", less the
-     build-only files (BUILD_ONLY).
+  1. The halls: build/hall (Riverwood's) copied whole to the staging folder's "full/Riverwood" and build/hall-solitude to
+     "full/Solitude", less the build-only files (BUILD_ONLY). The checks below run on these whole halls.
   2. "00 Core" + each hall must not share a file; given a deployed folder (--deployed/--deployed2, optional: a release is built
      fresh from its commit and has none), together they must equal it, byte for byte (its meta.ini and docs/ aside). Anything only in the deployed folder (a file an earlier build left there)
      or only in the package, or different, refuses: the archive would not be what was tested.
   3. Privacy: every compiled script's header (.pex) names where, by whom and on which computer it was compiled; each gets neutral
      names. Then every file but images, audio and fonts is searched for this machine's paths and the words in PRIVATE_WORDS
      (local.env); any hit refuses.
-  4. docs/ and fomod/ (info.xml with the version filled in), then the zip.
+  4. The archive's hall folders: "01 Guild Hall Shared", what the two halls hold alike (the same path, the same bytes: nearly all of
+     each, the textures, voices and most meshes), and each hall's own, "02 Guild Hall Riverwood" and "03 Guild Hall Solitude" (its
+     plugin, layout, navmesh, the meshes shaped to its site). Worked out from the files, so it follows whatever the halls hold; it
+     refuses unless the shared folder and each hall's own make up that whole hall exactly, sharing no file.
+  5. docs/ and fomod/ (info.xml with the version filled in), then the zip.
 """
 import argparse, hashlib, os, re, shutil, struct, sys, zipfile
 
@@ -17,6 +21,8 @@ DOCS = [("docs/TRANSLATING.md", "TRANSLATING.md"), ("LICENSE", "LICENSE.txt"), (
         ("CHANGELOG.md", "CHANGELOG.md"), ("docs/DOWNLOAD_README.txt", "README.txt"), ("ASSETS.md", "ASSETS.md"),
         ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")]
 NOT_SCANNED = (".dds", ".png", ".jpg", ".jpeg", ".fuz", ".wav", ".xwm", ".lip", ".ttf", ".otf", ".woff", ".woff2")
+SHARED = "01 Guild Hall Shared"
+OWN = {"Riverwood": "02 Guild Hall Riverwood", "Solitude": "03 Guild Hall Solitude"}
 
 
 def files(root):
@@ -59,7 +65,7 @@ def main():
         a.add_argument("--" + k)
     a = a.parse_args()
     core_dir = os.path.join(a.stage, "00 Core")
-    HALLS = [("01 Guild Hall", a.hall, a.deployed, "Riverwood"), ("02 Guild Hall Solitude", a.hall2, a.deployed2, "Solitude")]
+    HALLS = [("full/Riverwood", a.hall, a.deployed, "Riverwood"), ("full/Solitude", a.hall2, a.deployed2, "Solitude")]
 
     # 1. the halls
     core = files(core_dir)
@@ -129,7 +135,37 @@ def main():
         sys.exit(1)
     print(f"privacy: {len(pex)} compiled scripts given neutral headers; {scanned} files searched, nothing private")
 
-    # 4. docs, the installer, the archive
+    # 4. the archive's hall folders: the two halls' files alike once, each hall's own beside them (after 3: the scripts' headers
+    # are neutral in the whole halls, and these are copies of them)
+    riv, sol = halls["full/Riverwood"], halls["full/Solitude"]
+    same = {k for k in riv.keys() & sol.keys() if digest(riv[k]) == digest(sol[k])}
+    split = {SHARED: {k: riv[k] for k in same},
+             OWN["Riverwood"]: {k: p for k, p in riv.items() if k not in same},
+             OWN["Solitude"]: {k: p for k, p in sol.items() if k not in same}}
+    for top, fs in split.items():
+        for k, p in fs.items():
+            dst = os.path.join(a.stage, top, k)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(p, dst)
+    bad = []
+    for site, whole in (("Riverwood", riv), ("Solitude", sol)):
+        shared_, own = files(os.path.join(a.stage, SHARED)), files(os.path.join(a.stage, OWN[site]))
+        both = set(k.lower() for k in shared_) & set(k.lower() for k in own)
+        bad += [f"{site}: in the shared folder and in its own: {k}" for k in sorted(both)]
+        got = {**shared_, **own}
+        if set(got) != set(whole):
+            bad.append(f"{site}: shared + its own is not the whole hall: {len(set(got) - set(whole))} extra, {len(set(whole) - set(got))} missing")
+        else:
+            bad += [f"{site}: differs from the whole hall: {k}" for k in sorted(whole) if digest(got[k]) != digest(whole[k])]
+    if bad:
+        print(f"REFUSED - the hall folders do not make up the halls ({len(bad)}):", *bad[:40], sep="\n  ")
+        sys.exit(1)
+    size = lambda fs: sum(os.path.getsize(p) for p in fs.values()) / 1e6
+    print(f"halls: {len(same)} files ({size(split[SHARED]):.0f} MB) shared; Riverwood's own {len(split[OWN['Riverwood']])} "
+          f"({size(split[OWN['Riverwood']]):.1f} MB), Solitude's own {len(split[OWN['Solitude']])} ({size(split[OWN['Solitude']]):.1f} MB); "
+          f"shared + each hall's own is that whole hall, byte for byte")
+
+    # 5. docs, the installer, the archive
     docs = os.path.join(a.stage, "docs")
     os.makedirs(docs, exist_ok=True)
     for src, name in DOCS:
@@ -145,7 +181,7 @@ def main():
     n = 0
     tmp = a.out + ".part"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for top in ("fomod", "00 Core", "01 Guild Hall", "02 Guild Hall Solitude", "docs"):
+        for top in ("fomod", "00 Core", SHARED, OWN["Riverwood"], OWN["Solitude"], "docs"):
             for k, p in sorted(files(os.path.join(a.stage, top)).items()):
                 z.write(p, f"{top}/{k}")
                 n += 1

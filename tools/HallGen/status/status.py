@@ -36,7 +36,7 @@ def files(state):
     hb = os.path.join(LIVE, "build", "hall") if os.path.isdir(os.path.join(LIVE, "build", "hall")) else HALL_BUILD
     return [("Guild Hall plugin", "AdventurersGuild - Guild Hall.esp", os.path.join(hb, "AdventurersGuild - Guild Hall.esp")),
             ("Hall site mesh", "meshes/AdventurersGuild/Hall2/AGHall2Site1.nif", os.path.join(hb, "meshes/AdventurersGuild/Hall2/AGHall2Site1.nif")),
-            ("AG plugin", "AdventurersGuild.esp", os.path.join(src, "build", "esp", "AdventurersGuild.esp")),
+            ("AG plugin", "AdventurersGuild.esp", os.path.join(src, "build", "esp", "loc", "AdventurersGuild.esp")),   # (localized: what deploy.sh copies)
             ("AG DLL", "SKSE/Plugins/AdventurersGuild.dll", os.path.join(src, "src", "plugin", "build", "AdventurersGuild.dll")),
             ("AG_Native.pex", "Scripts/AG_Native.pex", os.path.join(src, "build", "papyrus", "AG_Native.pex"))]
 

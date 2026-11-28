@@ -68,7 +68,12 @@ mkdir -p "$SN/external" && cp -r "$R/config/SKSE/Plugins/SkyrimNet/external/adve
 # CHIM (1.6.0): the Guild's server plugin, which CHIM's own DLL uploads to its server when a save loads (src/chim). Built
 # from the same knowledge pack; the version carries a hash of its content, so CHIM reinstalls it only when it changed.
 python "$R/src/chim/build_dwpkg.py" "$(sed -n 's/^project(AdventurersGuild VERSION \([0-9.]*\).*/\1/p' "$R/src/plugin/CMakeLists.txt")" "$M"
-cp "$R/build/esp/AdventurersGuild.esp" "$M/AdventurersGuild.esp"
+# (2026-11-25) the plugin is localized (tools/Localize, build.ps1): its text is in Strings/, a file per language; a translation
+# replaces those files and never the plugin
+{ [ -f "$R/build/esp/loc/AdventurersGuild.esp" ] && ! [ "$R/build/esp/AdventurersGuild.esp" -nt "$R/build/esp/loc/AdventurersGuild.esp" ]; } \
+	|| { echo "build/esp/loc is missing or older than build/esp's plugin - run build.ps1 -Only esp first." >&2; exit 1; }
+cp "$R/build/esp/loc/AdventurersGuild.esp" "$M/AdventurersGuild.esp"
+mkdir -p "$M/Strings" && rm -f "$M"/Strings/AdventurersGuild_*.* && cp "$R"/build/esp/loc/Strings/AdventurersGuild_*.* "$M/Strings/"
 # translations: the standard Skyrim file (DLL text, counter page, MCM); translators add _FRENCH.txt etc. beside it
 mkdir -p "$M/Interface/Translations" && cp "$R/config/Interface/Translations/AdventurersGuild_ENGLISH.txt" "$M/Interface/Translations/"
 mkdir -p "$M/SEQ" && cp "$R/build/esp/SEQ/AdventurersGuild.seq" "$M/SEQ/"

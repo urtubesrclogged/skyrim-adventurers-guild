@@ -74,6 +74,7 @@ namespace AG::GuildHall
 	void BasementAcoustics();  // at kDataLoaded: the basement's own acoustic space takes vanilla's stone cellar reverb, no sound region
 	void VanillaLighting();      // at kDataLoaded, after Lux and Helios: without Light Limit Fix, the hall's ambient raised
 	void SwitchVanillaLights();  // at every load: the lights that need Light Limit Fix on or off by their cells' switches
+	void SwitchWindowGlow();     // at every load: the windows' glow cards off with Lux loaded, on without, by their cells' switches
 	// The hall folk's own voice types joined to vanilla's voice lists (follower, favour, combat, marriage), at kDataLoaded, so
 	// vanilla's follower and marriage dialogue reaches them in their own voices. Only a voice of the hall's own is added (a
 	// follower still on a vanilla voice keeps vanilla's lists as they are). In the DLL, not a patch plugin (no master, no

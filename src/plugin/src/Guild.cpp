@@ -774,6 +774,7 @@ namespace AG::Guild
 			j["sLevel"] = GetSLevel();
 			j["dungeons"] = Dungeons::Save();
 			j["boards"] = MissiveWatch::Save();
+			j["notices"] = NoticeWatch::Save();
 			j["memberCards"] = MemberCards::Save();
 			j["recruitedDays"] = Adventurers::SaveRecruitedDays();
 			j["parties"] = Party::Save();
@@ -825,6 +826,7 @@ namespace AG::Guild
 			Adventurers::Revert();
 			Dungeons::Revert();
 			MissiveWatch::Revert();
+			NoticeWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();
@@ -914,6 +916,7 @@ namespace AG::Guild
 					g_oldRankLevels = !j.contains("sLevel");
 					Dungeons::Load(j.value("dungeons", nlohmann::json::object()));
 					MissiveWatch::Load(j.value("boards", nlohmann::json::object()));
+					NoticeWatch::Load(j.value("notices", nlohmann::json::object()));  // absent before 2.0: each counts from this load
 					MemberCards::Load(j.value("memberCards", nlohmann::json::object()));
 					Adventurers::LoadRecruitedDays(j.value("recruitedDays", nlohmann::json::object()));  // after "recruited", which clears them
 					Party::Load(j.value("parties", nlohmann::json::array()));
@@ -938,6 +941,7 @@ namespace AG::Guild
 			Adventurers::Revert();
 			Dungeons::Revert();
 			MissiveWatch::Revert();
+			NoticeWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();

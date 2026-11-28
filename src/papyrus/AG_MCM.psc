@@ -62,6 +62,9 @@ Int iRepScale = 100
 ; Work one rank above (1.6.3: version 7 there, 8 here, after the Guild Hall's 7). A save from before it takes the DLL's value once (the ini's), in OnVersionUpdate
 Bool bWorkAbove = False
 Bool bWorkAboveCarried = False
+; The Notice Board's notices replaced when posted this long, untaken (2.0): kept as days with 0 read as the default 7, so
+; a save from before it (0) has the default; -1 is Never
+Int iNoticeRefresh = 0
 
 ; The MCM's text, in the game's language: SkyUI only reads the translation file of that language, with no English
 ; fallback, so the DLL gives the text (the translation's line, else English) and SkyUI shows it as it is
@@ -193,6 +196,7 @@ Function Apply()
 	EndIf
 	AG_Native.SetRepScale(iRepScale)
 	AG_Native.SetWorkAbove(bWorkAbove)
+	AG_Native.SetNoticeRefreshDays(NoticeRefreshDays())
 EndFunction
 
 Event OnPageReset(String a_page)
@@ -215,6 +219,11 @@ Event OnPageReset(String a_page)
 		AddSliderOptionST("SLevel", T("$AG_MCM_System_iSLevel_Text"), iSLevel, "{0}", OPTION_FLAG_NONE)
 		AddSliderOptionST("RepScale", T("$AG_MCM_System_iRepScale_Text"), iRepScale, "{0}%", OPTION_FLAG_NONE)
 		AddToggleOptionST("WorkAbove", T("$AG_MCM_System_bWorkAbove_Text"), bWorkAbove, OPTION_FLAG_NONE)
+		Int noticeFlag = OPTION_FLAG_NONE
+		If !AG_Native.GetNoticeBoardActive()
+			noticeFlag = OPTION_FLAG_DISABLED  ; without The Notice Board there are no notices to refresh
+		EndIf
+		AddMenuOptionST("NoticeRefresh", T("$AG_MCM_System_iNoticeRefresh_Text"), NoticeRefreshNames()[NoticeRefreshIndex()], noticeFlag)
 		AddEmptyOption()
 		AddHeaderOption(T("$AG_MCM_System_RankLevels_Header"), OPTION_FLAG_NONE)
 		AddTextOption(T("$AG_MCM_System_RankD_Text"), AG_Native.GetRankLevel(1), OPTION_FLAG_NONE)
@@ -700,6 +709,63 @@ State WorkAbove
 	EndEvent
 	Event OnHighlightST()
 		SetInfoText(T("$AG_MCM_System_bWorkAbove_Help"))
+	EndEvent
+EndState
+
+; ---- System: The Notice Board's notices replaced after a while on the board, untaken (2.0) ----
+Int Function NoticeRefreshDays()
+	If iNoticeRefresh == 0
+		Return 7
+	ElseIf iNoticeRefresh < 0
+		Return 0
+	EndIf
+	Return iNoticeRefresh
+EndFunction
+
+Int Function NoticeRefreshIndex()
+	Int days = NoticeRefreshDays()
+	If days == 0
+		Return 0
+	ElseIf days == 3
+		Return 1
+	EndIf
+	Return 2
+EndFunction
+
+String[] Function NoticeRefreshNames()
+	String[] names = new String[3]
+	names[0] = T("$AG_MCM_System_NoticeRefresh_Never")
+	names[1] = T("$AG_MCM_System_NoticeRefresh_3")
+	names[2] = T("$AG_MCM_System_NoticeRefresh_7")
+	Return names
+EndFunction
+
+State NoticeRefresh
+	Event OnMenuOpenST()
+		SetMenuDialogOptions(NoticeRefreshNames())
+		SetMenuDialogStartIndex(NoticeRefreshIndex())
+		SetMenuDialogDefaultIndex(2)
+	EndEvent
+	Event OnMenuAcceptST(Int a_index)
+		If a_index == 0
+			iNoticeRefresh = -1
+		ElseIf a_index == 1
+			iNoticeRefresh = 3
+		ElseIf a_index == 2
+			iNoticeRefresh = 7
+		Else
+			Return
+		EndIf
+		SetMenuOptionValueST(NoticeRefreshNames()[NoticeRefreshIndex()], False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		iNoticeRefresh = 7
+		SetMenuOptionValueST(NoticeRefreshNames()[NoticeRefreshIndex()], False, "")
+		Apply()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText(T("$AG_MCM_System_iNoticeRefresh_Help"))
 	EndEvent
 EndState
 
