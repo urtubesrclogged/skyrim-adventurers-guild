@@ -1,0 +1,498 @@
+// Adventurers Guild - Copyright (C) 2026 urtubesrclogged
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Free software under the GNU GPL v3 or later, with the additional permissions in EXCEPTIONS.md. NO WARRANTY.
+// See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
+
+#include "PetitionWatch.h"
+
+#include "Adventurers.h"
+#include "BountyWatch.h"
+#include "Counter.h"
+#include "Dungeons.h"
+#include "Guild.h"
+#include "Loc.h"
+#include "PetitionText.h"
+
+// SkyrimNet's plugin API (MIT, see THIRD_PARTY_NOTICES.md): function pointers resolved from SkyrimNet.dll at run time.
+#include "../external/skyrimnet/PublicAPI.h"
+
+#include <algorithm>
+#include <chrono>
+#include <format>
+#include <mutex>
+#include <random>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace AG::PetitionWatch
+{
+	namespace
+	{
+		constexpr const char* kPlugin = "AdventurersGuild.esp";
+		constexpr RE::FormID  kQuestId = 0xCDE;  // AG_PetitionQuest
+		constexpr const char* kPrompt = "adventurersguild_petition";
+		constexpr int         kSlots = 6;        // aliases Petitioner0..5, objectives 10..15
+		constexpr int         kPerHold = 3;      // posted at a time in one hold
+		constexpr float       kPostedDays = 7.0f;   // an untaken request comes down after this long
+		constexpr float       kScanDays = 1.0f;     // the hold is read again after this long
+		constexpr int         kAsksPerDay = 8;      // language-model calls for one hold in a game day
+		constexpr auto        kPoll = std::chrono::seconds(6);       // while SkyrimNet reads the hold
+		constexpr auto        kBackOff = std::chrono::minutes(10);   // nothing to post, or the model did not answer
+
+		using Clock = std::chrono::steady_clock;
+
+		enum class State { kPosted = 0, kTaken = 1, kBegun = 2 };
+
+		struct Petition
+		{
+			std::string id;        // "pet-<quest FormID>", as the page names it
+			RE::FormID  npc{ 0 }, quest{ 0 };
+			std::string city;      // the counter city of the hold it is posted in
+			std::string who, place, title, text;
+			float       postedDay{ 0.0f };
+			State       state{ State::kPosted };
+			int         slot{ -1 };       // kTaken: the pointer quest's alias
+			int         rank{ -1 };       // kBegun: the most dangerous place seen so far
+			int         lastStage{ -1 };  // kBegun: the quest's stage at the last beat
+		};
+
+		struct Hold
+		{
+			float             scanDay{ -100.0f };  // the day SkyrimNet was last asked to read it
+			float             askDay{ -100.0f };   // the day the asks below were counted in
+			int               asks{ 0 };
+			Clock::time_point nextTry{};
+		};
+
+		std::mutex                             g_lock;
+		std::vector<Petition>                  g_petitions;
+		std::unordered_set<RE::FormID>         g_declined;  // quests the model said are no request
+		std::unordered_map<std::string, Hold>  g_holds;     // by counter city; not saved
+		bool                                   g_api{ false };
+		bool                                   g_writing{ false };  // one notice is being written
+		std::uint64_t                          g_epoch{ 0 };        // bumped at a load: an answer from before is dropped
+		RE::TESQuest*                          g_quest{ nullptr };
+
+		float Today()
+		{
+			auto* cal = RE::Calendar::GetSingleton();
+			return cal ? cal->GetDaysPassed() : 0.0f;
+		}
+
+		std::string IdOf(RE::FormID a_quest) { return std::format("pet-{:08X}", a_quest); }
+
+		// The journal has it: an objective shown, completed or failed, or the quest done.
+		bool Begun(RE::TESQuest* a_q)
+		{
+			if (!a_q) return false;
+			if (a_q->IsCompleted()) return true;
+			for (auto* obj : a_q->objectives)
+				if (obj && obj->state.get() != RE::QUEST_OBJECTIVE_STATE::kDormant) return true;
+			return false;
+		}
+
+		bool Alive(RE::FormID a_npc)
+		{
+			auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_npc);
+			return actor && !actor->IsDead() && !actor->IsDisabled();
+		}
+
+		void Papyrus(const char* a_fn, RE::BSScript::IFunctionArguments* a_args)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) return;
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			vm->DispatchStaticCall("AG_QuestHelper", a_fn, a_args, cb);
+		}
+
+		void Point(const Petition& a_p)
+		{
+			if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_p.npc))
+				Papyrus("ShowPetition", RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(g_quest), static_cast<std::int32_t>(a_p.slot), static_cast<RE::Actor*>(actor)));
+		}
+
+		void Unpoint(int a_slot, bool a_done)
+		{
+			if (a_slot >= 0) Papyrus("ClosePetition", RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(g_quest), static_cast<std::int32_t>(a_slot), static_cast<bool>(a_done)));
+		}
+
+		void Hud(const std::string& a_msg)
+		{
+			if (!a_msg.empty()) RE::SendHUDMessage::ShowHUDMessage(a_msg.c_str());
+		}
+
+		int PlaceRank()
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			return pc ? Dungeons::RankOf(pc->GetCurrentLocation()) : -1;
+		}
+
+		// g_lock held. The first alias no taken request points with, -1 when all six do.
+		int FreeSlot()
+		{
+			for (int s = 0; s < kSlots; ++s) {
+				if (std::none_of(g_petitions.begin(), g_petitions.end(), [s](const Petition& p) { return p.state == State::kTaken && p.slot == s; })) return s;
+			}
+			return -1;
+		}
+
+		// Follow what is posted and taken. Game thread.
+		void Follow()
+		{
+			struct Done { int rank; std::string title; };
+			std::vector<Done>        done;
+			std::vector<std::string> said;
+			bool                     changed = false;
+			{
+				std::lock_guard l(g_lock);
+				const float today = Today();
+				for (auto it = g_petitions.begin(); it != g_petitions.end();) {
+					auto& p = *it;
+					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(p.quest);
+					bool  drop = !q;
+					if (q && p.state == State::kPosted) {
+						// taken up without the Guild, the person gone, or up too long: it comes down
+						drop = Begun(q) || !Alive(p.npc) || today - p.postedDay > kPostedDays;
+					} else if (q && p.state == State::kTaken) {
+						if (Begun(q)) {
+							Unpoint(p.slot, true);
+							p.slot = -1;
+							p.state = State::kBegun;
+							p.lastStage = q->GetCurrentStageID();
+							p.rank = PlaceRank();
+							changed = true;
+						} else if (!Alive(p.npc)) {
+							Unpoint(p.slot, false);
+							p.slot = -1;
+							said.push_back(Loc::F("$AG_Petition_Lost", "{} can no longer be helped. The Guild has struck the request.", p.who));
+							drop = true;
+						}
+					} else if (q) {
+						if (const int stage = q->GetCurrentStageID(); stage != p.lastStage) {
+							p.lastStage = stage;
+							p.rank = std::max(p.rank, PlaceRank());
+						}
+						if (q->IsCompleted()) {
+							done.push_back({ std::max(0, std::max(p.rank, PlaceRank())), p.title });
+							drop = true;
+						} else if (q->IsStopped()) {
+							drop = true;  // failed, or ended some other way: nothing to report
+						}
+					}
+					if (drop) {
+						if (p.state == State::kTaken) Unpoint(p.slot, false);
+						it = g_petitions.erase(it);
+						changed = true;
+					} else {
+						++it;
+					}
+				}
+			}
+			for (auto& d : done) Guild::OnPetitionCompleted(d.rank, d.title);
+			for (auto& s : said) Hud(s);
+			if (changed && Counter::IsOpen()) Counter::Refresh();
+		}
+
+		struct Lead
+		{
+			RE::FormID  npc{ 0 }, quest{ 0 };
+			std::string who, place;
+			nlohmann::json context;  // what the prompt reads
+		};
+
+		// The model's answer, on the game thread.
+		void OnWritten(std::uint64_t a_epoch, const std::string& a_city, Lead a_lead, std::string a_response, bool a_ok)
+		{
+			bool posted = false;
+			{
+				std::lock_guard l(g_lock);
+				g_writing = false;
+				if (a_epoch != g_epoch) return;  // another save since
+				auto& hold = g_holds[a_city];
+				const auto notice = a_ok ? PetitionText::Parse(a_response) : PetitionText::Notice{};
+				if (!a_ok || notice.verdict == PetitionText::Verdict::kUnreadable) {
+					SKSE::log::warn("PetitionWatch: no usable notice for {:08X} ({}): {}", a_lead.quest, a_lead.who, a_ok ? "the answer could not be read" : a_response);
+					hold.nextTry = Clock::now() + kBackOff;
+					return;
+				}
+				if (notice.verdict == PetitionText::Verdict::kNo) {
+					g_declined.insert(a_lead.quest);
+					SKSE::log::info("PetitionWatch: {:08X} ({}) is no request for help", a_lead.quest, a_lead.who);
+					return;
+				}
+				auto* q = RE::TESForm::LookupByID<RE::TESQuest>(a_lead.quest);
+				const bool have = std::any_of(g_petitions.begin(), g_petitions.end(), [&](const Petition& p) { return p.quest == a_lead.quest; });
+				if (!q || have || Begun(q) || !Alive(a_lead.npc)) return;
+				Petition p;
+				p.id = IdOf(a_lead.quest);
+				p.npc = a_lead.npc;
+				p.quest = a_lead.quest;
+				p.city = a_city;
+				p.who = a_lead.who;
+				p.place = a_lead.place;
+				p.title = notice.title.empty() ? Loc::F("$AG_Petition_Title", "A request from {}", a_lead.who) : notice.title;
+				p.text = notice.text;
+				p.postedDay = Today();
+				SKSE::log::info("PetitionWatch: posted {} for {} ({}): {}", p.id, a_city, p.who, p.title);
+				g_petitions.push_back(std::move(p));
+				posted = true;
+			}
+			if (posted && Counter::IsOpen()) Counter::Refresh();
+		}
+
+		// g_lock held. Ask the model about one lead. False when the call could not be made.
+		bool Write(const std::string& a_city, Lead a_lead)
+		{
+			const auto context = a_lead.context.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+			const auto epoch = g_epoch;
+			g_writing = true;
+			const bool queued = PublicSendCustomPromptToLLM(kPrompt, "", context.c_str(),
+				[epoch, a_city, lead = std::move(a_lead)](const char* a_response, int a_success) {
+					// a SkyrimNet worker: only copy and hand over
+					SKSE::GetTaskInterface()->AddTask([epoch, a_city, lead, response = std::string(a_response ? a_response : ""), ok = a_success == 1] {
+						OnWritten(epoch, a_city, lead, response, ok);
+					});
+				});
+			if (!queued) g_writing = false;
+			return queued;
+		}
+
+		// Keep the hold the player is in supplied with requests. Game thread.
+		void Supply()
+		{
+			if (!Guild::Registered() || Guild::Dormant()) return;
+			const auto city = Dungeons::CityHere();
+			if (city.empty()) return;
+			const auto  now = Clock::now();
+			const float today = Today();
+			std::unordered_set<RE::FormID> skip;
+			{
+				std::lock_guard l(g_lock);
+				if (g_writing) return;
+				auto& hold = g_holds[city];
+				if (now < hold.nextTry) return;
+				int posted = 0;
+				for (auto& p : g_petitions) {
+					skip.insert(p.quest);
+					if (p.city == city && p.state == State::kPosted) ++posted;
+				}
+				if (posted >= kPerHold) {
+					hold.nextTry = now + kBackOff;
+					return;
+				}
+				if (today - hold.askDay >= 1.0f) {
+					hold.askDay = today;
+					hold.asks = 0;
+				}
+				if (hold.asks >= kAsksPerDay) {
+					hold.nextTry = now + kBackOff;
+					return;
+				}
+				skip.insert(g_declined.begin(), g_declined.end());
+				hold.nextTry = now + kPoll;  // whatever happens below, not before the next poll
+				if (today - hold.scanDay >= kScanDays) {
+					hold.scanDay = today;
+					PublicRefreshQuestLeads(0);  // the hold the player is in; SkyrimNet reads it in the background
+					return;
+				}
+			}
+
+			const auto answer = nlohmann::json::parse(PublicGetQuestLeads(0, 0), nullptr, false);
+			if (!answer.is_object()) return;
+			const auto state = answer.value("state", "");
+			if (state == "scanning") return;  // asked again at the next poll
+			std::vector<Lead> leads;
+			if (state == "ready") {
+				for (auto& j : answer.value("leads", nlohmann::json::array())) {
+					Lead lead;
+					lead.npc = j.value("npcFormId", 0u);
+					lead.quest = j.value("questFormId", 0u);
+					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(lead.quest);
+					if (!q || skip.contains(lead.quest) || Begun(q) || !Alive(lead.npc)) continue;
+					// the Guild's own work and the Jarls' bounties are on their own tabs
+					if (BountyWatch::Owns(std::format("{:08X}", lead.quest))) continue;
+					if (const auto* file = q->GetFile(0); file && std::string_view(file->GetFilename()).starts_with("AdventurersGuild")) continue;
+					lead.who = j.value("npcName", "");
+					lead.place = j.value("locationName", "");
+					if (lead.who.empty()) continue;
+					lead.context = {
+						{ "npcUUID", PublicFormIDToUUID ? PublicFormIDToUUID(lead.npc) : 0ull },
+						{ "npcName", lead.who },
+						{ "place", lead.place },
+						{ "questName", j.value("questName", "") },
+						{ "playerLine", j.value("line", "") },
+						{ "menuLine", j.value("via", "") },
+						{ "pitch", j.value("pitch", nlohmann::json::array()) },
+						{ "reply", j.value("reply", nlohmann::json::array()) },
+					};
+					leads.push_back(std::move(lead));
+				}
+			}
+
+			std::lock_guard l(g_lock);
+			auto& hold = g_holds[city];
+			if (g_writing) return;
+			if (leads.empty()) {
+				hold.nextTry = Clock::now() + kBackOff;  // nobody in this hold has work the Guild has not seen
+				return;
+			}
+			static std::mt19937 rng{ std::random_device{}() };
+			auto pick = leads[std::uniform_int_distribution<std::size_t>(0, leads.size() - 1)(rng)];
+			++hold.asks;
+			if (!Write(city, std::move(pick))) hold.nextTry = Clock::now() + kBackOff;
+		}
+
+		const Petition* Find(const std::string& a_id)
+		{
+			for (auto& p : g_petitions)
+				if (p.id == a_id) return &p;
+			return nullptr;
+		}
+	}
+
+	void Register()
+	{
+		if (!GetModuleHandleW(L"SkyrimNet.dll")) return;
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		g_quest = dh ? dh->LookupForm<RE::TESQuest>(kQuestId, kPlugin) : nullptr;
+		if (!g_quest) {
+			SKSE::log::error("PetitionWatch: AG_PetitionQuest (0xCDE) is missing - is AdventurersGuild.esp from this version?");
+			return;
+		}
+		FindFunctions();
+		g_api = PublicGetQuestLeads && PublicRefreshQuestLeads && PublicSendCustomPromptToLLM;
+		SKSE::log::info("PetitionWatch: SkyrimNet plugin API v{}: townsfolk requests {}", PublicGetVersion ? PublicGetVersion() : 0,
+			g_api ? "on" : "off (quest leads need v19)");
+	}
+
+	bool Active() { return g_api && g_quest; }
+
+	void Tick()
+	{
+		if (!Active() || !RE::PlayerCharacter::GetSingleton()) return;
+		Follow();
+		Supply();
+	}
+
+	nlohmann::json Save()
+	{
+		std::lock_guard l(g_lock);
+		auto            posted = nlohmann::json::array();
+		for (auto& p : g_petitions) {
+			posted.push_back({ { "npc", Adventurers::StableKey(RE::TESForm::LookupByID(p.npc)) }, { "quest", Adventurers::StableKey(RE::TESForm::LookupByID(p.quest)) },
+				{ "city", p.city }, { "who", p.who }, { "place", p.place }, { "title", p.title }, { "text", p.text }, { "day", p.postedDay },
+				{ "state", static_cast<int>(p.state) }, { "slot", p.slot }, { "rank", p.rank }, { "stage", p.lastStage } });
+		}
+		auto declined = nlohmann::json::array();
+		for (auto id : g_declined)
+			if (auto* f = RE::TESForm::LookupByID(id)) declined.push_back(Adventurers::StableKey(f));
+		return { { "posted", std::move(posted) }, { "declined", std::move(declined) } };
+	}
+
+	void Load(const nlohmann::json& a_j)
+	{
+		std::lock_guard l(g_lock);
+		++g_epoch;
+		g_writing = false;
+		g_petitions.clear();
+		g_declined.clear();
+		g_holds.clear();
+		if (!a_j.is_object()) return;
+		for (auto& j : a_j.value("posted", nlohmann::json::array())) {
+			auto* npc = Adventurers::FormOfKey(j.value("npc", ""));
+			auto* quest = Adventurers::FormOfKey(j.value("quest", ""));
+			if (!npc || !quest || !quest->As<RE::TESQuest>()) continue;  // its mod is gone
+			Petition p;
+			p.npc = npc->GetFormID();
+			p.quest = quest->GetFormID();
+			p.id = IdOf(p.quest);
+			p.city = j.value("city", "");
+			p.who = j.value("who", "");
+			p.place = j.value("place", "");
+			p.title = j.value("title", "");
+			p.text = j.value("text", "");
+			p.postedDay = j.value("day", 0.0f);
+			p.state = static_cast<State>(std::clamp(j.value("state", 0), 0, 2));
+			p.slot = std::clamp(j.value("slot", -1), -1, kSlots - 1);
+			p.rank = j.value("rank", -1);
+			p.lastStage = j.value("stage", -1);
+			g_petitions.push_back(std::move(p));
+		}
+		for (auto& j : a_j.value("declined", nlohmann::json::array()))
+			if (auto* f = Adventurers::FormOfKey(j.get<std::string>())) g_declined.insert(f->GetFormID());
+	}
+
+	void Revert()
+	{
+		std::lock_guard l(g_lock);
+		++g_epoch;
+		g_writing = false;
+		g_petitions.clear();
+		g_declined.clear();
+		g_holds.clear();
+	}
+
+	void PrepareUninstall()
+	{
+		if (!g_quest) return;
+		Revert();
+		Papyrus("StopPetitions", RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(g_quest)));
+	}
+
+	nlohmann::json Postings(const std::string& a_city)
+	{
+		auto out = nlohmann::json::array();
+		if (!Active()) return out;
+		std::lock_guard l(g_lock);
+		for (auto& p : g_petitions) {
+			if (p.state != State::kPosted || (!a_city.empty() && p.city != a_city)) continue;
+			out.push_back({ { "id", p.id }, { "title", p.title }, { "who", p.who }, { "place", p.place }, { "city", p.city } });
+		}
+		return out;
+	}
+
+	int InProgress()
+	{
+		std::lock_guard l(g_lock);
+		return static_cast<int>(std::count_if(g_petitions.begin(), g_petitions.end(), [](const Petition& p) { return p.state != State::kPosted; }));
+	}
+
+	bool Owns(const std::string& a_id) { return a_id.starts_with("pet-"); }
+
+	nlohmann::json Details(const std::string& a_id)
+	{
+		nlohmann::json  out{ { "id", a_id }, { "kind", "petition" } };
+		std::lock_guard l(g_lock);
+		const auto*     p = Find(a_id);
+		if (!p) return out;
+		out["title"] = p->title;
+		out["who"] = p->who;
+		out["place"] = p->place;
+		out["posted"] = p->state == State::kPosted;
+		out["text"] = p->text;
+		return out;
+	}
+
+	std::string Accept(const std::string& a_id)
+	{
+		std::string title;
+		{
+			std::lock_guard l(g_lock);
+			auto it = std::find_if(g_petitions.begin(), g_petitions.end(), [&](const Petition& p) { return p.id == a_id; });
+			if (!Active() || it == g_petitions.end() || it->state != State::kPosted) return Loc::T("$AG_Petition_Gone", "That request is no longer posted.");
+			auto* q = RE::TESForm::LookupByID<RE::TESQuest>(it->quest);
+			if (!q || Begun(q) || !Alive(it->npc)) {
+				g_petitions.erase(it);
+				return Loc::T("$AG_Petition_Gone", "That request is no longer posted.");
+			}
+			const int slot = FreeSlot();
+			if (slot < 0) return Loc::F("$AG_Petition_Full", "You already carry {} requests. See one through first.", kSlots);
+			it->slot = slot;
+			it->state = State::kTaken;
+			Point(*it);
+			title = it->title;
+			SKSE::log::info("PetitionWatch: took {} ({}) from the counter, slot {}", it->id, it->who, slot);
+		}
+		return Loc::F("$AG_Petition_Taken", "Request taken: {}", title);
+	}
+}

@@ -26,7 +26,7 @@ if(MSVC)
 endif()
 add_subdirectory(${COMMONLIB_DIR} CommonLibSSE EXCLUDE_FROM_ALL)
 
-add_library(AdventurersGuild SHARED src/main.cpp src/RankCore.cpp src/Adventurers.cpp src/Guild.cpp src/Counter.cpp src/SteamVRAim.cpp src/GuildCard.cpp src/Diag.cpp src/ControlsGuard.cpp src/Shop.cpp src/Papyrus.cpp src/NameHook.cpp src/LevelDisplay.cpp src/PrismaToast.cpp src/MissiveWatch.cpp src/NoticeWatch.cpp src/BountyWatch.cpp src/Dungeons.cpp src/Kills.cpp src/Loc.cpp src/Party.cpp src/ChoiceSwap.cpp src/MemberCards.cpp src/SkyrimNetData.cpp src/ChimData.cpp src/Wares.cpp src/Faces.cpp src/GuildHall.cpp src/GuildBoard.cpp src/LeaderBoard.cpp src/UiHost.cpp src/Console.cpp src/Visitors.cpp src/Roads.cpp
+add_library(AdventurersGuild SHARED src/main.cpp src/RankCore.cpp src/Adventurers.cpp src/Guild.cpp src/Counter.cpp src/SteamVRAim.cpp src/GuildCard.cpp src/Diag.cpp src/ControlsGuard.cpp src/Shop.cpp src/Papyrus.cpp src/NameHook.cpp src/LevelDisplay.cpp src/PrismaToast.cpp src/MissiveWatch.cpp src/NoticeWatch.cpp src/BountyWatch.cpp src/PetitionWatch.cpp src/Dungeons.cpp src/Kills.cpp src/Loc.cpp src/Party.cpp src/ChoiceSwap.cpp src/MemberCards.cpp src/SkyrimNetData.cpp src/ChimData.cpp src/Wares.cpp src/Faces.cpp src/GuildHall.cpp src/GuildBoard.cpp src/LeaderBoard.cpp src/UiHost.cpp src/Console.cpp src/Visitors.cpp src/Roads.cpp
 	src/hall/navmesh.cpp src/hall/hall.cpp src/hall/outdoor.cpp src/hall/marker.cpp
 	src/hall/grass.cpp)  # the Guild Hall's outside: idle without the hall's plugin
 # the hall's outdoor navmesh clips and fills polygons (src/hall/outdoor.cpp)

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Townsfolk Requests** (with SkyrimNet)
+- A new tab on the counter's Quests page: people of the hold who have work for an adventurer. SkyrimNet finds who
+  would start a quest if you spoke to them, and writes each request up in that person's own words.
+- Taking a request marks the person in your journal ("Speak with ..."). Their quest begins when you talk to them, as
+  it always would: the Guild never starts it for you.
+- No rank and no gate. When the work is done, the report is ranked by the most dangerous place it took you to, and
+  pays Merit and Reputation as a missive of that rank does.
+- A few requests per hold at a time, new ones every few days. Needs a SkyrimNet with quest leads (plugin API 19);
+  without it the tab is not there.
+
 ## 2.0.0-beta.3
 
 **Fixes & Improvements**

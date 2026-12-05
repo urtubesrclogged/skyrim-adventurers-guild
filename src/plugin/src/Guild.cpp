@@ -19,6 +19,7 @@
 #include "hall/hall.h"
 #include "MissiveWatch.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "QuestBoard.h"
 #include "Loc.h"
 #include "PrismaToast.h"
@@ -775,6 +776,7 @@ namespace AG::Guild
 			j["dungeons"] = Dungeons::Save();
 			j["boards"] = MissiveWatch::Save();
 			j["notices"] = NoticeWatch::Save();
+			j["petitions"] = PetitionWatch::Save();
 			j["memberCards"] = MemberCards::Save();
 			j["recruitedDays"] = Adventurers::SaveRecruitedDays();
 			j["parties"] = Party::Save();
@@ -827,6 +829,7 @@ namespace AG::Guild
 			Dungeons::Revert();
 			MissiveWatch::Revert();
 			NoticeWatch::Revert();
+			PetitionWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();
@@ -917,6 +920,7 @@ namespace AG::Guild
 					Dungeons::Load(j.value("dungeons", nlohmann::json::object()));
 					MissiveWatch::Load(j.value("boards", nlohmann::json::object()));
 					NoticeWatch::Load(j.value("notices", nlohmann::json::object()));  // absent before 2.0: each counts from this load
+					PetitionWatch::Load(j.value("petitions", nlohmann::json::object()));  // townsfolk requests (with SkyrimNet)
 					MemberCards::Load(j.value("memberCards", nlohmann::json::object()));
 					Adventurers::LoadRecruitedDays(j.value("recruitedDays", nlohmann::json::object()));  // after "recruited", which clears them
 					Party::Load(j.value("parties", nlohmann::json::array()));
@@ -942,6 +946,7 @@ namespace AG::Guild
 			Dungeons::Revert();
 			MissiveWatch::Revert();
 			NoticeWatch::Revert();
+			PetitionWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();
@@ -1343,6 +1348,7 @@ namespace AG::Guild
 	void ConductTick()
 	{
 		SkyrimNetData::Tick();
+		PetitionWatch::Tick();  // townsfolk requests: posted, followed and reported on this beat
 		ChimData::Tick();
 		SyncWanderers();
 		SyncSuccessors();
@@ -1491,6 +1497,23 @@ namespace AG::Guild
 		AddReport("notice", std::string(a_title), Loc::F("$AG_Report_Notice", "Rank {} Guild Notice, completed", Letter(a_rank)), 0, merit, rep);
 		SendModEvent("AG_MissiveCompleted", std::string(a_title), static_cast<float>(a_rank));
 		Hud(Loc::T("$AG_Hud_NoticeDone", "Notice complete. Submit your report at any guild counter."));
+	}
+
+	// A townsperson's request (PetitionWatch), seen through: the person's own quest, ranked by the most dangerous place it
+	// took the player to. Worth what a missive of that rank is, and counted with them. The person pays their own reward.
+	void OnPetitionCompleted(int a_rank, std::string_view a_title)
+	{
+		const int merit = MissiveMerit(a_rank), rep = MissiveRep(a_rank);
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return;
+			if (a_rank >= 0 && a_rank < kRankCount) ++g_missives[a_rank];
+			LogLocked(Loc::F("$AG_Log_Petition", "Saw a Rank {} request through: {}.", Letter(a_rank), a_title));
+		}
+		Party::OnMissiveCompleted(a_rank);
+		AddReport("petition", std::string(a_title), Loc::F("$AG_Report_Petition", "Rank {} request from the townsfolk, seen through", Letter(a_rank)), 0, merit, rep);
+		SendModEvent("AG_MissiveCompleted", std::string(a_title), static_cast<float>(a_rank));
+		Hud(Loc::T("$AG_Hud_PetitionDone", "Request seen through. Submit your report at any guild counter."));
 	}
 
 	// A Jarl's bounty (the game's own radiant bounty quests), once the hold has paid its gold: worth what a missive of
@@ -2043,6 +2066,7 @@ namespace AG::Guild
 			if (perk && pc->HasPerk(perk)) pc->RemovePerk(perk);
 		const int companions = Party::StripForUninstall();
 		BountyWatch::StopHallBounties();  // the Guild Hall's own bounties: their holds would stay marked as taken without us
+		PetitionWatch::PrepareUninstall();  // the "speak with" pointers and their quest
 		MissiveWatch::PrepareUninstallHall();  // the Guild Hall's Missives board, and what is posted on it
 		int items = 0;
 		for (auto& [obj, data] : pc->GetInventory([](RE::TESBoundObject& o) { return Ours(&o); })) {

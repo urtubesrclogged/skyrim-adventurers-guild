@@ -25,7 +25,7 @@
 //   0xCD8-0xCDA  SkyrimNet (1.5.2): AG_SkyrimNetStandingFaction, AG_SkyrimNetNoteFaction, AG_SkyrimNetPartyFaction
 //   0xCDB        AG_DrumBoxOpened (1.6.0): the Guild Drums' Guild Box opening (wares.json "sounds")
 //   0xCDC-0xCDD  Hero of the Guild (2.0): the blessing's effect AG_MGEF_HeroOfTheGuild and ability AG_Ab_HeroOfTheGuild
-//                (in no release before 2.0); 0xCDE-0xCDF free
+//                (in no release before 2.0); 0xCDE AG_PetitionQuest (townsfolk requests, with SkyrimNet); 0xCDF free
 //   0xCE0-0xCE5  Show Guild Card: the strongholds' branch and topic (0xCE4/5). 0xCE0-0xCE3 were the College's and the Treasury House's in
 //                development builds only (never released); since taken: 0xCE0-0xCE2 the card's inventory art, 0xCE3 AG_FollowerCommentsGlobal.
 //   0xC00-0xC7B  party traits 9+: their globals 0xC00-0xC0F (trait 9 = 0xC00), then their effects and perks
@@ -1609,6 +1609,30 @@ var regQuest = new Quest(FK(0x810), Rel)
     Aliases = { new QuestAlias { ID = 0, Name = "HallMarker", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved } },
 };
 mod.Quests.Add(regQuest);
+
+// ---------- townsfolk requests (with SkyrimNet): the "speak with" pointers ----------
+// PetitionWatch.h has the feature. A request taken at the counter fills one of six aliases with the person who asked
+// (AG_QuestHelper.ShowPetition) and shows that alias's objective: a line under Miscellaneous with a marker on them. The
+// person's own quest is never touched. No stages: the DLL shows and clears the objectives, and stops the quest on
+// Prepare to Uninstall. Aliases are Optional (empty until a request is taken) and AllowReserved (the person is
+// usually held by a quest alias of their own).
+const int petitionSlots = 6;  // PetitionWatch.cpp kSlots, AG_QuestHelper.StopPetitions
+var petitionQuest = new Quest(FK(0xCDE), Rel)
+{
+    EditorID = "AG_PetitionQuest",
+    Name = "Requests posted with the Adventurers Guild",
+    Type = Quest.TypeEnum.Misc,
+    Priority = 40,
+    // ANAM before any alias (Wrye Bash reads aliases only after it, see the MCM quest)
+    NextAliasID = petitionSlots,
+};
+for (var slot = 0; slot < petitionSlots; slot++)
+{
+    petitionQuest.Aliases.Add(new QuestAlias { ID = (uint)slot, Name = $"Petitioner{slot}", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    petitionQuest.Objectives.Add(new QuestObjective { Index = (ushort)(10 + slot), DisplayText = $"Speak with <Alias=Petitioner{slot}> about the request they posted with the Guild",
+        Targets = { new QuestObjectiveTarget { AliasID = slot } } });
+}
+mod.Quests.Add(petitionQuest);
 
 // Shape copied from a vanilla note so the item looks, sounds and handles like one.
 var noteSrc = masters.SelectMany(m => m.Books).First(b => b.EditorID == "MS07JareeRaNote");

@@ -304,3 +304,60 @@ Function StopHallBounty(Quest akQuest, Keyword akTaken) Global
 	EndIf
 	akQuest.Stop()
 EndFunction
+
+; ---- Townsfolk requests (PetitionWatch, with SkyrimNet) ----
+; AG_PetitionQuest holds six pointers: alias Petitioner<n> and objective 10 + n, "Speak with <Alias=Petitioner<n>> ...".
+; The quest of the person is their own and is never touched here.
+
+; A request taken at the counter: the journal points at the person.
+Function ShowPetition(Quest akQuest, Int aiSlot, Actor akWho) Global
+	If !akQuest || !akWho
+		Return
+	EndIf
+	If !akQuest.IsRunning()
+		akQuest.Start()
+	EndIf
+	ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + aiSlot) as ReferenceAlias
+	If !who
+		Return
+	EndIf
+	Int objective = 10 + aiSlot
+	; the slot may have pointed at someone else before: shown anew, not as a line already done
+	akQuest.SetObjectiveDisplayed(objective, False)
+	akQuest.SetObjectiveCompleted(objective, False)
+	who.ForceRefTo(akWho)
+	akQuest.SetObjectiveDisplayed(objective, True, True)
+EndFunction
+
+; The player spoke to them and took the work up (abDone), or the request was struck: the pointer goes.
+Function ClosePetition(Quest akQuest, Int aiSlot, Bool abDone) Global
+	If !akQuest || !akQuest.IsRunning()
+		Return
+	EndIf
+	Int objective = 10 + aiSlot
+	If abDone
+		akQuest.SetObjectiveCompleted(objective)
+	EndIf
+	akQuest.SetObjectiveDisplayed(objective, False)
+	ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + aiSlot) as ReferenceAlias
+	If who
+		who.Clear()
+	EndIf
+EndFunction
+
+; Prepare to Uninstall: every pointer gone, the quest stopped.
+Function StopPetitions(Quest akQuest) Global
+	If !akQuest || !akQuest.IsRunning()
+		Return
+	EndIf
+	Int slot = 0
+	While slot < 6
+		akQuest.SetObjectiveDisplayed(10 + slot, False)
+		ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + slot) as ReferenceAlias
+		If who
+			who.Clear()
+		EndIf
+		slot += 1
+	EndWhile
+	akQuest.Stop()
+EndFunction

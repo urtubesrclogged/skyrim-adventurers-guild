@@ -498,7 +498,7 @@ let data = { registered: false, letter: "-", merit: 0, reputation: 0, reports: [
              missives: [0,0,0,0,0,0], trophies: { items: [], total: 0, bonus: 0 }, appraisal: 0, training: [0,0,0] };
 let tab = "card", section = null, qsec = null, note = null, isec = "dungeon";
 let qhold = "@all", qrank = "", qsort = "high", holdPick = false;   /* the Quests lists' filters (the hold: the hall only) */
-const page = { quests: 0, board: 0, notices: 0, bounties: 0, trophies: 0, records: 0, services: 0, party: 0, recruit: 0, register: 0, ledger: 0, founders: 0, traits: 0 };
+const page = { quests: 0, board: 0, notices: 0, petitions: 0, bounties: 0, trophies: 0, records: 0, services: 0, party: 0, recruit: 0, register: 0, ledger: 0, founders: 0, traits: 0 };
 
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function day(d) {
@@ -743,19 +743,30 @@ function holdGrid(list, head) {
 }
 
 function renderQuests() {
-  /* Up to four sub-tabs: Bounties (the game's own Jarls' bounties: one per hold at a time, so one row or a line saying
+  /* Up to five sub-tabs: Bounties (the game's own Jarls' bounties: one per hold at a time, so one row or a line saying
      there is none; always there, it needs no other mod), Local Missives (Missives, this hold's board), Provincial
-     Notices (The Notice Board, one board for the whole province), Ready to Hand-in (all three, and dungeon reports).
+     Notices (The Notice Board, one board for the whole province), Townsfolk Requests (with SkyrimNet: people of the
+     hold who have work, each a pointer to the person; PetitionWatch), Ready to Hand-in (all of them, and dungeon reports).
      A board whose mod is not installed has no tab. */
-  const reports = data.reports || [], posts = data.postings || [], notices = data.notices || [];
+  const reports = data.reports || [], posts = data.postings || [], notices = data.notices || [], petitions = data.petitions || [];
   const bounty = data.bounty || null, offered = bounty && bounty.state === "offer";
   const boards = data.boards || { missives: true, notices: false };
-  const has = { bounties: true, board: !!boards.missives, notices: !!boards.notices, reports: true };
+  const has = { bounties: true, board: !!boards.missives, notices: !!boards.notices, petitions: !!boards.petitions, reports: true };
   if (!qsec || !has[qsec]) qsec = reports.length ? "reports" : offered ? "bounties" : has.board ? "board" : has.notices ? "notices" : "bounties";
   const where = data.branch || "local";
   const tabBtn = (id, label, n) => has[id] ? `<button data-qsec="${id}" class="${qsec === id ? "on" : ""}">${esc(label)}${n ? ` (${n})` : ""}</button>` : "";
-  const tabs = `<div class="qsec">${tabBtn("bounties", t("$AG_UI_Bounties", "Bounties"), data.hall ? (data.bounties || []).filter((x) => x.state === "offer").length : offered ? 1 : 0)}${tabBtn("board", data.hall ? t("$AG_UI_Missives", "Missives") : t("$AG_UI_LocalMissives", "Local Missives"), posts.length)}${tabBtn("notices", t("$AG_UI_ProvincialNotices", "Provincial Notices"), notices.length)}${tabBtn("reports", t("$AG_UI_ReadyHandIn", "Ready to Hand-in"), reports.length)}</div>`;
-  const isNotices = qsec === "notices", isBounties = qsec === "bounties";
+  const tabs = `<div class="qsec">${tabBtn("bounties", t("$AG_UI_Bounties", "Bounties"), data.hall ? (data.bounties || []).filter((x) => x.state === "offer").length : offered ? 1 : 0)}${tabBtn("board", data.hall ? t("$AG_UI_Missives", "Missives") : t("$AG_UI_LocalMissives", "Local Missives"), posts.length)}${tabBtn("notices", t("$AG_UI_ProvincialNotices", "Provincial Notices"), notices.length)}${tabBtn("petitions", t("$AG_UI_Petitions", "Townsfolk Requests"), petitions.length)}${tabBtn("reports", t("$AG_UI_ReadyHandIn", "Ready to Hand-in"), reports.length)}</div>`;
+  const isNotices = qsec === "notices", isBounties = qsec === "bounties", isPetitions = qsec === "petitions";
+  if (isPetitions && note) {
+    /* a townsperson's request: no rank (what it is worth is known when it is done), and Take only points the journal at them */
+    const n = note, row = petitions.find((x) => x.id === n.id), still = !!row;
+    const who = n.who || (row && row.who) || "", place = n.place || (row && row.place) || "";
+    return `<div class="notebox"><div class="note"><h3>${esc(n.title || t("$AG_UI_Petition", "Townsfolk Request"))}</h3>
+        <div class="meta">${esc(place ? t("$AG_UI_PetitionMeta", "Request from {0} · {1}", who, place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0}", who))}</div>
+        <div class="text">${n.text ? esc(n.text) : esc(t("$AG_UI_ReadingPetition", "Reading the request…"))}</div></div>
+      <div class="noteside"><button class="btn" data-back="1">${esc(t("$AG_UI_Back", "‹ Back"))}</button>
+        ${still ? `<button class="btn" data-action="accept:${esc(n.id)}">${esc(t("$AG_UI_Take", "Take"))}</button>` : `<div class="empty" style="padding:10px 0;font-size:16px">${esc(t("$AG_UI_NoLonger", "No longer posted."))}</div>`}</div></div>`;
+  }
   if ((qsec === "board" || isNotices || isBounties) && note) {
     const n = note, still = isBounties ? (data.hall ? (data.bounties || []).some((x) => x.id === n.id && x.state === "offer") : !!(offered && bounty.id === n.id))
       : (isNotices ? notices : posts).some((x) => x.id === n.id);
@@ -843,6 +854,16 @@ function renderQuests() {
         <div class="detail">${esc(t("$AG_UI_NoticeDetail", "Guild Notice · Rank {0} · posted across the province", x.tier))}</div></div>
         <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`).join("") +
       pager("notices", pages);
+  }
+  if (isPetitions) {
+    const hint = `<div class="boardhint">${esc(t("$AG_UI_PetitionHint", "Taking a request marks the person in your journal. Speak with them to hear it out; bring the Guild your report when the work is done."))}</div>`;
+    if (!petitions.length) return `<div class="bar-top">${tabs}</div><div class="empty">${esc(t("$AG_UI_PetitionsEmpty", "Nobody in {0} has asked the Guild for help right now.", where))}<br/>${esc(t("$AG_UI_PetitionsEmpty2", "The Guild hears of new requests every few days."))}</div>`;
+    const { items, pages } = paged("petitions", petitions, ROWS);
+    return `<div class="bar-top">${tabs}<span class="sum caps"><b>${petitions.length}</b> ${esc(t("$AG_UI_Posted", "posted"))}</span></div>` +
+      items.map((x) => `<div class="row tight"><div class="body"><div class="title">${esc(x.title)}</div>
+        <div class="detail">${esc(x.place ? t("$AG_UI_PetitionMeta", "Request from {0} · {1}", x.who, x.place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0}", x.who))}</div></div>
+        <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`).join("") +
+      pager("petitions", pages) + hint;
   }
   if (!reports.length) return `<div class="bar-top">${tabs}</div><div class="empty">${esc(t("$AG_UI_NoReports", "No completed quests to report."))}<br/>${esc(t("$AG_UI_NoReports2", "Take a bounty, a missive or a notice, finish it, then return here to submit your report."))}</div>`;
   const merit = reports.reduce((a, x) => a + x.merit, 0), gold = reports.reduce((a, x) => a + x.gold, 0), rep = reports.reduce((a, x) => a + (x.rep || 0), 0);
@@ -1301,7 +1322,7 @@ $("main").addEventListener("click", (e) => {
   if (sconfirm && b.dataset.action === "service:" + sconfirm) { focusKey = "sconfirm:" + sconfirm; sconfirm = null; render(); }
   if (b.dataset.isec) { isec = b.dataset.isec; page.services = 0; holdPick = false; render(); return; }
   if (b.dataset.qsec) { qsec = b.dataset.qsec; note = null; holdPick = false; qrank = ""; render(); return; }
-  const firstPage = () => { page.board = page.notices = page.bounties = page.services = 0; };
+  const firstPage = () => { page.board = page.notices = page.petitions = page.bounties = page.services = 0; };
   if (b.dataset.qpick) { holdPick = !holdPick; render(); return; }
   if (b.dataset.qhold) { qhold = b.dataset.qhold; holdPick = false; firstPage(); render(); return; }
   if (b.dataset.qrank !== undefined) { qrank = b.dataset.qrank; firstPage(); render(); return; }

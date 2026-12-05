@@ -27,6 +27,7 @@
 #include "MissiveWatch.h"
 #include "NameHook.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "Papyrus.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
@@ -189,6 +190,7 @@ namespace
 			AG::MissiveWatch::Register();
 			AG::NoticeWatch::Register();
 			AG::BountyWatch::Register();
+			AG::PetitionWatch::Register();  // townsfolk requests, when SkyrimNet has quest leads
 			AG::Dungeons::Install();
 			AG::Kills::Register();
 			AG::Party::Register();
