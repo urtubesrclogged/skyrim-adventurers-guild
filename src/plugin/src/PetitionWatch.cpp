@@ -106,8 +106,19 @@ namespace AG::PetitionWatch
 			vm->DispatchStaticCall("AG_QuestHelper", a_fn, a_args, cb);
 		}
 
+		// The journal line of a taken request, written here: the request's title and who to see. The plugin's own text
+		// names the alias, which the journal does not fill in for a person put there by script (it reads "[...]").
+		// Not kept by the save: set when the request is taken and again at each load.
+		void Label(const Petition& a_p)
+		{
+			if (!g_quest || a_p.slot < 0) return;
+			for (auto* obj : g_quest->objectives)
+				if (obj && obj->index == 10 + a_p.slot) obj->displayText = Loc::F("$AG_Petition_Objective", "{} (speak with {})", a_p.title, a_p.who);
+		}
+
 		void Point(const Petition& a_p)
 		{
+			Label(a_p);
 			if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_p.npc))
 				Papyrus("ShowPetition", RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(g_quest), static_cast<std::int32_t>(a_p.slot), static_cast<RE::Actor*>(actor)));
 		}
@@ -439,6 +450,7 @@ namespace AG::PetitionWatch
 			p.slot = std::clamp(j.value("slot", -1), -1, kSlots - 1);
 			p.rank = j.value("rank", -1);
 			p.lastStage = j.value("stage", -1);
+			if (p.state == State::kTaken) Label(p);
 			g_petitions.push_back(std::move(p));
 		}
 		for (auto& j : a_j.value("declined", nlohmann::json::array()))
