@@ -33,7 +33,7 @@ namespace AG::PetitionWatch
 		constexpr const char* kPrompt = "adventurersguild_petition";
 		constexpr int         kSlots = 6;        // aliases Petitioner0..5, objectives 10..15
 		constexpr int         kPerHold = 3;      // posted at a time in one hold
-		constexpr float       kPostedDays = 7.0f;   // an untaken request comes down after this long
+		constexpr float       kRotateDays = 2.0f;   // an untaken request gives its place to another after this long
 		constexpr float       kScanDays = 1.0f;     // the hold is read again after this long
 		constexpr int         kAsksPerDay = 8;      // language-model calls for one hold in a game day
 		constexpr auto        kPoll = std::chrono::seconds(6);       // while SkyrimNet reads the hold
@@ -67,6 +67,7 @@ namespace AG::PetitionWatch
 		std::mutex                             g_lock;
 		std::vector<Petition>                  g_petitions;
 		std::unordered_set<RE::FormID>         g_declined;  // quests the model said are no request
+		std::unordered_set<RE::FormID>         g_shown;     // quests rotated off the board: not posted again until the rest have had a turn
 		std::unordered_map<std::string, Hold>  g_holds;     // by counter city; not saved
 		bool                                   g_api{ false };
 		bool                                   g_writing{ false };  // one notice is being written
@@ -145,14 +146,13 @@ namespace AG::PetitionWatch
 			bool                     changed = false;
 			{
 				std::lock_guard l(g_lock);
-				const float today = Today();
 				for (auto it = g_petitions.begin(); it != g_petitions.end();) {
 					auto& p = *it;
 					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(p.quest);
 					bool  drop = !q;
 					if (q && p.state == State::kPosted) {
-						// taken up without the Guild, the person gone, or up too long: it comes down
-						drop = Begun(q) || !Alive(p.npc) || today - p.postedDay > kPostedDays;
+						// taken up without the Guild, or the person gone: it comes down (an old one is rotated out by Supply)
+						drop = Begun(q) || !Alive(p.npc);
 					} else if (q && p.state == State::kTaken) {
 						if (Begun(q)) {
 							Unpoint(p.slot, true);
@@ -223,6 +223,17 @@ namespace AG::PetitionWatch
 				auto* q = RE::TESForm::LookupByID<RE::TESQuest>(a_lead.quest);
 				const bool have = std::any_of(g_petitions.begin(), g_petitions.end(), [&](const Petition& p) { return p.quest == a_lead.quest; });
 				if (!q || have || Begun(q) || !Alive(a_lead.npc)) return;
+				// a full board: the new request takes the place of the one that has been up longest, if that one is old enough
+				const auto isPosted = [&](const Petition& p) { return p.city == a_city && p.state == State::kPosted; };
+				if (std::count_if(g_petitions.begin(), g_petitions.end(), isPosted) >= kPerHold) {
+					auto oldest = g_petitions.end();
+					for (auto it = g_petitions.begin(); it != g_petitions.end(); ++it)
+						if (isPosted(*it) && (oldest == g_petitions.end() || it->postedDay < oldest->postedDay)) oldest = it;
+					if (oldest == g_petitions.end() || Today() - oldest->postedDay < kRotateDays) return;
+					SKSE::log::info("PetitionWatch: {} ({}) comes down for a new request", oldest->id, oldest->who);
+					g_shown.insert(oldest->quest);
+					g_petitions.erase(oldest);
+				}
 				Petition p;
 				p.id = IdOf(a_lead.quest);
 				p.npc = a_lead.npc;
@@ -271,12 +282,15 @@ namespace AG::PetitionWatch
 				if (g_writing) return;
 				auto& hold = g_holds[city];
 				if (now < hold.nextTry) return;
-				int posted = 0;
+				int  posted = 0;
+				bool stale = false;  // one has been up long enough to give its place to another
 				for (auto& p : g_petitions) {
 					skip.insert(p.quest);
-					if (p.city == city && p.state == State::kPosted) ++posted;
+					if (p.city != city || p.state != State::kPosted) continue;
+					++posted;
+					stale = stale || today - p.postedDay >= kRotateDays;
 				}
-				if (posted >= kPerHold) {
+				if (posted >= kPerHold && !stale) {
 					hold.nextTry = now + kBackOff;
 					return;
 				}
@@ -336,6 +350,11 @@ namespace AG::PetitionWatch
 				hold.nextTry = Clock::now() + kBackOff;  // nobody in this hold has work the Guild has not seen
 				return;
 			}
+			// those not yet rotated off the board go first; when every one has had its turn, the round starts again
+			if (std::any_of(leads.begin(), leads.end(), [](const Lead& a) { return !g_shown.contains(a.quest); }))
+				std::erase_if(leads, [](const Lead& a) { return g_shown.contains(a.quest); });
+			else
+				for (auto& a : leads) g_shown.erase(a.quest);
 			static std::mt19937 rng{ std::random_device{}() };
 			auto pick = leads[std::uniform_int_distribution<std::size_t>(0, leads.size() - 1)(rng)];
 			++hold.asks;
@@ -386,7 +405,10 @@ namespace AG::PetitionWatch
 		auto declined = nlohmann::json::array();
 		for (auto id : g_declined)
 			if (auto* f = RE::TESForm::LookupByID(id)) declined.push_back(Adventurers::StableKey(f));
-		return { { "posted", std::move(posted) }, { "declined", std::move(declined) } };
+		auto shown = nlohmann::json::array();
+		for (auto id : g_shown)
+			if (auto* f = RE::TESForm::LookupByID(id)) shown.push_back(Adventurers::StableKey(f));
+		return { { "posted", std::move(posted) }, { "declined", std::move(declined) }, { "shown", std::move(shown) } };
 	}
 
 	void Load(const nlohmann::json& a_j)
@@ -396,6 +418,7 @@ namespace AG::PetitionWatch
 		g_writing = false;
 		g_petitions.clear();
 		g_declined.clear();
+		g_shown.clear();
 		g_holds.clear();
 		if (!a_j.is_object()) return;
 		for (auto& j : a_j.value("posted", nlohmann::json::array())) {
@@ -420,6 +443,8 @@ namespace AG::PetitionWatch
 		}
 		for (auto& j : a_j.value("declined", nlohmann::json::array()))
 			if (auto* f = Adventurers::FormOfKey(j.get<std::string>())) g_declined.insert(f->GetFormID());
+		for (auto& j : a_j.value("shown", nlohmann::json::array()))
+			if (auto* f = Adventurers::FormOfKey(j.get<std::string>())) g_shown.insert(f->GetFormID());
 	}
 
 	void Revert()
@@ -429,6 +454,7 @@ namespace AG::PetitionWatch
 		g_writing = false;
 		g_petitions.clear();
 		g_declined.clear();
+		g_shown.clear();
 		g_holds.clear();
 	}
 
