@@ -10,8 +10,10 @@
 - No rank and no gate. When the work is done, the report is ranked by the most dangerous place it took you to, and
   pays Merit and Reputation as a missive of that rank does.
 - Three requests per hold at a time. One left untaken for two days gives its place to another, and every request the
-  hold has gets its turn before any comes back. Needs a SkyrimNet with quest leads (plugin API 19);
-  without it the tab is not there.
+  hold has gets its turn before any comes back.
+- An inn lists its own hold's requests. The Guild Hall lists every hold's, three from each, with the hold button to
+  see one hold alone: with the hall installed the Guild keeps every hold supplied, wherever you are.
+- Needs a SkyrimNet with quest leads (plugin API 19); without it the tab is not there.
 
 ## 2.0.0-beta.3
 

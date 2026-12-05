@@ -10,7 +10,7 @@
 // Townsfolk requests (with SkyrimNet, optional): the people of a hold who have work for an adventurer, posted with
 // the Guild. Nothing here runs unless SkyrimNet.dll is loaded and its plugin API has quest leads (v19).
 //
-// What a request is: SkyrimNet reads, for each named person of the hold the player is in, the dialogue they would
+// What a request is: SkyrimNet reads, for each named person of a hold, the dialogue they would
 // offer right now, and reports those with a line that opens a quest the player has not begun (a "lead": who, where,
 // the line, and what the person says around it). Of those the Guild posts a few per hold, chosen at random. For each
 // one SkyrimNet's language model is asked, through a prompt this mod ships (adventurersguild_petition), whether the
@@ -27,6 +27,11 @@
 //
 // SkyrimNet scans in the background and not while the game is paused, and the counter pauses it: the list is kept
 // up on the Guild's few-second beat, wherever the player is, so it is there when the counter opens.
+//
+// Which holds: the one the player is in, always and first. An inn's counter lists its own hold's requests. With the
+// Guild Hall installed, whose counter lists every hold's, the other holds are kept supplied too: SkyrimNet reads a
+// hold's people wherever the player is, one hold at a time, and the holds take turns at a notice. Three posted per
+// hold; one up for two days untaken gives its place to another.
 namespace AG::PetitionWatch
 {
 	void Register();  // at kDataLoaded: SkyrimNet's quest leads found, the pointer quest resolved

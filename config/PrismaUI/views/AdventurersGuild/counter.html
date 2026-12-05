@@ -857,11 +857,24 @@ function renderQuests() {
   }
   if (isPetitions) {
     const hint = `<div class="boardhint">${esc(t("$AG_UI_PetitionHint", "Taking a request marks the person in your journal. Speak with them to hear it out; bring the Guild your report when the work is done."))}</div>`;
-    if (!petitions.length) return `<div class="bar-top">${tabs}</div><div class="empty">${esc(t("$AG_UI_PetitionsEmpty", "Nobody in {0} has asked the Guild for help right now.", where))}<br/>${esc(t("$AG_UI_PetitionsEmpty2", "The Guild hears of new requests every few days."))}</div>`;
-    const { items, pages } = paged("petitions", petitions, ROWS);
-    return `<div class="bar-top">${tabs}<span class="sum caps"><b>${petitions.length}</b> ${esc(t("$AG_UI_Posted", "posted"))}</span></div>` +
+    /* the hall lists every hold's requests, hold by hold; its hold button shows one hold's alone (as on the missives) */
+    const hall = !!data.hall, order = (data.holds || []).map((h) => h.key);
+    const all = hall ? petitions.slice().sort((a, b) => order.indexOf(a.hold) - order.indexOf(b.hold)) : petitions;
+    const list = hall && qhold !== "@all" ? all.filter((x) => x.hold === qhold) : all;
+    const pick = hall ? `<div class="qfilter"><button class="btn qhold ${holdPick ? "open" : ""}" data-qpick="1">${esc(t("$AG_UI_HoldPick", "Hold:"))} <span class="v">${esc(holdName(qhold))}</span> ${holdPick ? "&#x25B4;" : "&#x25BE;"}</button></div>` : "";
+    const top = `<div class="bar-top">${tabs}${list.length ? `<span class="sum caps"><b>${list.length}</b> ${esc(t("$AG_UI_Posted", "posted"))}</span>` : ""}</div>${pick}`;
+    if (hall && holdPick) return top + holdGrid(all, t("$AG_UI_ChooseHoldPetitions", "Choose a hold to see only its people's requests."));
+    if (!list.length) return top + `<div class="empty">${esc(hall && qhold === "@all" ? t("$AG_UI_PetitionsEmptyAll", "Nobody in Skyrim has asked the Guild for help right now.")
+                                                                                   : t("$AG_UI_PetitionsEmpty", "Nobody in {0} has asked the Guild for help right now.", hall ? holdName(qhold) : where))}<br/>${esc(t("$AG_UI_PetitionsEmpty2", "The Guild hears of new requests every few days."))}</div>`;
+    /* who asks and where they live; the hall adds the hold, unless the place already is its name */
+    const meta = (x) => {
+      const place = hall && x.holdName && x.holdName !== x.place ? (x.place ? t("$AG_UI_PetitionPlaceHold", "{0}, {1}", x.place, x.holdName) : x.holdName) : x.place;
+      return place ? t("$AG_UI_PetitionMeta", "Request from {0} · {1}", x.who, place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0}", x.who);
+    };
+    const { items, pages } = paged("petitions", list, ROWS);
+    return top +
       items.map((x) => `<div class="row tight"><div class="body"><div class="title">${esc(x.title)}</div>
-        <div class="detail">${esc(x.place ? t("$AG_UI_PetitionMeta", "Request from {0} · {1}", x.who, x.place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0}", x.who))}</div></div>
+        <div class="detail">${esc(meta(x))}</div></div>
         <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`).join("") +
       pager("petitions", pages) + hint;
   }

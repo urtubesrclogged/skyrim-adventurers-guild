@@ -10,6 +10,7 @@
 #include "Counter.h"
 #include "Dungeons.h"
 #include "Guild.h"
+#include "GuildHall.h"
 #include "Loc.h"
 #include "PetitionText.h"
 
@@ -38,6 +39,7 @@ namespace AG::PetitionWatch
 		constexpr int         kAsksPerDay = 8;      // language-model calls for one hold in a game day
 		constexpr auto        kPoll = std::chrono::seconds(6);       // while SkyrimNet reads the hold
 		constexpr auto        kBackOff = std::chrono::minutes(10);   // nothing to post, or the model did not answer
+		constexpr auto        kRetry = std::chrono::minutes(1);      // SkyrimNet could not read the hold just now
 
 		using Clock = std::chrono::steady_clock;
 
@@ -62,6 +64,7 @@ namespace AG::PetitionWatch
 			float             askDay{ -100.0f };   // the day the asks below were counted in
 			int               asks{ 0 };
 			Clock::time_point nextTry{};
+			bool              reading{ false };    // SkyrimNet is reading it for us: the other holds wait
 		};
 
 		std::mutex                             g_lock;
@@ -279,53 +282,54 @@ namespace AG::PetitionWatch
 			return queued;
 		}
 
-		// Keep the hold the player is in supplied with requests. Game thread.
-		void Supply()
+		enum class Turn { kIdle, kReading, kWriting };
+
+		// One hold's turn: a place free on its board, or a request up long enough to give its place to another. kIdle
+		// when the hold wants nothing now, kReading while SkyrimNet reads it, kWriting when a notice was asked for.
+		// Game thread.
+		Turn SupplyHold(const std::string& a_city, RE::FormID a_hold)
 		{
-			if (!Guild::Registered() || Guild::Dormant()) return;
-			const auto city = Dungeons::CityHere();
-			if (city.empty()) return;
 			const auto  now = Clock::now();
 			const float today = Today();
 			std::unordered_set<RE::FormID> skip;
 			{
 				std::lock_guard l(g_lock);
-				if (g_writing) return;
-				auto& hold = g_holds[city];
-				if (now < hold.nextTry) return;
+				auto& hold = g_holds[a_city];
+				if (now < hold.nextTry) return hold.reading ? Turn::kReading : Turn::kIdle;
 				int  posted = 0;
 				bool stale = false;  // one has been up long enough to give its place to another
 				for (auto& p : g_petitions) {
 					skip.insert(p.quest);
-					if (p.city != city || p.state != State::kPosted) continue;
+					if (p.city != a_city || p.state != State::kPosted) continue;
 					++posted;
 					stale = stale || today - p.postedDay >= kRotateDays;
-				}
-				if (posted >= kPerHold && !stale) {
-					hold.nextTry = now + kBackOff;
-					return;
 				}
 				if (today - hold.askDay >= 1.0f) {
 					hold.askDay = today;
 					hold.asks = 0;
 				}
-				if (hold.asks >= kAsksPerDay) {
+				if ((posted >= kPerHold && !stale) || hold.asks >= kAsksPerDay) {
+					hold.reading = false;
 					hold.nextTry = now + kBackOff;
-					return;
+					return Turn::kIdle;
 				}
 				skip.insert(g_declined.begin(), g_declined.end());
 				hold.nextTry = now + kPoll;  // whatever happens below, not before the next poll
 				if (today - hold.scanDay >= kScanDays) {
-					hold.scanDay = today;
-					PublicRefreshQuestLeads(0);  // the hold the player is in; SkyrimNet reads it in the background
-					return;
+					// SkyrimNet reads the hold in the background, wherever the player is
+					hold.reading = PublicRefreshQuestLeads(a_hold);
+					if (hold.reading) {
+						hold.scanDay = today;
+						return Turn::kReading;
+					}
+					hold.nextTry = now + kRetry;  // its quest dialogue is not ready yet
+					return Turn::kIdle;
 				}
 			}
 
-			const auto answer = nlohmann::json::parse(PublicGetQuestLeads(0, 0), nullptr, false);
-			if (!answer.is_object()) return;
-			const auto state = answer.value("state", "");
-			if (state == "scanning") return;  // asked again at the next poll
+			const auto answer = nlohmann::json::parse(PublicGetQuestLeads(a_hold, 0), nullptr, false);
+			const auto state = answer.is_object() ? answer.value("state", "") : std::string();
+			if (state == "scanning") return Turn::kReading;  // asked again at the next poll
 			std::vector<Lead> leads;
 			if (state == "ready") {
 				for (auto& j : answer.value("leads", nlohmann::json::array())) {
@@ -355,11 +359,18 @@ namespace AG::PetitionWatch
 			}
 
 			std::lock_guard l(g_lock);
-			auto& hold = g_holds[city];
-			if (g_writing) return;
+			auto& hold = g_holds[a_city];
+			hold.reading = false;
+			if (g_writing) return Turn::kWriting;
+			if (state != "ready") {
+				// the read did not run (a load, a game that did not answer): asked for again
+				hold.scanDay = -100.0f;
+				hold.nextTry = Clock::now() + kRetry;
+				return Turn::kIdle;
+			}
 			if (leads.empty()) {
 				hold.nextTry = Clock::now() + kBackOff;  // nobody in this hold has work the Guild has not seen
-				return;
+				return Turn::kIdle;
 			}
 			// those not yet rotated off the board go first; when every one has had its turn, the round starts again
 			if (std::any_of(leads.begin(), leads.end(), [](const Lead& a) { return !g_shown.contains(a.quest); }))
@@ -369,7 +380,37 @@ namespace AG::PetitionWatch
 			static std::mt19937 rng{ std::random_device{}() };
 			auto pick = leads[std::uniform_int_distribution<std::size_t>(0, leads.size() - 1)(rng)];
 			++hold.asks;
-			if (!Write(city, std::move(pick))) hold.nextTry = Clock::now() + kBackOff;
+			if (!Write(a_city, std::move(pick))) {
+				hold.nextTry = Clock::now() + kBackOff;
+				return Turn::kIdle;
+			}
+			return Turn::kWriting;
+		}
+
+		// Keep the boards supplied. The hold the player is in comes first. With the Guild Hall, whose counter lists every
+		// hold's requests, the other holds follow: one is read at a time, and they take turns at a notice, so the hall's
+		// list fills evenly. Game thread.
+		void Supply()
+		{
+			if (!Guild::Registered() || Guild::Dormant()) return;
+			{
+				std::lock_guard l(g_lock);
+				if (g_writing) return;  // one notice at a time
+			}
+			const auto& holds = Dungeons::CounterHolds();
+			const auto  here = Dungeons::CityHere();
+			for (auto& [city, id] : holds)
+				if (city == here && SupplyHold(city, id) != Turn::kIdle) return;
+			if (!GuildHall::Loaded() || holds.empty()) return;
+			static std::size_t next = 0;
+			for (std::size_t i = 0; i < holds.size(); ++i) {
+				const auto at = (next + i) % holds.size();
+				if (holds[at].first == here) continue;
+				const auto turn = SupplyHold(holds[at].first, holds[at].second);
+				if (turn == Turn::kIdle) continue;
+				next = turn == Turn::kWriting ? at + 1 : at;  // a hold being read keeps its turn; after a notice the next has it
+				return;
+			}
 		}
 
 		const Petition* Find(const std::string& a_id)
@@ -484,7 +525,9 @@ namespace AG::PetitionWatch
 		std::lock_guard l(g_lock);
 		for (auto& p : g_petitions) {
 			if (p.state != State::kPosted || (!a_city.empty() && p.city != a_city)) continue;
-			out.push_back({ { "id", p.id }, { "title", p.title }, { "who", p.who }, { "place", p.place }, { "city", p.city } });
+			nlohmann::json row{ { "id", p.id }, { "title", p.title }, { "who", p.who }, { "place", p.place }, { "city", p.city } };
+			GuildHall::NameHold(row);  // its hold, for the hall's list of every hold
+			out.push_back(std::move(row));
 		}
 		return out;
 	}

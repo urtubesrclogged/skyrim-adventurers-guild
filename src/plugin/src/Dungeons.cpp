@@ -848,6 +848,18 @@ namespace AG::Dungeons
 
 	std::string CityOf(RE::BGSLocation* a_loc) { return CounterCityOf(a_loc); }
 
+	const std::vector<std::pair<std::string, RE::FormID>>& CounterHolds()
+	{
+		static const auto holds = [] {
+			std::vector<std::pair<std::string, RE::FormID>> out;
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			for (auto& h : kCounterHolds)
+				if (auto* loc = dh ? dh->LookupForm<RE::BGSLocation>(h.id, h.plugin) : nullptr) out.emplace_back(h.city, loc->GetFormID());
+			return out;
+		}();
+		return holds;
+	}
+
 	int RankOf(const RE::BGSLocation* a_loc)
 	{
 		if (!a_loc) return -1;

@@ -50,7 +50,7 @@ Works in Skyrim VR and in regular Skyrim Special Edition.
   - Provincial Notices, with [The Notice Board](https://www.nexusmods.com/skyrimspecialedition/mods/3218) installed.
   - Townsfolk Requests, with SkyrimNet installed: people of the hold who have work for an adventurer, each written up
     in their own words. Taking one marks the person in your journal; their quest begins when you speak to them. No
-    rank: the report is ranked by where the work took you.
+    rank: the report is ranked by where the work took you. The Guild Hall lists every hold's.
 - **Reports**: hand in finished quests and cleared dungeons at any counter for gold, Merit and Reputation.
 - **Trophies**: sell proof of your hunts to the Guild for Merit.
 - **Guild Services**, paid for with Merit:
