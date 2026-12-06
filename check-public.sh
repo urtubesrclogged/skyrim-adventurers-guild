@@ -47,7 +47,9 @@ if not words:
 leak = re.compile("|".join([r"C:[/\\]mods", r"C:[/\\]Users", r"/c/Users", r"C:[/\\]dev[/\\]", r"FUS v5", r"Librum"]
                            + [r"\b" + re.escape(w) + r"\b" for w in words]), re.I)
 about = re.compile(r"\b(the author|the user)\b|\bfuck|\bshit\b|\bgoddamn", re.I)
-third_party = ("LICENSE", "config/PrismaUI/views/AdventurersGuild/fonts/Cyrodiil-OFL.txt", "src/plugin/src/MagelightUI_API.h")
+third_party = ("LICENSE", "config/PrismaUI/views/AdventurersGuild/fonts/Cyrodiil-OFL.txt", "src/plugin/src/MagelightUI_API.h",
+               "src/plugin/external/skyrimnet/PublicAPI.h", "src/plugin/external/skyrimnet/PublicAPIMemoryQuery.h",
+               "src/plugin/external/skyrimnet/PublicAPIDiaryQuery.h")
 for f in files:
     if f in ("check-public.sh", "package-source.sh", "packaging/package.py"):
         continue  # hold the path patterns themselves
