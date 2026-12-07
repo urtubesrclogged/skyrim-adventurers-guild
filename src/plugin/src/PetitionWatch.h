@@ -8,7 +8,8 @@
 #include <nlohmann/json.hpp>
 
 // Townsfolk requests (with SkyrimNet, optional): the people of a hold who have work for an adventurer, posted with
-// the Guild. Nothing here runs unless SkyrimNet.dll is loaded and its plugin API has quest leads (v19).
+// the Guild. Nothing is posted unless SkyrimNet.dll is loaded and its plugin API has quest leads (v19); a request
+// already taken is followed, reported and cleared on uninstall without it.
 //
 // What a request is: SkyrimNet reads, for each named person of a hold, the dialogue they would
 // offer right now, and reports those with a line that opens a quest the player has not begun (a "lead": who, where,
@@ -35,7 +36,7 @@
 namespace AG::PetitionWatch
 {
 	void Register();  // at kDataLoaded: SkyrimNet's quest leads found, the pointer quest resolved
-	bool Active();    // SkyrimNet answers and AdventurersGuild.esp has the pointer quest
+	bool Active();    // the counter shows the tab: SkyrimNet answers, and reads the holds or has something posted
 
 	void Tick();      // game thread, on the Guild's few-second beat: post, follow what was taken, report what is done
 

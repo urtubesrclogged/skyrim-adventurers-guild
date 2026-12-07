@@ -13,7 +13,8 @@
   hold has gets its turn before any comes back.
 - An inn lists its own hold's requests. The Guild Hall lists every hold's, three from each, with the hold button to
   see one hold alone: with the hall installed the Guild keeps every hold supplied, wherever you are.
-- Needs a SkyrimNet with quest leads (plugin API 19); without it the tab is not there.
+- Needs a SkyrimNet with quest leads (plugin API 19) and its Dialogue Actions on; without them the tab is not there.
+  A request already taken is still followed and reported without them.
 
 ## 2.0.0-beta.3
 

@@ -314,8 +314,18 @@ Function ShowPetition(Quest akQuest, Int aiSlot, Actor akWho) Global
 	If !akQuest || !akWho
 		Return
 	EndIf
-	If !akQuest.IsRunning()
+	If !akQuest.IsRunning() && !akQuest.IsStarting()
 		akQuest.Start()
+	EndIf
+	; a second request taken in the same visit may find the quest still starting for the first: its aliases are filled
+	; as it starts, so the person is put in theirs once it has (at most a few seconds, menus open or not)
+	Int waits = 0
+	While akQuest.IsStarting() && waits < 50
+		Utility.WaitMenuMode(0.1)
+		waits += 1
+	EndWhile
+	If !akQuest.IsRunning()
+		Return
 	EndIf
 	ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + aiSlot) as ReferenceAlias
 	If !who

@@ -13,6 +13,7 @@
 #include "GuildHall.h"
 #include "Loc.h"
 #include "PetitionText.h"
+#include "PrismaToast.h"
 
 // SkyrimNet's plugin API (MIT, see THIRD_PARTY_NOTICES.md): function pointers resolved from SkyrimNet.dll at run time.
 #include "../external/skyrimnet/PublicAPI.h"
@@ -21,6 +22,7 @@
 #include <chrono>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,6 +42,10 @@ namespace AG::PetitionWatch
 		constexpr auto        kPoll = std::chrono::seconds(6);       // while SkyrimNet reads the hold
 		constexpr auto        kBackOff = std::chrono::minutes(10);   // nothing to post, or the model did not answer
 		constexpr auto        kRetry = std::chrono::minutes(1);      // SkyrimNet could not read the hold just now
+		constexpr auto        kWriteTimeout = std::chrono::minutes(3);  // a notice with no answer by then is given up
+		// SkyrimNet cannot read a hold until its quest dialogue is built after a load, and never with its Dialogue Actions
+		// off; the two look the same from here. Unreadable for this long, the tab goes (it comes back with the first read).
+		constexpr auto        kUnavailableAfter = std::chrono::minutes(5);
 
 		using Clock = std::chrono::steady_clock;
 
@@ -56,6 +62,7 @@ namespace AG::PetitionWatch
 			int         slot{ -1 };       // kTaken: the pointer quest's alias
 			int         rank{ -1 };       // kBegun: the most dangerous place seen so far
 			int         lastStage{ -1 };  // kBegun: the quest's stage at the last beat
+			bool        objectivesDone{ false };  // kBegun: at the last beat, every objective shown was completed
 		};
 
 		struct Hold
@@ -74,7 +81,12 @@ namespace AG::PetitionWatch
 		std::unordered_map<std::string, Hold>  g_holds;     // by counter city; not saved
 		bool                                   g_api{ false };
 		bool                                   g_writing{ false };  // one notice is being written
+		std::uint64_t                          g_writeId{ 0 };      // which: only its own answer ends the wait
+		Clock::time_point                      g_writeSince{};
 		std::uint64_t                          g_epoch{ 0 };        // bumped at a load: an answer from before is dropped
+		bool                                   g_unavailable{ false };     // SkyrimNet has not read a hold for kUnavailableAfter
+		std::optional<Clock::time_point>       g_unreadableSince;          // the first refused read since the last good one
+		bool                                   g_sweep{ false };    // after a load: clear pointers no taken request owns
 		RE::TESQuest*                          g_quest{ nullptr };
 
 		float Today()
@@ -92,6 +104,42 @@ namespace AG::PetitionWatch
 			if (a_q->IsCompleted()) return true;
 			for (auto* obj : a_q->objectives)
 				if (obj && obj->state.get() != RE::QUEST_OBJECTIVE_STATE::kDormant) return true;
+			return false;
+		}
+
+		// Every objective the journal showed was completed, and none failed or is still open. Many favours end this way:
+		// their objectives completed and the quest stopped, never marked completed itself. Empty when no objective has
+		// a state (none shown, or all cleared).
+		std::optional<bool> ObjectivesDone(RE::TESQuest* a_q)
+		{
+			if (!a_q) return std::nullopt;
+			bool any = false;
+			for (auto* obj : a_q->objectives) {
+				if (!obj) continue;
+				switch (obj->state.get()) {
+				case RE::QUEST_OBJECTIVE_STATE::kCompleted:
+				case RE::QUEST_OBJECTIVE_STATE::kCompletedDisplayed:
+					any = true;
+					break;
+				case RE::QUEST_OBJECTIVE_STATE::kDormant:
+					break;
+				default:
+					return false;  // still shown, or failed
+				}
+			}
+			return any ? std::optional<bool>(true) : std::nullopt;
+		}
+
+		// The pointer quest's objective of a slot is in the journal.
+		bool Shown(int a_slot)
+		{
+			if (!g_quest) return false;
+			for (auto* obj : g_quest->objectives) {
+				if (!obj || obj->index != 10 + a_slot) continue;
+				const auto s = obj->state.get();
+				return s == RE::QUEST_OBJECTIVE_STATE::kDisplayed || s == RE::QUEST_OBJECTIVE_STATE::kCompletedDisplayed ||
+				       s == RE::QUEST_OBJECTIVE_STATE::kFailedDisplayed;
+			}
 			return false;
 		}
 
@@ -160,6 +208,17 @@ namespace AG::PetitionWatch
 			bool                     changed = false;
 			{
 				std::lock_guard l(g_lock);
+				if (g_sweep) {
+					// a pointer the save kept for a request it no longer has (its person's or quest's mod gone): cleared
+					g_sweep = false;
+					for (int s = 0; s < kSlots; ++s) {
+						const bool owned = std::any_of(g_petitions.begin(), g_petitions.end(), [s](const Petition& p) { return p.state == State::kTaken && p.slot == s; });
+						if (!owned && Shown(s)) {
+							SKSE::log::info("PetitionWatch: slot {} pointed at a request this save no longer has: cleared", s);
+							Unpoint(s, false);
+						}
+					}
+				}
 				for (auto it = g_petitions.begin(); it != g_petitions.end();) {
 					auto& p = *it;
 					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(p.quest);
@@ -174,6 +233,7 @@ namespace AG::PetitionWatch
 							p.state = State::kBegun;
 							p.lastStage = q->GetCurrentStageID();
 							p.rank = PlaceRank();
+							p.objectivesDone = ObjectivesDone(q).value_or(false);
 							changed = true;
 						} else if (!Alive(p.npc)) {
 							Unpoint(p.slot, false);
@@ -186,11 +246,18 @@ namespace AG::PetitionWatch
 							p.lastStage = stage;
 							p.rank = std::max(p.rank, PlaceRank());
 						}
-						if (q->IsCompleted()) {
+						// done: marked completed, or stopped with every objective it showed completed (as they stand, or as
+						// they stood at the last beat if the stop cleared them). Stopped any other way (failed, abandoned): no report.
+						const bool stopped = !q->IsCompleted() && q->IsStopped();
+						const auto ended = ObjectivesDone(q);
+						if (q->IsCompleted() || (stopped && ended.value_or(p.objectivesDone))) {
 							done.push_back({ std::max(0, std::max(p.rank, PlaceRank())), p.title });
 							drop = true;
-						} else if (q->IsStopped()) {
-							drop = true;  // failed, or ended some other way: nothing to report
+						} else if (stopped) {
+							SKSE::log::info("PetitionWatch: {} ({}) stopped without its objectives completed: no report", p.id, p.who);
+							drop = true;
+						} else {
+							p.objectivesDone = ended.value_or(false);
 						}
 					}
 					if (drop) {
@@ -202,7 +269,12 @@ namespace AG::PetitionWatch
 					}
 				}
 			}
-			for (auto& d : done) Guild::OnPetitionCompleted(d.rank, d.title);
+			for (auto& d : done) {
+				PrismaToast::Show(Loc::T("$AG_Toast_Petition", "REQUEST COMPLETE"), Loc::T("$AG_Toast_MissiveSub", "Submit your report at any guild counter"), {},
+					PrismaToast::Priority::kImportant, PrismaToast::Cue::kComplete);
+				Guild::OnPetitionCompleted(d.rank, d.title);
+				SKSE::log::info("PetitionWatch: request seen through (rank {}): {}", d.rank, d.title);
+			}
 			for (auto& s : said) Hud(s);
 			if (changed && Counter::IsOpen()) Counter::Refresh();
 		}
@@ -215,12 +287,12 @@ namespace AG::PetitionWatch
 		};
 
 		// The model's answer, on the game thread.
-		void OnWritten(std::uint64_t a_epoch, const std::string& a_city, Lead a_lead, std::string a_response, bool a_ok)
+		void OnWritten(std::uint64_t a_epoch, std::uint64_t a_write, const std::string& a_city, Lead a_lead, std::string a_response, bool a_ok)
 		{
 			bool posted = false;
 			{
 				std::lock_guard l(g_lock);
-				g_writing = false;
+				if (a_write == g_writeId) g_writing = false;  // a late answer, given up on, does not end a newer wait
 				if (a_epoch != g_epoch) return;  // another save since
 				auto& hold = g_holds[a_city];
 				const auto notice = a_ok ? PetitionText::Parse(a_response) : PetitionText::Notice{};
@@ -268,18 +340,40 @@ namespace AG::PetitionWatch
 		// g_lock held. Ask the model about one lead. False when the call could not be made.
 		bool Write(const std::string& a_city, Lead a_lead)
 		{
+			// the one lead asked about: SkyrimNet registers whoever it is asked the UUID of, so only this one
+			a_lead.context["npcUUID"] = PublicFormIDToUUID ? PublicFormIDToUUID(a_lead.npc) : 0ull;
 			const auto context = a_lead.context.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 			const auto epoch = g_epoch;
+			const auto write = ++g_writeId;
 			g_writing = true;
+			g_writeSince = Clock::now();
 			const bool queued = PublicSendCustomPromptToLLM(kPrompt, "", context.c_str(),
-				[epoch, a_city, lead = std::move(a_lead)](const char* a_response, int a_success) {
+				[epoch, write, a_city, lead = std::move(a_lead)](const char* a_response, int a_success) {
 					// a SkyrimNet worker: only copy and hand over
-					SKSE::GetTaskInterface()->AddTask([epoch, a_city, lead, response = std::string(a_response ? a_response : ""), ok = a_success == 1] {
-						OnWritten(epoch, a_city, lead, response, ok);
+					SKSE::GetTaskInterface()->AddTask([epoch, write, a_city, lead, response = std::string(a_response ? a_response : ""), ok = a_success == 1] {
+						OnWritten(epoch, write, a_city, lead, response, ok);
 					});
 				});
 			if (!queued) g_writing = false;
 			return queued;
+		}
+
+		// g_lock held. SkyrimNet read a hold (a_ok), or refused to. Refused for kUnavailableAfter, the tab goes.
+		void Readable(bool a_ok)
+		{
+			if (a_ok) {
+				g_unreadableSince.reset();
+				if (g_unavailable) SKSE::log::info("PetitionWatch: SkyrimNet reads the holds again: townsfolk requests are back");
+				g_unavailable = false;
+				return;
+			}
+			const auto now = Clock::now();
+			if (!g_unreadableSince) g_unreadableSince = now;
+			if (!g_unavailable && now - *g_unreadableSince >= kUnavailableAfter) {
+				g_unavailable = true;
+				SKSE::log::warn("PetitionWatch: SkyrimNet has read no hold for {} minutes (are its Dialogue Actions off?): the Townsfolk Requests tab is hidden until it does",
+					std::chrono::duration_cast<std::chrono::minutes>(kUnavailableAfter).count());
+			}
 		}
 
 		enum class Turn { kIdle, kReading, kWriting };
@@ -322,7 +416,9 @@ namespace AG::PetitionWatch
 						hold.scanDay = today;
 						return Turn::kReading;
 					}
-					hold.nextTry = now + kRetry;  // its quest dialogue is not ready yet
+					// its quest dialogue is not ready yet, or its Dialogue Actions are off
+					Readable(false);
+					hold.nextTry = now + (g_unavailable ? kBackOff : kRetry);
 					return Turn::kIdle;
 				}
 			}
@@ -345,7 +441,6 @@ namespace AG::PetitionWatch
 					lead.place = j.value("locationName", "");
 					if (lead.who.empty()) continue;
 					lead.context = {
-						{ "npcUUID", PublicFormIDToUUID ? PublicFormIDToUUID(lead.npc) : 0ull },
 						{ "npcName", lead.who },
 						{ "place", lead.place },
 						{ "questName", j.value("questName", "") },
@@ -361,13 +456,15 @@ namespace AG::PetitionWatch
 			std::lock_guard l(g_lock);
 			auto& hold = g_holds[a_city];
 			hold.reading = false;
-			if (g_writing) return Turn::kWriting;
 			if (state != "ready") {
 				// the read did not run (a load, a game that did not answer): asked for again
+				Readable(false);
 				hold.scanDay = -100.0f;
-				hold.nextTry = Clock::now() + kRetry;
+				hold.nextTry = Clock::now() + (g_unavailable ? kBackOff : kRetry);
 				return Turn::kIdle;
 			}
+			Readable(true);
+			if (g_writing) return Turn::kWriting;
 			if (leads.empty()) {
 				hold.nextTry = Clock::now() + kBackOff;  // nobody in this hold has work the Guild has not seen
 				return Turn::kIdle;
@@ -395,6 +492,11 @@ namespace AG::PetitionWatch
 			if (!Guild::Registered() || Guild::Dormant()) return;
 			{
 				std::lock_guard l(g_lock);
+				if (g_writing && Clock::now() - g_writeSince >= kWriteTimeout) {
+					SKSE::log::warn("PetitionWatch: no answer to notice {} after {} minutes: given up", g_writeId,
+						std::chrono::duration_cast<std::chrono::minutes>(kWriteTimeout).count());
+					g_writing = false;
+				}
 				if (g_writing) return;  // one notice at a time
 			}
 			const auto& holds = Dungeons::CounterHolds();
@@ -423,26 +525,33 @@ namespace AG::PetitionWatch
 
 	void Register()
 	{
-		if (!GetModuleHandleW(L"SkyrimNet.dll")) return;
+		// the pointer quest even without SkyrimNet: requests taken in a game that had it are still followed, reported
+		// and, on Prepare to Uninstall, cleared
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		g_quest = dh ? dh->LookupForm<RE::TESQuest>(kQuestId, kPlugin) : nullptr;
 		if (!g_quest) {
 			SKSE::log::error("PetitionWatch: AG_PetitionQuest (0xCDE) is missing - is AdventurersGuild.esp from this version?");
 			return;
 		}
+		if (!GetModuleHandleW(L"SkyrimNet.dll")) return;
 		FindFunctions();
 		g_api = PublicGetQuestLeads && PublicRefreshQuestLeads && PublicSendCustomPromptToLLM;
 		SKSE::log::info("PetitionWatch: SkyrimNet plugin API v{}: townsfolk requests {}", PublicGetVersion ? PublicGetVersion() : 0,
 			g_api ? "on" : "off (quest leads need v19)");
 	}
 
-	bool Active() { return g_api && g_quest; }
+	bool Active()
+	{
+		if (!g_api || !g_quest) return false;
+		std::lock_guard l(g_lock);
+		return !g_unavailable || std::any_of(g_petitions.begin(), g_petitions.end(), [](const Petition& p) { return p.state == State::kPosted; });
+	}
 
 	void Tick()
 	{
-		if (!Active() || !RE::PlayerCharacter::GetSingleton()) return;
-		Follow();
-		Supply();
+		if (!g_quest || !RE::PlayerCharacter::GetSingleton()) return;
+		Follow();  // what was taken is followed with or without SkyrimNet
+		if (g_api) Supply();
 	}
 
 	nlohmann::json Save()
@@ -452,7 +561,7 @@ namespace AG::PetitionWatch
 		for (auto& p : g_petitions) {
 			posted.push_back({ { "npc", Adventurers::StableKey(RE::TESForm::LookupByID(p.npc)) }, { "quest", Adventurers::StableKey(RE::TESForm::LookupByID(p.quest)) },
 				{ "city", p.city }, { "who", p.who }, { "place", p.place }, { "title", p.title }, { "text", p.text }, { "day", p.postedDay },
-				{ "state", static_cast<int>(p.state) }, { "slot", p.slot }, { "rank", p.rank }, { "stage", p.lastStage } });
+				{ "state", static_cast<int>(p.state) }, { "slot", p.slot }, { "rank", p.rank }, { "stage", p.lastStage }, { "done", p.objectivesDone } });
 		}
 		auto declined = nlohmann::json::array();
 		for (auto id : g_declined)
@@ -468,6 +577,8 @@ namespace AG::PetitionWatch
 		std::lock_guard l(g_lock);
 		++g_epoch;
 		g_writing = false;
+		g_unreadableSince.reset();
+		g_sweep = true;
 		g_petitions.clear();
 		g_declined.clear();
 		g_shown.clear();
@@ -491,6 +602,7 @@ namespace AG::PetitionWatch
 			p.slot = std::clamp(j.value("slot", -1), -1, kSlots - 1);
 			p.rank = j.value("rank", -1);
 			p.lastStage = j.value("stage", -1);
+			p.objectivesDone = j.value("done", false);
 			if (p.state == State::kTaken) Label(p);
 			g_petitions.push_back(std::move(p));
 		}
@@ -505,6 +617,8 @@ namespace AG::PetitionWatch
 		std::lock_guard l(g_lock);
 		++g_epoch;
 		g_writing = false;
+		g_unreadableSince.reset();
+		g_sweep = true;
 		g_petitions.clear();
 		g_declined.clear();
 		g_shown.clear();
@@ -521,7 +635,7 @@ namespace AG::PetitionWatch
 	nlohmann::json Postings(const std::string& a_city)
 	{
 		auto out = nlohmann::json::array();
-		if (!Active()) return out;
+		if (!g_api || !g_quest) return out;
 		std::lock_guard l(g_lock);
 		for (auto& p : g_petitions) {
 			if (p.state != State::kPosted || (!a_city.empty() && p.city != a_city)) continue;
@@ -560,7 +674,7 @@ namespace AG::PetitionWatch
 		{
 			std::lock_guard l(g_lock);
 			auto it = std::find_if(g_petitions.begin(), g_petitions.end(), [&](const Petition& p) { return p.id == a_id; });
-			if (!Active() || it == g_petitions.end() || it->state != State::kPosted) return Loc::T("$AG_Petition_Gone", "That request is no longer posted.");
+			if (!g_api || !g_quest || it == g_petitions.end() || it->state != State::kPosted) return Loc::T("$AG_Petition_Gone", "That request is no longer posted.");
 			auto* q = RE::TESForm::LookupByID<RE::TESQuest>(it->quest);
 			if (!q || Begun(q) || !Alive(it->npc)) {
 				g_petitions.erase(it);

@@ -17,8 +17,8 @@
 //   NOTICE: (the rest, any number of lines)
 //
 // "REQUEST: no" needs nothing more. Labels are matched without regard to case, with or without markdown emphasis
-// around them. An answer with no REQUEST line, or a yes with no notice, is unreadable: the lead is asked about again
-// later rather than struck. No game types: this file stands alone.
+// around them, and a code fence around the answer is dropped. An answer with no REQUEST line, or a yes with no notice,
+// is unreadable: the lead is asked about again later rather than struck. No game types: this file stands alone.
 namespace AG::PetitionText
 {
 	enum class Verdict { kUnreadable, kNo, kYes };
@@ -31,7 +31,7 @@ namespace AG::PetitionText
 
 	inline std::string Trim(std::string_view a_s)
 	{
-		const auto skip = [](unsigned char c) { return std::isspace(c) || c == '*' || c == '#' || c == '"'; };
+		const auto skip = [](unsigned char c) { return std::isspace(c) || c == '*' || c == '#' || c == '"' || c == '`'; };
 		while (!a_s.empty() && skip(static_cast<unsigned char>(a_s.front()))) a_s.remove_prefix(1);
 		while (!a_s.empty() && skip(static_cast<unsigned char>(a_s.back()))) a_s.remove_suffix(1);
 		return std::string(a_s);
@@ -41,7 +41,7 @@ namespace AG::PetitionText
 	inline bool After(std::string_view a_line, std::string_view a_label, std::string& a_out)
 	{
 		std::size_t i = 0;
-		while (i < a_line.size() && (std::isspace(static_cast<unsigned char>(a_line[i])) || a_line[i] == '*' || a_line[i] == '#')) ++i;
+		while (i < a_line.size() && (std::isspace(static_cast<unsigned char>(a_line[i])) || a_line[i] == '*' || a_line[i] == '#' || a_line[i] == '`')) ++i;
 		if (a_line.size() - i < a_label.size()) return false;
 		for (std::size_t k = 0; k < a_label.size(); ++k)
 			if (std::toupper(static_cast<unsigned char>(a_line[i + k])) != a_label[k]) return false;
