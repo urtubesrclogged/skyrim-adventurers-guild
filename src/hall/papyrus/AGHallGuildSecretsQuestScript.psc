@@ -1,7 +1,8 @@
 ;/ Guild Secrets, the Hero quest (tools/hall-private/plans/HERO_QUEST.md; npcs/guild_secrets.json). Started by AdventurersGuild.dll
    once the player is rank S (OnInit takes over). Every stage is set here, from the lines' fragments (AGHallGuildSecretsTIF),
    the aliases' events and this script's polling while Willem walks:
-   10 the card lacks hold stamps - one objective per missing hold (11-19), each done as its hold stamps the card
+   10 the card lacks hold stamps - one objective per missing hold (11-19), each done as its hold stamps the card, or once no
+      one is left alive in the hold to stamp it (AG_Native.HoldNoStamperMask: that stamp is no longer asked for)
    20 all nine stamps - speak to Willem
    30 "Follow me." - he walks the player to the secret door (his escort package)
    32 both at the door: unlocked and opened; he walks in to the ward's pedestal; his talk there (force-greet), the questions,
@@ -45,7 +46,8 @@ Function Begin()
 		Return
 	EndIf
 	RegisterForModEvent("AG_HoldStamped", "OnHoldStamped")
-	If AG_Native.HoldStampMask() == AllNine
+	RegisterForModEvent("AG_HoldNoStamper", "OnHoldStamped")
+	If Math.LogicalOr(AG_Native.HoldStampMask(), AG_Native.HoldNoStamperMask()) == AllNine
 		ToTalk()
 	Else
 		SetStage(10)
@@ -67,6 +69,7 @@ EndFunction
 ; each load: mod events are not saved; the stamps may have changed (a replacement card is blank); a walk resumes its polling
 Function GameLoaded()
 	RegisterForModEvent("AG_HoldStamped", "OnHoldStamped")
+	RegisterForModEvent("AG_HoldNoStamper", "OnHoldStamped")
 	Int s = GetStage()
 	If s >= 30 && s < 100
 		Guard(True)
@@ -95,14 +98,21 @@ Function OnHoldStamped(String eventName, String strArg, Float numArg, Form sende
 	EndIf
 EndFunction
 
-; the objectives follow the card: a hold stamped is done, a hold missing is shown (again, after a blank replacement card)
+; the objectives follow the card: a hold stamped is done, a hold missing is shown (again, after a blank replacement card);
+; a hold with no one left to stamp the card is shown done (the DLL words it so), its stamp no longer asked for
 Function Stamps()
 	Int mask = AG_Native.HoldStampMask()
+	Int noOne = AG_Native.HoldNoStamperMask()
 	Int i = 0
 	While i < 9
 		Int bit = Math.LeftShift(1, i)
 		If Math.LogicalAnd(mask, bit) != 0
 			If IsObjectiveDisplayed(11 + i)
+				SetObjectiveCompleted(11 + i)
+			EndIf
+		ElseIf Math.LogicalAnd(noOne, bit) != 0
+			If !IsObjectiveCompleted(11 + i)
+				SetObjectiveDisplayed(11 + i)
 				SetObjectiveCompleted(11 + i)
 			EndIf
 		Else
@@ -111,7 +121,7 @@ Function Stamps()
 		EndIf
 		i += 1
 	EndWhile
-	If mask == AllNine
+	If Math.LogicalOr(mask, noOne) == AllNine
 		ToTalk()
 	EndIf
 EndFunction

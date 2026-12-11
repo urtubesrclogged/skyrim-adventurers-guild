@@ -3,7 +3,9 @@
    at 08:00 two days later, never two at once (Ghrulek Morndas, Ylva Middas, Zhasim Fredas; Sundas everyone is home).
    Nobody vanishes in front of the player: someone leaves or comes back only while the player is not in the hall's cells, or
    as the Sleep/Wait menu closes (the time passed unseen). A follower travelling with the player, one dead, or one in a fight
-   stays; one who is not in the hall when the contract starts (left somewhere by the player) is not taken from there.
+   stays; one who is not in the hall when the contract starts (left somewhere by the player) is not taken from there. One
+   leaves only once nothing holds them (AG_Native.FreeToGo: a talk, another's package aimed at them, a loading screen);
+   until then they are asked again at the next check, and the first wait of a contract is written to the Papyrus log.
    While one is away their global is 1: the clerks answer "Have you seen ...?" and the absence idles play (away_dialogue.json).
    The weekday is the calendar's (AG_Native.DayOfWeek, 0 Sundas ... 6 Loredas), its hour the GameHour global.
    Each leaving, coming back, and staying because they travel with the player is written to the Papyrus log.
@@ -20,6 +22,7 @@ GlobalVariable Property GameHour Auto
 Actor[] Property HallFolk Auto             ; everyone who lives or works in the hall
 
 Bool[] stayed                               ; told the log this contract that one stays with the player
+Bool[] held                                 ; told the log this contract that something holds one from leaving
 
 Event OnInit()
 	Listen()
@@ -71,7 +74,7 @@ Function FreeStuck()
 		Scene s = stuck[i]
 		If s
 			Quest q = s.GetOwningQuest()
-			Debug.Trace("AGHallAway: stopped " + s + " of " + q + ", which held one of the hall's people past its time")
+			AG_Native.Log("AGHallAway: stopped " + s + " of " + q + ", which held one of the hall's people past its time")
 			s.Stop()
 			If q && q.IsRunning()
 				q.Stop()
@@ -93,6 +96,9 @@ Function Check(Bool abUnseen)
 	If !stayed
 		stayed = new Bool[8]
 	EndIf
+	If !held
+		held = new Bool[8]
+	EndIf
 	Int i = 0
 	While i < Folk.Length
 		Actor a = Folk[i]
@@ -100,20 +106,27 @@ Function Check(Bool abUnseen)
 			Bool away = IsAway(day, hour, LeaveDays[i])
 			If away && AwayGlobals[i].GetValue() < 1
 				If !a.IsDead() && !a.IsDisabled() && !a.IsPlayerTeammate() && !a.IsInCombat() && InHall(a)
-					a.Disable()
-					AwayGlobals[i].SetValue(1)
-					Debug.Trace("AGHallAway: " + a.GetDisplayName() + " left on the contract")
+					If AG_Native.FreeToGo(a)
+						a.Disable()
+						AwayGlobals[i].SetValue(1)
+						held[i] = False
+						AG_Native.Log("AGHallAway: " + a.GetDisplayName() + " left on the contract", True)
+					ElseIf !held[i]
+						held[i] = True
+						AG_Native.Log("AGHallAway: " + a.GetDisplayName() + " waits to leave on the contract: a talk, a package aimed at them or a loading screen holds them")
+					EndIf
 				ElseIf a.IsPlayerTeammate() && !stayed[i]
 					stayed[i] = True
-					Debug.Trace("AGHallAway: " + a.GetDisplayName() + " stays: travelling with the player")
+					AG_Native.Log("AGHallAway: " + a.GetDisplayName() + " stays: travelling with the player")
 				EndIf
 			ElseIf !away && AwayGlobals[i].GetValue() >= 1
 				a.MoveTo(HomeMarkers[i])
 				a.Enable()
 				AwayGlobals[i].SetValue(0)
-				Debug.Trace("AGHallAway: " + a.GetDisplayName() + " came back to the hall")
+				AG_Native.Log("AGHallAway: " + a.GetDisplayName() + " came back to the hall", True)
 			ElseIf !away
 				stayed[i] = False
+				held[i] = False
 			EndIf
 		EndIf
 		i += 1

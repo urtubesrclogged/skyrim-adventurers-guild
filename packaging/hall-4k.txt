@@ -1,0 +1,8 @@
+Adventurers Guild {label} - Hall 4K Textures ({commit})
+
+Larger versions of the Guild Hall's textures, for Adventurers Guild {label} only. Install it after Adventurers Guild and let it
+overwrite. It changes only the hall's own textures, so it does nothing if you chose "Vanilla/Default Textures" in the installer.
+
+Colour: Vanilla Remastered (Ultimate) by WaqasTopNotch, nexusmods.com/skyrimspecialedition/mods/138164
+Normals: The New Normal by Skytinerant, nexusmods.com/skyrimspecialedition/mods/140662
+Both used with credit, as their authors allow. Not for use in paid mods.

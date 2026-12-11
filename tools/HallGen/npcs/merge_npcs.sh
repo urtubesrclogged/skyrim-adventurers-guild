@@ -38,8 +38,15 @@ fi
 
 seq="$here/build/SEQ/${name%.esp}.seq"
 [ -s "$seq" ] || { echo "merge_npcs: npcgen wrote no $seq; nothing merged"; exit 1; }
+# a party in trouble's attackers: their ladders and strengths (npcgen's; Rescue.cpp reads them beside the hall's layout)
+strength="$here/build/rescue_strength.json"
+[ -s "$strength" ] || { echo "merge_npcs: npcgen wrote no $strength; nothing merged"; exit 1; }
+# the named parties: their records' and aliases' IDs (npcgen's; NamedParties.cpp reads them beside the hall's layout)
+named="$here/build/named_parties.json"
+[ -s "$named" ] || { echo "merge_npcs: npcgen wrote no $named; nothing merged"; exit 1; }
 mv "$esp" "$esp.unmerged"
 cp "$out" "$esp"
+mkdir -p "$dir/SKSE/Plugins/AdventurersGuild/Hall"; cp "$strength" "$named" "$dir/SKSE/Plugins/AdventurersGuild/Hall/"
 mkdir -p "$dir/SEQ"; cp "$seq" "$dir/SEQ/"   # the clerks' dialogue quest is start-game-enabled: listed in SEQ, or its topic can fail to appear
 # the clerks' voice files (voice_clerks.py packs them into build/Sound): named from the merged INFO IDs, so they ship as they are
 [ -d "$here/build/Sound" ] && cp -r "$here/build/Sound" "$dir/" || echo "merge_npcs: WARNING no build/Sound yet: the clerks' lines ship silent (run voice_clerks.py)"

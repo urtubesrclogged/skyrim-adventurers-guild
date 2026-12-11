@@ -72,6 +72,8 @@ for c_ in basement lookout; do gate "$L/seams_$c_.log" "$BL" -b -P seam_check.py
 # vanilla's animation and bodies untouched now, checked by door_nif_check.py in the build)
 [ -n "${BUILD:-}" ] && gate "$L/banner.log" python banner_check.py "$BUILD/meshes/AdventurersGuild/Hall2" &
 [ -n "${BUILD:-}" ] && gate "$L/window_emit.log" python window_emit_check.py "$BUILD/AdventurersGuild - Guild Hall.esp" "$BUILD/meshes/AdventurersGuild/Hall2" &
+# (2026-11-29: the panes at p90 1.34 glared white on Community Shaders) the glass no brighter than vanilla's clear glass
+[ -n "${BUILD:-}" ] && gate "$L/glass_level.log" python glass_level_check.py "$BUILD/meshes/AdventurersGuild/Hall2" "$BUILD" &
 [ -n "${BUILD:-}" ] && gate "$L/plaster.log" python plaster_check.py "$BUILD/AdventurersGuild - Guild Hall.esp" "$BUILD/meshes/AdventurersGuild/Hall2" &
 [ -n "${BUILD:-}" ] && gate "$L/lock.log" python lock_check.py "$BUILD/AdventurersGuild - Guild Hall.esp" "$E" ../npcs/schedules.json &
 gate "$L/light_basement.log" python light_check.py "$E/hall2_basement.json" --rooms training:-280,51,336,759,-304 range:336,215,1400,759,-304 cellar:-1465,200,-1100,940,-256 henriette:-1465,-60,-1060,168,-272 &
@@ -103,7 +105,7 @@ PY
 grep -h -E "FAIL|BAD |UNUSABLE|DOORWAY|SWING|POCKET|PINCH|FACING|UNKNOWN " "$L"/*.log | sed 's/[[:space:]]\+/ /g' | sort -u > "$L/fails.txt"
 # (a gate that fell over is no pass: hall2bz's placement gate died on an empty file and 90 failures left this list without a word)
 for f_ in "$L"/*.log; do grep -q -E "^Traceback|Error: |Error.*No such file" "$f_" && echo "FAIL GATE DID NOT RUN $(basename "$f_"): $(tail -1 "$f_" | cut -c1-120)" >> "$L/fails.txt"; done
-for f_ in ${BUILD:+banner} ${BUILD:+window_emit} ${BUILD:+plaster} ${BUILD:+lock} ${BUILD:+fresh} frame roof_poke hearth place_interior place_basement place_lookout through_interior through_basement through_lookout centre_interior centre_basement hang contact_interior contact_basement contact_lookout inside_interior inside_basement inside_lookout connect_interior connect_basement connect_lookout routes_interior routes_basement routes_lookout seams_interior seams_basement seams_lookout place_site coplanar coplanar_outside leak_interior leak_lookout leak_basement ivy_interior ivy_basement ivy_lookout; do gate_in_set "$f_" || continue; [ -s "$L/$f_.log" ] || echo "FAIL GATE DID NOT RUN $f_: no log" >> "$L/fails.txt"; done
+for f_ in ${BUILD:+banner} ${BUILD:+window_emit} ${BUILD:+glass_level} ${BUILD:+plaster} ${BUILD:+lock} ${BUILD:+fresh} frame roof_poke hearth place_interior place_basement place_lookout through_interior through_basement through_lookout centre_interior centre_basement hang contact_interior contact_basement contact_lookout inside_interior inside_basement inside_lookout connect_interior connect_basement connect_lookout routes_interior routes_basement routes_lookout seams_interior seams_basement seams_lookout place_site coplanar coplanar_outside leak_interior leak_lookout leak_basement ivy_interior ivy_basement ivy_lookout; do gate_in_set "$f_" || continue; [ -s "$L/$f_.log" ] || echo "FAIL GATE DID NOT RUN $f_: no log" >> "$L/fails.txt"; done
 sort -u -o "$L/fails.txt" "$L/fails.txt"
 grep -h "^HANG" "$L/hang.log" | cut -c1-90
 for f in hearth seams_interior contact_interior contact_basement contact_lookout through_interior through_lookout through_basement centre_interior centre_basement physics routes_interior routes_basement routes_lookout light_interior light_basement light_lookout; do

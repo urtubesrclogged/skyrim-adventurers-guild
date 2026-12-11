@@ -40,6 +40,14 @@ namespace Nav
 	// once if the fit is in, and again after every fit
 	struct OutdoorDoor { RE::FormID inside = 0, outside = 0; RE::NiPoint3 landing; };
 	void        OutdoorSetDoors(const std::vector<OutdoorDoor>& a_doors);
+	// (2026-12-04) the other doors' inside halves taken off the interior's door lists: NPCs path out by the front door alone
+	void        OutdoorFrontDoorOnly(const std::vector<RE::FormID>& a_otherInsides);
+	// A world point in the hall's outline where nobody can stand (under a deck, in the walls): off the hall's outdoor navmesh, by
+	// its file. The nearest point of that navmesh to put one there on; none: the point is fine (or outside the outline)
+	std::optional<RE::NiPoint3> OffHallNavmesh(const RE::NiPoint3& a_p);
+	// Whether the hall's outdoor navmesh is fitted into the ground's now (by swap or applied): only then does a point put on it
+	// stay walkable, rather than the AI walking back to the ground's navmesh under it
+	bool        OutdoorIn();
 	// The outdoor navmesh's diagnostic (AGHallNative.OutdoorNav): "status", "watch", "last"
 	std::string OutdoorNavStep(const std::string& a_step);
 	// The stair foot (world x y z, on the land) that the door landing nearest a_out leads down to, from outdoor_nav.json alone;

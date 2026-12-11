@@ -69,8 +69,10 @@ namespace AG::GuildHall
 	// screen-space GI; with Community Shaders' SSGI on, whose bounce adds what they would, its template and image space come
 	// back down. Read from Community Shaders' own settings, so a player's GI setting is followed at the next start.
 	void TuneLighting();
-	void ApplyLux();     // with Lux.esp loaded: the hall's three cells on Lux's house template and image space
+	void ApplyLux();     // with Lux installed (its records, not just a Lux.esp): the hall's three cells on Lux's house template and image space
 	void ApplyHelios();  // with Helios.esp loaded: the hall's two windowed cells Show Sky + Use Sky Lighting on Helios_WeatherPineForest
+	void KeepOutAmbientScenes();  // at kDataLoaded, with Goblands loaded: its Actor Dialogue nodes take none of the hall's people
+	bool KeptOut(const RE::TESQuest* a_quest);  // a quest of those nodes (StuckScenes stops it at once)
 	void BasementAcoustics();  // at kDataLoaded: the basement's own acoustic space takes vanilla's stone cellar reverb, no sound region
 	void VanillaLighting();      // at kDataLoaded, after Lux and Helios: without Light Limit Fix, the hall's ambient raised
 	void SwitchVanillaLights();  // at every load: the lights that need Light Limit Fix on or off by their cells' switches
@@ -86,5 +88,6 @@ namespace AG::GuildHall
 	// PrepareUninstall: every running promotion trial cancelled, a hall NPC who follows the player dismissed as their own
 	// "It's time for us to part ways." does (vanilla's follower quest, so a follower framework takes over). Returns how many of each.
 	bool PlayerInHall();
+	bool InHall(const RE::TESObjectREFR* a_ref);   // a_ref in one of those three cells
 	std::pair<int, int> PrepareUninstall();
 }

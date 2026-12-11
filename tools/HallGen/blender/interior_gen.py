@@ -1554,6 +1554,32 @@ if HEARTH:
                 ("AGHallSpotCommonRoom", "XMarkerHeading", (916, 520, ZG), 180),   # the first floor's common room (~250)
                 ("AGHallSpotAtticTable", "XMarkerHeading", (590, 480, T1 + 14), 270),   # by the attic's table (~250)
                 ("AGHallSpotGallery", "XMarkerHeading", (-300, 520, ZG), 90)]      # the left gallery, at its rail (~250)
+    # where visitors already in are made (AG's DLL, Visitors.cpp kSpawnClusters, names them by their fixed IDs): three
+    # clusters of four, one party's each, each marker facing its cluster's middle. On the navmesh with 45+ of clearance,
+    # 70+ off the ways (door, board, counter, tavern, tower stair, the server's to each seat, the clerks'), 40+ beyond
+    # furniture, 80+ from any other spot, 85+ apart. A the great hall's floor, B the services room's upper end, C by the
+    # front door. None in the tavern (its free floor is all lanes) or on the dais
+    MARKERS += [("AGHallVisitorSpawnA1", "XMarkerHeading", (-97, 483, 0), 184, {"fixed": 0x7F34}),
+                ("AGHallVisitorSpawnA2", "XMarkerHeading", (-169, 435, 0), 114, {"fixed": 0x7F35}),
+                ("AGHallVisitorSpawnA3", "XMarkerHeading", (-97, 387, 0), 342, {"fixed": 0x7F36}),
+                ("AGHallVisitorSpawnA4", "XMarkerHeading", (-49, 315, 0), 329, {"fixed": 0x7F37}),
+                ("AGHallVisitorSpawnB1", "XMarkerHeading", (779, 711, 0), 180, {"fixed": 0x7F38}),
+                ("AGHallVisitorSpawnB2", "XMarkerHeading", (707, 663, 0), 90, {"fixed": 0x7F39}),
+                ("AGHallVisitorSpawnB3", "XMarkerHeading", (851, 663, 0), 270, {"fixed": 0x7F3A}),
+                ("AGHallVisitorSpawnB4", "XMarkerHeading", (779, 615, 0), 0, {"fixed": 0x7F3B}),
+                ("AGHallVisitorSpawnC1", "XMarkerHeading", (-241, 243, 0), 153, {"fixed": 0x7F3C}),
+                ("AGHallVisitorSpawnC2", "XMarkerHeading", (-193, 171, 0), 207, {"fixed": 0x7F3D}),
+                ("AGHallVisitorSpawnC3", "XMarkerHeading", (-121, 123, 0), 295, {"fixed": 0x7F3E}),
+                ("AGHallVisitorSpawnC4", "XMarkerHeading", (-241, 99, 0), 35, {"fixed": 0x7F3F})]
+    # where visitors coming in at the front door are made (Visitors.cpp kDoorPoints), one each in party order, the leader
+    # first: the entry between the door and the great hall, facing in. 85+ apart, on the navmesh with 54+ of clearance,
+    # clear of cluster C to the left and A beyond. (0, 110) is the door's own way in
+    MARKERS += [("AGHallVisitorDoor1", "XMarkerHeading", (0, 195, 0), 0, {"fixed": 0x7F40}),
+                ("AGHallVisitorDoor2", "XMarkerHeading", (0, 110, 0), 0, {"fixed": 0x7F41}),
+                ("AGHallVisitorDoor3", "XMarkerHeading", (85, 195, 0), 0, {"fixed": 0x7F42}),
+                ("AGHallVisitorDoor4", "XMarkerHeading", (85, 110, 0), 0, {"fixed": 0x7F43}),
+                ("AGHallVisitorDoor5", "XMarkerHeading", (-85, 195, 0), 0, {"fixed": 0x7F44}),
+                ("AGHallVisitorDoor6", "XMarkerHeading", (85, 280, 0), 0, {"fixed": 0x7F45})]
     # (the rotator dropped 2026-10-27, the board session's report after hall2ax: the script's properties live in a save,
     # so an older save's still named the board refs hall2ax dropped and never rotated the live ones; the single 3D board
     # replaces the rotation. Its marker retires, and AGHallBoardRotate.pex is no longer shipped, so a save's old instance

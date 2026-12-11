@@ -24,6 +24,7 @@ namespace AG::UiHost
 
 		constexpr const char*   kFolder = "Data\\PrismaUI\\views\\AdventurersGuild\\";  // the pages: one copy for both hosts
 		constexpr std::uint32_t kMagelightMin = ML::PackVersion(1, 8, 0);              // the version the spike is built against
+		constexpr std::uint32_t kMagelightList = ML::PackVersion(1, 11, 0);            // its list of mod pages (SetListed)
 
 		Kind                          g_kind{ Kind::kNone };
 		PRISMA_UI_API::IVPrismaUI1*   g_prisma{ nullptr };
@@ -41,6 +42,7 @@ namespace AG::UiHost
 			PrismaView       pv{ 0 };
 			ML::ViewId       mv{ 0 };
 			Closed           closed{ nullptr };
+			Closed           picked{ nullptr };  // the page's row in Magelight UI's list was picked (SetListed)
 			std::atomic<int> releases{ 0 };  // UI-mode exits of our own asking still to come (Magelight UI)
 		};
 		std::array<Entry, 8> g_views;  // filled at kDataLoaded on the game thread, never moved
@@ -128,6 +130,15 @@ namespace AG::UiHost
 			}
 		}
 
+		// the player picked a page's row in Magelight UI's list (game thread, the list closed)
+		void OnPicked(ML::ViewId a_mv, void*)
+		{
+			auto* e = ByMagelight(a_mv);
+			if (!e || !e->picked) return;
+			SKSE::log::info("UiHost: the {} page picked from Magelight UI's list", e->name);
+			e->picked();
+		}
+
 		std::string Lower(std::string a_s)
 		{
 			for (auto& c : a_s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -148,7 +159,7 @@ namespace AG::UiHost
 		{
 			wchar_t buf[MAX_PATH]{};
 			GetModuleFileNameW(nullptr, buf, MAX_PATH);
-			const auto p = std::filesystem::path(buf).parent_path() / L"Data" / L"PrismaUI" / L"views" / L"AdventurersGuild" / std::filesystem::path(a_file);
+			const auto p = (std::filesystem::path(buf).parent_path() / L"Data" / L"PrismaUI" / L"views" / L"AdventurersGuild" / std::filesystem::path(a_file)).make_preferred();
 			const auto u = p.u8string();
 			return std::string(reinterpret_cast<const char*>(u.data()), u.size());
 		}
@@ -168,6 +179,13 @@ namespace AG::UiHost
 				SKSE::log::error("UiHost: Magelight UI refused the Guild (result {})", static_cast<int>(r));
 				g_mod = 0;
 				return false;
+			}
+			// the list of mod pages (1.11.0) reads a row's picture only from a folder named to it: the pages' own
+			if (g_ml->hostVersionNumber >= kMagelightList && g_ml->QueryCapability("pageRoot") == 1) {
+				auto folder = PagePath("");
+				while (!folder.empty() && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
+				if (g_ml->AddPageRoot(g_mod, folder.c_str()) != ML::Result::Ok)
+					SKSE::log::warn("UiHost: Magelight UI would not read {} ({})", folder, g_ml->GetLastErrorMessage(g_mod));
 			}
 			return true;
 		}
@@ -278,10 +296,11 @@ namespace AG::UiHost
 				vr.distanceMeters = p.distance;
 				vr.heightOffset = p.height;
 				const auto r = g_ml->SetViewVRPlacement(e.mv, &vr);
-				SKSE::log::info("UiHost: VR placement of the {} page: mode {}, {} m wide, {} m away, {} m up ({})", a_spec.name, vr.mode, p.width, p.distance, p.height,
-					r == ML::Result::Ok ? "ok" : std::to_string(static_cast<int>(r)));
+				if (r != ML::Result::Ok)
+					SKSE::log::warn("UiHost: VR placement of the {} page refused ({}): mode {}, {} m wide, {} m away, {} m up", a_spec.name, static_cast<int>(r), vr.mode, p.width,
+						p.distance, p.height);
 			}
-			SKSE::log::info("UiHost: {} page on Magelight UI (view {}, {})", a_spec.name, e.mv, path);
+			SKSE::log::debug("UiHost: {} page on Magelight UI (view {}, {})", a_spec.name, e.mv, path);
 		}
 		return ++g_count;
 	}
@@ -386,5 +405,26 @@ namespace AG::UiHost
 			g_prisma->SetOrder(t->pv, bo + 1);
 			SKSE::log::info("UiHost: the {} page raised above the {} page ({} -> {})", t->name, b->name, bo, g_prisma->GetOrder(t->pv));
 		}
+	}
+
+	void SetListed(Handle a_view, const char* a_title, const char* a_icon, Closed a_pick)
+	{
+		auto* e = Get(a_view);
+		if (!e || g_kind != Kind::kMagelight || !e->mv || g_ml->hostVersionNumber < kMagelightList) return;
+		e->picked = a_pick;
+		if (!a_title) {
+			const auto r = g_ml->SetViewLauncherEntry(e->mv, nullptr);
+			SKSE::log::info("UiHost: the {} page out of Magelight UI's list ({})", e->name, r == ML::Result::Ok ? "ok" : std::to_string(static_cast<int>(r)));
+			return;
+		}
+		const auto icon = a_icon ? PagePath(a_icon) : std::string();
+		ML::LauncherEntryDesc d{};
+		d.size = sizeof(d);
+		d.title = a_title;
+		d.iconPath = icon.empty() ? nullptr : icon.c_str();
+		d.open = &OnPicked;  // the module opens its page its own way (the counter's card, not a bare view)
+		const auto r = g_ml->SetViewLauncherEntry(e->mv, &d);
+		if (r == ML::Result::Ok) SKSE::log::info("UiHost: the {} page in Magelight UI's list as \"{}\"", e->name, a_title);
+		else SKSE::log::warn("UiHost: Magelight UI would not list the {} page ({}: {})", e->name, static_cast<int>(r), g_ml->GetLastErrorMessage(g_mod));
 	}
 }

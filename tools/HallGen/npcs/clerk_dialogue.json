@@ -1,6 +1,8 @@
 {
 	"_comment": "The Guild Hall clerks' lines. npcgen builds them into the hall's plugin: one player topic, 'I have guild business.' (AG's own prompt), and each clerk's reply opens the Guild counter (AG_TIF_GuildBusiness -> AG_Native.ActionOpenCounter), so it shows the hall's view. business = the plain line (ranks E-D, and any rank without its own line); extra = any rank; byRank = the player's rank. Keys are stable: they pin each line's INFO ID, which names its voice file.",
 	"prompt": "I have guild business.",
+	"_stampRest": "The player's ask when a hold with no one left alive to stamp the card has its stamp earned and not on the card in hand (AdventurersGuild.dll keeps AGHallStampRestGlobal): the clerk on duty answers with the game's own 'Of course.' (Skyrim.esm 0x0DBA22, recorded in her voice) and the DLL stamps every such hold.",
+	"stampRest": "Can you stamp my card for the holds that can't?",
 	"clerks": {
 		"AGHallClerkDay": {
 			"business": "Hello, hello! Come for more work, or are you ready to hand a job in?",
@@ -29,7 +31,7 @@
 			}
 		}
 	},
-	"_topics": "The clerks' guild business at the hall counter (2.0): register, promote, card replacement and card hand-in, as the innkeepers' (AG config/dialogue.json), built by npcgen into AGHallClerkTopicRegister/RegisterPay/RegisterLater, Promote/PromotePay/PromoteLater, Replace and CardHandIn, in their own ID block. registerAsk / promoteAsk name the fee; register / promote are said once it is paid (they act: AG's DLL registers or promotes); *Later answer Not now.; *Nofee when the player has not the gold; replace acts (a new card) and does not end the conversation; cardHandIn:<case> by AG_CardCaseGlobal (alive 1, dead 2, fallen 3, worn 4). cardHandIn:<editor ID>: her own line for one of the hall folk she knew (Willem and the five residents), when that dead or fallen member's card comes in (AGHallCardOwnerGlobal, set by AG's DLL).",
+	"_topics": "The clerks' guild business at the hall counter (2.0): register, promote, card replacement and card hand-in, as the innkeepers' (AG config/dialogue.json), built by npcgen into AGHallClerkTopicRegister/RegisterPay/RegisterLater, Promote/PromotePay/PromoteLater, Replace and CardHandIn, in their own ID block. registerAsk / promoteAsk name the fee; register / promote are said once it is paid (they act: AG's DLL registers or promotes); *Later answer Not now.; *Nofee when the player has not the gold; replace acts (a new card) and does not end the conversation; cardHandIn:<case> by AG_CardCaseGlobal (alive 1, dead 2, fallen 3, worn 4, leader 5: a dead adventurer who led a party). promoteBox: said after her promote words on a promotion to D, C or B, when the new rank's Guild Box tier gives its first box free (a second part of the same pay line; the first part reuses her promote take). cardHandIn:<editor ID>: her own line for one of the hall folk she knew (Willem and the five residents), when that dead or fallen member's card comes in (AGHallCardOwnerGlobal, set by AG's DLL).",
 	"topics": {
 		"AGHallClerkDay": {
 			"registerAsk": "Ah, a recruit! I do love this part. There's just the Guild's fee, and then we'll get you your card.",
@@ -38,6 +40,7 @@
 			"registerNofee": "Not quite enough coin. Bring the full amount and we'll do it properly.",
 			"promoteAsk": "I've heard what you've been up to, you know. And from the sounds of it, the rank's yours. There's only the fee first.",
 			"promote": "It's done. Here's your updated card, and I'll be telling people about this one. Congratulations!",
+			"promoteBox": "And your new rank comes with new types of items available from the Guild Boxes. First one's free as a reward.",
 			"promoteLater": "Fair enough. You've earned it and the promotion will be here when you're ready.",
 			"promoteNofee": "Short of coin? It happens. Come back with the fee, and we'll see it done.",
 			"replace": "Lost to a troll, or to a card game? Never mind. Here's a new one.",
@@ -46,6 +49,7 @@
 			"cardHandIn:dead": "I'll take it, and thank you. We'll try to let their family know as well.",
 			"cardHandIn:fallen": "Oh, no. I'm sorry. Leave it with me. Their kin will be told if you haven't already let them know yourself. Your fallen party member will be remembered here.",
 			"cardHandIn:worn": "Worn right through. Still, I know most of our people by now. I'll try to work out whose it was.",
+			"cardHandIn:leader": "Leader of a party. That's a loss the whole Guild feels. Thank you.",
 			"cardHandIn:AGHallGuildMaster": "Willem's card. Give it to me, please. Whoever writes his name in the book, it should be me.",
 			"cardHandIn:AGHallResidentVeteran": "Marius's. He came home from a war, and from every job after it. I'll write this one in my best hand.",
 			"cardHandIn:AGHallResidentRanger": "Ylva's. She took the hunts no one else would. I'll see her pay goes where she'd want it, if I can work out where that is.",
@@ -60,6 +64,7 @@
 			"registerNofee": "Oh. It's the fee, I'm afraid. I'm sorry. Can you come back with enough to cover it?",
 			"promoteAsk": "Yes! Yes, you've earned it. It only needs the fee, and I'll update your card.",
 			"promote": "There! Your new card. Congratulations, truly. Thank you for letting me be the one to do it.",
+			"promoteBox": "Oh, and there are new Guild Boxes for your rank too! The first one's free, so hurry up and open it!",
 			"promoteLater": "Take your time! It's yours whenever you want it.",
 			"promoteNofee": "I wish I could waive it, I really do. Come back when you have the fee?",
 			"replace": "Here you are, a fresh card. Any stamps will need doing again, I'm sorry. Come back if you ever need another one.",
@@ -68,6 +73,7 @@
 			"cardHandIn:dead": "I'm sorry. Thank you, thank you for not leaving this out there. I'll see their family knows.",
 			"cardHandIn:fallen": "Oh by the gods, they were in your party weren't they?... I'm so sorry. Please, let me take care of it. You've done enough.",
 			"cardHandIn:worn": "Poor thing, it's been through a lot. I'll ask around; someone here might know whose it was. Thanks for bringing it in.",
+			"cardHandIn:leader": "Oh... they led a party, and everyone in it trusted them. I hope the rest are safe. I'm so sorry. Thank you.",
 			"cardHandIn:AGHallGuildMaster": "That's Willem's. He's the one who took me on... I'm sorry. I need a moment before I can write it down.",
 			"cardHandIn:AGHallResidentVeteran": "Marius? He told me my footwork was a disgrace, every single time. I'm going to miss that.",
 			"cardHandIn:AGHallResidentRanger": "Ylva... No. She was the best of all of them. I'm going to keep practising. Somebody has to.",

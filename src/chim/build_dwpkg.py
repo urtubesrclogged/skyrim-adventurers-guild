@@ -29,12 +29,19 @@ HOOKS = {"globals.php", "preprocessing.php", "prerequest.php", "context_pre.php"
 STAMP = (2026, 1, 1, 0, 0, 0)  # every entry's date: the same payload makes the same package
 
 
+# entries true only once something has happened in the game (a global the hall's plugin sets): the DLL sends CHIM each
+# as an event when it happens (ChimData.cpp), so the lore leaves them out
+EVENTS = {"ag_jarl_request"}
+
+
 def lore():
     pack = json.load(open(PACK, encoding="utf-8"))["skyrimnet_knowledge_pack"]
     topics = json.load(open(os.path.join(HERE, "topics.json"), encoding="utf-8"))
     chim = json.load(open(CHIM_JSON, encoding="utf-8"))
     oghma, factions, bad = [], [], []
     for e in pack["entries"]:
+        if e["key"] in EVENTS:
+            continue
         cond = e.get("condition_expr", "").strip()
         # 2.0, the Guild Hall optional: "<cond> and the hall installed (1) / not (0)". The server sends the set that matches
         # the game (the state's hallInstalled); "<key>_nohall" takes <key>'s Oghma topic
@@ -52,6 +59,9 @@ def lore():
             if hall.group(1) == "0":
                 continue
             cond = ""
+        # townsfolk requests: on only while SkyrimNet has its quest leads, and only then does the DLL list SkyrimNet.esp to CHIM
+        if cond == 'get_global_value("AG_PetitionsOnGlobal") == 1':
+            cond = 'is_plugin_loaded("SkyrimNet.esp")'
         named = re.findall(r'"([^"]+)"', cond)
         if "faction" in cond:
             missing = [f for f in named if f not in chim["factions"]]

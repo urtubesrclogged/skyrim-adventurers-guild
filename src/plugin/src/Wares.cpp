@@ -793,11 +793,12 @@ namespace AG::Wares
 		SKSE::log::info("Wares: {} kinds, {} enchantment families, {} tiers, {} curses, {} effects with a multiplier of their own; materials {} weapon, {} heavy, {} light; {} slot sets",
 			g_kinds.size(), g_families.size(), g_tiers.size(), g_curses.size(), held, g_materials[kWeapon].size(), g_materials[kHeavy].size(), g_materials[kLight].size(),
 			g_slots.size());
-		for (auto& c : g_curses) {
-			for (auto& f : g_families) {
-				if (Cancels(c, f)) SKSE::log::info("Wares: curse {} is never paired with {}", c.id, Name(f.base));
-			}
-		}
+		// (the pairs a curse never takes: the Detailed log only, one line)
+		std::string never;
+		for (auto& c : g_curses)
+			for (auto& f : g_families)
+				if (Cancels(c, f)) never += fmt::format("{}{} / {}", never.empty() ? "" : ", ", c.id, Name(f.base));
+		if (!never.empty()) SKSE::log::debug("Wares: curses never paired: {}", never);
 
 		struct EquipSink : RE::BSTEventSink<RE::TESEquipEvent>
 		{

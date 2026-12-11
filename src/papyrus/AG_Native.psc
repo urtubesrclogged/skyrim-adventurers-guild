@@ -6,6 +6,10 @@ ScriptName AG_Native Native Hidden
 {Native bridge to AdventurersGuild.dll (SKSE). Rank 0..5 = E..S, -1 = none / not registered.
 Guild rank = adventurers only (the player's is earned at the Guild). Threat rank = anything you fight.}
 
+; a line in AdventurersGuild.log, in place of Debug.Trace; abDetailed: only with the Detailed log on (a healthy routine's)
+Function Log(String asLine, Bool abDetailed = False) Global Native
+String Function LogStatus() Global Native                  ; MCM > Debug: every NPC adventurer module's state and the hall's outdoor navmesh, to the log
+
 ; ---- guild / ranks ----
 Int Function GetGuildRank() Global Native                  ; player's earned guild rank, -1 if not registered
 Bool Function IsRegistered() Global Native
@@ -93,22 +97,33 @@ Function SetWorkAbove(Bool abOn) Global Native
 Int Function GetNoticeRefreshDays() Global Native
 Function SetNoticeRefreshDays(Int aiDays) Global Native
 Bool Function GetNoticeBoardActive() Global Native
-Bool Function GetAudioOption(Int aiWhich) Global Native      ; MCM > Audio: 1 NPC greetings, 2 NPC interactions, 3 the representatives' own lines, 4 follower comments
+Bool Function GetAudioOption(Int aiWhich) Global Native      ; MCM > Audio: 1 NPC greetings, 2 NPC interactions, 3 the representatives' own lines, 4 follower comments, 5 the Guild Hall's tavern chatter
 Function SetAudioOption(Int aiWhich, Bool abOn) Global Native
 ; MCM > Guild Hall (2.0): 0 registration, 1 promotion, 2 training, 3 Guild Boxes, 4 library, 5 spell tomes, 6 augments,
 ; 7 the party registry. On = the hall's alone (while the hall's plugin is loaded)
 Function SetHallOnly(Int aiWhich, Bool abOn) Global Native
 Bool Function GetGuildHallLoaded() Global Native
 Function SetPromotionTrials(Bool abOn) Global Native        ; MCM > Guild Hall > Promotion Trials (on by default)
-Function SetVisitingAdventurers(Bool abOn) Global Native    ; MCM > Guild Hall > Visiting adventurers (on by default)
+Function SetVisitingAdventurers(Bool abOn) Global Native    ; the old on/off switch: 100% or none (kept for older scripts)
+Function SetRandomAdventurers(Int aiPercent) Global Native  ; MCM > NPC Adventurers > Random Adventurers, 0-200 (100 by default)
+Function SetRandomParties(Int aiPercent) Global Native      ; MCM > NPC Adventurers > Random Adventuring Parties, 0-100 (25 by default)
+Function SetAdvEncounter(Int aiWhich, Bool abOn) Global Native ; MCM > NPC Adventurers > Interactions: 0 rescues, 1 tag-alongs, 2 challenges, 3 recruitment, 4 trade (each on by default; off everywhere)
 Bool Function GetPromotionTrialsLoaded() Global Native     ; the hall's trial quests are in the load order
 Function TrialPromote() Global Native                      ; the promotion trial's end: promoted, no fee (AGHallTrialQuestScript)
+; the hall's quests taking an actor out of the world (Visitors.cpp's gate): FreeToGo, nothing holds it now (a loading
+; screen, a fight where it is drawn, a conversation, another actor's package aimed at it); TakeAway, one made in play
+; (PlaceAtMe) is disabled once nothing holds it and deleted at the next load, never in play
+Bool Function FreeToGo(Actor akActor) Global Native
+Function TakeAway(ObjectReference akRef) Global Native
 ; Hero of the Guild (the hall's quest "Guild Secrets"): still rank S to the engine, with the Hero flag set
 Bool Function IsHero() Global Native
 Function MakeHero() Global Native                          ; idempotent: the flag, the blessing ability, the Hero notice (first time only)
 ; the hold stamps on the card in hand: bit i set for hold i (0 Whiterun, 1 Solitude, 2 Windhelm, 3 Riften, 4 Markarth,
 ; 5 Falkreath, 6 Morthal, 7 Dawnstar, 8 Winterhold). A stamp landing sends ModEvent "AG_HoldStamped" (numArg = hold index).
 Int Function HoldStampMask() Global Native
+; the holds with no one left alive to stamp the card (the same bits): their stamps are no longer asked for. A change sends
+; ModEvent "AG_HoldNoStamper" (strArg = the cities, numArg = this mask).
+Int Function HoldNoStamperMask() Global Native
 Function SetFollowersByHand(Bool abOn) Global Native         ; MCM > Guild Hall: followers who are not members are registered at a counter
 ObjectReference Function HallMapMarker() Global Native      ; the Guild Hall's map marker on its forecourt (None without the hall)
 Int Function GetNoticeSoundSet() Global Native              ; MCM > Audio > Notification sounds: 0 Guild Drums, 1 Skyrim, 2 none
@@ -159,6 +174,52 @@ Int Function DebugVisitors() Global Native                 ; visitors in the hal
 Function DebugVisitorsOut() Global Native                  ; every visitor to the way out
 Int Function DebugRoad(Int aiCount) Global Native          ; an adventurer (1) or a party (2-4) on the road now, out of sight; the count made
 String Function DebugRoads() Global Native                 ; the road's adventurers, and the time to the next
+String Function DebugTavernChatter() Global Native         ; the Guild Hall's tavern chatter: the count, tier, the player's room, the volumes
+String Function DebugTavernToast() Global Native           ; a toast on the next beat (tiers 2-3, as in play)
+String Function DebugTavernChatterRestart() Global Native  ; the chatter's sounds stopped; its own next beat starts them again
+String Function DebugNamed() Global Native                 ; the named parties: where each is, its members
+String Function DebugNamedMeet(Int aiParty, Int aiWhere) Global Native  ; party 0-6: 0 on the road ahead now, 1 its hall visit due now
+Function DebugAdvForceTemper(Int aiTemper) Global Native    ; the next adventurers made take this temperament: 0 Friendly, 1 Coin-minded, 2 Arrogant, 3 Brute (-1 rolled again)
+Function DebugAdvSetTemper(Actor akActor, Int aiTemper) Global Native  ; this adventurer's temperament (and whether they trade)
+String Function DebugAdvDescribe() Global Native            ; every loaded random adventurer: level, rank, voice, temperament, trading
+String Function DebugStaffLineNow() Global Native           ; the staff's lines to visitors: each speaker and visitor as they stand, and one line started now if any pair is free
+String Function DebugTakeAwayWaitsOn(ObjectReference akRef) Global Native  ; what keeps akRef from being taken away now ("free to go" when nothing); only asks
+String Function DebugTakeAwayList() Global Native           ; what is being taken away, and what each waits on
+; the challenge (an Arrogant or Brute adventurer, Challenge.cpp). AdvChallengeChoice is the challenge replies' fragment (AGAdvChallengeTIF)
+Function AdvChallengeChoice(Int aiChoice) Global Native     ; the player's reply to a challenge: 0 walk away, 2 the fight
+String Function DebugAdvChallenge(Int aiKind, Int aiTemper) Global Native  ; the nearest adventurer made fight-minded (kind 0 a lone one, 1 a party's leader; temper 2 Arrogant, 3 Brute, -1 as they are): the game's own meeting challenges in the player's sight
+String Function DebugAdvChallengeMake(Int aiKind, Int aiTemper, Int aiRank) Global Native  ; a road group made 1500-3500 away, out of sight (kind 0 alone, 1 a party of three), its voice fitting temper 2 Arrogant or 3 Brute, the leader at rank 0-4 (-1 drawn), made fight-minded: the game's own meeting challenges in the player's sight
+String Function DebugAdvChallengeOutcome(Bool abPlayerWins) Global Native  ; the fight under way ends as if the other side were all down
+String Function DebugAdvChallengeEnd() Global Native         ; the challenge called off: everyone stands down, nothing won or lost
+String Function DebugAdvChallengeDescribe() Global Native    ; the challenge under way, the settings, and the last thing that happened
+; tag along (a road party invites the player to a dungeon nearby, TagAlong.cpp). AdvTagChoice is the talk's fragment (AGAdvTagTIF)
+Function AdvTagChoice(Int aiChoice) Global Native           ; 0 declined, 1 accepted, 2 the end's line said
+String Function DebugAdvTag(Int aiCount, Int aiTemper) Global Native  ; a party of aiCount (2-4) on the road now, on its way to the nearest dungeon that may be picked; its leader's temper 0 Friendly, 1 Coin-minded, -1 as rolled (Friendly when it is neither)
+String Function DebugAdvTagJump(Int aiState) Global Native   ; 2 the invitation now, 3 accepted, 5 at the door (put there), 6 inside, 7 the player left, 8 the Boss dead
+String Function DebugAdvTagEnd() Global Native              ; the tag-along ended: the party taken away
+String Function DebugAdvTagDescribe() Global Native         ; the tag-along under way, the setting, and the last thing that happened
+; recruiting (a lone random adventurer asked to join the player, Recruit.cpp). AdvRecruitChoice is the answers' fragment (AGAdvRecruitTIF)
+Function AdvRecruitChoice(Actor akSpeaker, Int aiChoice) Global Native  ; 0 refused, 1 joins free, 2 the fee paid, 3 the fight first, 4 walked away from it, 5 not now
+String Function DebugAdvRecruitMake(Int aiTemper, Int aiRank) Global Native  ; a lone adventurer about 300 units ahead, rolled at once: temper 0 Friendly, 1 Coin-minded, 2 Arrogant (-1 as rolled); rank 0-4 E-A (-1 as drawn)
+String Function DebugAdvRecruitForce(Int aiOutcome) Global Native  ; the next roll: 1 agrees (an Arrogant one wants a fight first), 0 refuses, -1 rolled again
+String Function DebugAdvRecruitNearest(Bool abPaid) Global Native  ; the nearest lone adventurer recruited now, without the talk (abPaid: joins as one who was paid)
+; the random adventurers' SkyrimNet and CHIM actions (AdvActions.cpp): asWhat "Join", "Trade", "Offer", "Rejoin", "Lead" or "Abandon"; checked
+; again as the menu would. Returns what is done ("trading": the caller opens their wares) or "refused: why"
+String Function ActionAdv(Actor akSpeaker, String asWhat) Global Native
+String Function DebugAdvActions() Global Native            ; what each random adventurer near the player may do now, as SkyrimNet and CHIM see it
+String Function DebugAdvRecruitDismiss() Global Native       ; the nearest recruit following the player dismissed
+String Function DebugAdvRecruitAge(Float afDays) Global Native   ; every dismissed recruit's dismissal moved this many days earlier
+String Function DebugAdvRecruitDescribe() Global Native      ; every recruit: record, name, temperament, level, rank, follower state; the settings
+; a party in trouble (Rescue.cpp) and fallen adventurers (Fallen.cpp). AdvRescueThanks and AdvRescueJoin are the lines' fragments (AGAdvRescueTIF)
+Function AdvRescueThanks(Actor akSpeaker) Global Native      ; the thanks begun: the gift handed over
+Function AdvRescueJoin(Actor akSpeaker) Global Native        ; the yes to "Why don't you join me?" said: they join the player free
+String Function DebugAdvRescue(Int aiKind, Int aiRank, Int aiSize) Global Native  ; a group of aiSize (1-4) in trouble on the road 4000-6000 away (the road's near end; the standoff and the fight as for any), its leader at aiRank (0 E .. 4 A, -1 rolled); attackers aiKind 0 outlaws, 1 beasts, 2 undead and vampires, 3 mages, 4 Thalmor, -1 drawn; the log names each attacker's record, level and strength and the totals
+String Function DebugAdvRescueWin() Global Native            ; the player's side wins the fight: as if the player helped, every attacker struck down
+String Function DebugAdvRescueEnd() Global Native            ; the party in trouble and its attackers taken away now
+String Function DebugAdvRescueDescribe() Global Native       ; the party in trouble on the road, the settings, and the last thing that happened
+String Function DebugAdvFallenRoad() Global Native           ; a fallen adventurer by the road ahead now, out of sight
+String Function DebugAdvFallenDungeon() Global Native        ; a fresh adventurer's body in the dungeon cell the player is in, out of sight
+String Function DebugAdvFallenDescribe() Global Native       ; the fallen adventurers' bodies kept, a dungeon waiting for one, the settings
 Function DebugAddMerit(Int aiAmount) Global Native  ; Merit and Reputation
 Function DebugAddRep(Int aiAmount) Global Native    ; Reputation only (as kills pay)
 String Function DebugHoldDungeons() Global Native   ; every dungeon of this hold: zone rank beside its bosses as read from here (also logged)

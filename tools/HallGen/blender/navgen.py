@@ -641,6 +641,30 @@ if RAMPS:
             k = best_[1]; out_.append((pts_[k - 1], pts_[k], pts_[(k + 1) % n_])); del pts_[k]
         out_.append(tuple(pts_))
         return out_
+    def crosses(P_):
+        """the polygon's outline crosses itself (two edges not next to each other meet)"""
+        n_ = len(P_)
+        def cut_(a, b, c, d):
+            o_ = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+            return o_(a, b, c) * o_(a, b, d) < 0 and o_(c, d, a) * o_(c, d, b) < 0
+        for i in range(n_):
+            for j in range(i + 2, n_):
+                if i == 0 and j == n_ - 1: continue
+                if cut_(VL[P_[i]], VL[P_[(i + 1) % n_]], VL[P_[j]], VL[P_[(j + 1) % n_]]): return True
+        return False
+    def untangle(A_, B_, end_):
+        """(2026-12-04, Nessa walking into the basement stair's wall at its top) an end row is the floor's own outline, and where
+        it zigzags out at the treads' far corner the strip's outer edge, from its last vertex to the next row's, crossed it: the
+        polygon crossed itself and its ears overlapped each other and the floor, a fold the engine paths straight across. The end
+        row given up from its outer end until the strip is a simple polygon; the floor's edge past it stays the mesh's edge"""
+        A_, B_ = list(A_), list(B_)
+        dropped_ = []
+        while crosses(A_ + B_[::-1]):
+            ch_ = A_ if end_ == 0 else B_
+            if len(ch_) <= 2: break
+            dropped_.append(ch_.pop())
+        if dropped_: print(f"  ramp {k_}: end row untangled: {len(dropped_)} outer outline vertices left as the floor's edge ({', '.join(str(tuple(round(c) for c in Lf(VL[v]))) for v in dropped_)})")
+        return A_, B_
     def zipper(A_, B_):
         """triangles between two rows ordered inner to outer, each step taking the row whose next vertex is nearer the centre"""
         out_ = []; i_ = j_ = 0
@@ -691,6 +715,8 @@ if RAMPS:
             rows_.append(row_)
         reg_r = max(TREG) + 1 if TREG else 0; n0_ = len(TR)
         for s_i, (A_, B_) in enumerate(zip(rows_, rows_[1:])):
+            if s_i == 0: A_, B_ = untangle(A_, B_, 0)
+            if s_i == len(rows_) - 2: A_, B_ = untangle(A_, B_, 1)
             got_ = strip_clip(A_, B_) if s_i in (0, len(rows_) - 2) else None
             if got_ is None: got_ = zipper(A_, B_)
             for t in got_:
@@ -790,3 +816,43 @@ if PLOT:
                 dr.ellipse([((d_["at"][0] - x0) * sc - 5, (d_["at"][1] - y0) * sc + oy - 5), ((d_["at"][0] - x0) * sc + 5, (d_["at"][1] - y0) * sc + oy + 5)], fill=(220, 40, 40))
         dr.text((6, oy + 6), f"z ~{lv * 200}", fill=(0, 0, 0))
     img.save(PLOT); print("plot", PLOT)
+
+# (2026-12-04) the gate: no two triangles of one layer (their middles within FOLD_DZ in height) overlap in plan. A fold is a
+# valid mesh to the CK and to the links (the basement stair's top had 12 overlapping pairs, no edge shared by three), and the
+# engine paths across it straight through what stands there. Stacked layers (a stair over a stair, a gallery over a floor) are
+# further apart than FOLD_DZ
+FOLD_DZ, FOLD_AREA = 60.0, 1.0
+def clip_(poly, a, b):
+    out_ = []
+    side_ = lambda p: (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]; sp, sq = side_(p), side_(q)
+        if sp >= 0: out_.append(p)
+        if (sp >= 0) != (sq >= 0): t_ = sp / (sp - sq); out_.append((p[0] + t_ * (q[0] - p[0]), p[1] + t_ * (q[1] - p[1])))
+    return out_
+parea_ = lambda P: sum(P[i][0] * P[(i + 1) % len(P)][1] - P[(i + 1) % len(P)][0] * P[i][1] for i in range(len(P))) / 2
+ccw_ = lambda P: P if parea_(P) > 0 else P[::-1]
+bins_ = defaultdict(list)
+for t_i, t in enumerate(TR):
+    xs_, ys_ = [VL[v][0] for v in t], [VL[v][1] for v in t]
+    for bx in range(int(min(xs_) // 64), int(max(xs_) // 64) + 1):
+        for by in range(int(min(ys_) // 64), int(max(ys_) // 64) + 1): bins_[(bx, by)].append(t_i)
+pairs_ = set(); folds_ = []
+for lst_ in bins_.values():
+    for a_i in range(len(lst_)):
+        for b_i in range(a_i + 1, len(lst_)):
+            i, j = lst_[a_i], lst_[b_i]
+            if (i, j) in pairs_: continue
+            pairs_.add((i, j))
+            if abs(sum(VL[v][2] for v in TR[i]) / 3 - sum(VL[v][2] for v in TR[j]) / 3) > FOLD_DZ: continue
+            c_ = ccw_([VL[v][:2] for v in TR[i]]); Bt_ = ccw_([VL[v][:2] for v in TR[j]])
+            for k in range(3):
+                c_ = clip_(c_, Bt_[k], Bt_[(k + 1) % 3])
+                if not c_: break
+            if len(c_) >= 3 and parea_(c_) > FOLD_AREA: folds_.append((i, j, parea_(c_)))
+print(f"  folds: {len(folds_)} overlapping triangle pairs in one layer (pairs within {FOLD_DZ:.0f} in height checked)")
+if folds_:
+    for i, j, a_ in sorted(folds_, key=lambda f: -f[2])[:12]:
+        print(f"   FOLD triangles {i} and {j} overlap {a_:.0f} square units at {tuple(round(c) for c in Lf(VL[TR[i][0]]))}")
+    print("NAVGEN FAIL: the mesh folds over itself (the engine paths straight across a fold)")
+    sys.exit(1)

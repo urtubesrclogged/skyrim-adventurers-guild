@@ -13,6 +13,8 @@
 #include "Party.h"
 #include "UiHost.h"
 
+#include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -39,40 +41,76 @@ namespace AG::LeaderBoard
 			const auto civil = Loc::T("$AG_LB_NoteCivilWar", "Disbanded (Civil War)");
 			const auto gone = Loc::T("$AG_LB_NoteDisbanded", "disbanded");
 			return { { Loc::T("$AG_LB_Frostbitten", "The Frostbitten"), 172, 174, 698.0f, war },
-			         { Loc::T("$AG_LB_HorkerCompany", "The Horker Company"), 172, 174, 587.0f, war },
+			         { Loc::T("$AG_LB_HorkerCompany", "The Horker Company"), 182, 201, 587.0f, civil },
+			         { Loc::T("$AG_LB_BaneOfTheRift", "Bane of the Rift"), 196, 200, 489.0f, gone },
 			         { Loc::T("$AG_LB_ColdHearth", "The Cold Hearth"), 171, 174, 433.0f, war },
-			         { Loc::T("$AG_LB_BaneOfTheRift", "Bane of the Rift"), 196, 200, 341.0f, gone },
-			         { Loc::T("$AG_LB_StendarrsMercenaries", "Stendarr's Mercenaries"), 193, 201, 262.0f, civil },
-			         { Loc::T("$AG_LB_CurvedSwords", "Curved Swords"), 197, 199, 193.0f, gone },
-			         { Loc::T("$AG_LB_DraugrBait", "Draugr Bait"), 199, 200, 157.0f, Loc::T("$AG_LB_NoteMIA", "MIA") },
-			         { Loc::T("$AG_LB_WinterholdFour", "The Winterhold Four"), 197, 201, 129.0f, civil },
+			         { Loc::T("$AG_LB_StendarrsMercenaries", "Stendarr's Mercenaries"), 193, 201, 347.0f, civil },
+			         { Loc::T("$AG_LB_CurvedSwords", "Curved Swords"), 197, 199, 283.0f, gone },
+			         { Loc::T("$AG_LB_DraugrBait", "Draugr Bait"), 199, 200, 211.0f, Loc::T("$AG_LB_NoteMIA", "MIA") },
+			         { Loc::T("$AG_LB_WinterholdFour", "The Winterhold Four"), 197, 201, 168.0f, civil },
 			         { Loc::T("$AG_LB_SecondDawn", "Second Dawn"), 200, 201, 96.0f, Loc::T("$AG_LB_NoteKIA", "KIA") },
 			         { Loc::T("$AG_LB_ThreeTankards", "The Three Tankards"), 199, 200, 58.0f, gone },
 			         { Loc::T("$AG_LB_MadMudcrabs", "The Mad Mudcrabs"), 200, 201, 23.0f, gone } };
 		}
 
 		// ---- the parties still climbing: guild.json "leaderBoard". Paced by the player's own party, not the calendar:
-		// none moves until the player has registered a party, so none can be on top before the player
-		// starts; each then gains a share of what the player's party gains, up to a cap below the top three. The Golden
-		// Hand's share is set so the player catches him at exactly "catchAt" Renown, whatever their pace; the two unseen
-		// parties climb more slowly ----
-		struct Pace { float start, share, cap; };
-		struct Unseen { std::string name, leader; int since; Pace pace; };
-		// the share that has a party starting at a_start caught by the player's party at exactly a_at Renown
-		constexpr float CatchShare(float a_start, float a_at) { return (a_at - a_start) / a_at; }
+		// none moves until the player has registered a party, so none can be on top before the player starts. Each eases
+		// from its start into its peak, fast at first and flat once the player's party reaches its levels-off point L:
+		// start + (peak - start) x (1 - (1 - P / L)^2) for the player's Renown P below L, then the peak. The Golden Hand's
+		// L is set so the player catches him at exactly "catchAt" Renown, whatever their pace ----
+		struct Pace { float start, peak, level; };
+		// the levels-off point that has a party starting at a_start and peaking at a_peak caught by the player's party at
+		// exactly a_at Renown (a_start < a_at < a_peak)
+		float CatchLevel(float a_start, float a_peak, float a_at)
+		{
+			const float f = std::clamp((a_at - a_start) / std::max(1.0f, a_peak - a_start), 0.001f, 0.999f);
+			return a_at / (1.0f - std::sqrt(1.0f - f));
+		}
+
+		// the named parties, each led by a named leader the player can meet; an id is the party's key on the board
+		// ($AG_LB_<id>), in guild.json "leaderBoard.named", in the co-save and in Disband
+		constexpr std::array<std::string_view, 7> kNamed{ "Stormbringers", "IronOath", "GreyLanterns", "AshfallCompany", "MeadAndSteel",
+		                                                  "TornPage", "SkeeverKings" };
+		struct Named { std::string name, leader; int since; };
+		std::array<Named, kNamed.size()> NamedParties()   // in kNamed's order
+		{
+			return { { { Loc::T("$AG_LB_Stormbringers", "Stormbringers"), Loc::T("$AG_LB_StormbringersLeader", "J'zahri"), 198 },
+			           { Loc::T("$AG_LB_IronOath", "The Iron Oath"), Loc::T("$AG_LB_IronOathLeader", "Decimus Atellus"), 194 },
+			           { Loc::T("$AG_LB_GreyLanterns", "The Grey Lanterns"), Loc::T("$AG_LB_GreyLanternsLeader", "Sigrun Halfhand"), 196 },
+			           { Loc::T("$AG_LB_AshfallCompany", "Ashfall Company"), Loc::T("$AG_LB_AshfallCompanyLeader", "Adrisa Faryon"), 199 },
+			           { Loc::T("$AG_LB_MeadAndSteel", "Mead and Steel"), Loc::T("$AG_LB_MeadAndSteelLeader", "Halvar"), 197 },
+			           { Loc::T("$AG_LB_TornPage", "The Torn Page"), Loc::T("$AG_LB_TornPageLeader", "Vulcar the Blasphemous"), 200 },
+			           { Loc::T("$AG_LB_SkeeverKings", "The Skeever Kings"), Loc::T("$AG_LB_SkeeverKingsLeader", "Remy the Sly"), 200 } } };
+		}
+		bool SameText(std::string_view a, std::string_view b)
+		{
+			return a.size() == b.size() && std::ranges::equal(a, b, [](char x, char y) { return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
+		}
+		// a named party by its id or by its name as the board writes it, blind to case: its index in kNamed, -1 for none
+		int NamedIndex(std::string_view a_party)
+		{
+			for (std::size_t i = 0; i < kNamed.size(); ++i)
+				if (SameText(a_party, kNamed[i])) return static_cast<int>(i);
+			const auto named = NamedParties();
+			for (std::size_t i = 0; i < named.size(); ++i)
+				if (SameText(a_party, named[i].name)) return static_cast<int>(i);
+			return -1;
+		}
+
 		struct Config
 		{
-			Pace              rival{ 121.0f, CatchShare(121.0f, 300.0f), 419.0f };
-			std::vector<Pace> unseen{ { 289.0f, 0.25f, 407.0f }, { 143.0f, 0.2f, 331.0f } };
+			Pace                              rival{ 180.0f, 419.0f, CatchLevel(180.0f, 419.0f, 300.0f) };
+			std::array<Pace, kNamed.size()>   named{ { { 340.0f, 683.0f, 1800.0f }, { 213.0f, 401.0f, 1600.0f }, { 289.0f, 386.0f, 1500.0f },
+			                                           { 88.0f, 279.0f, 1750.0f }, { 177.0f, 263.0f, 1500.0f }, { 47.0f, 241.0f, 1700.0f },
+			                                           { 31.0f, 172.0f, 1550.0f } } };
 		};
-		std::vector<Unseen> UnseenParties(const std::vector<Pace>& a_pace)
+		float Paced(const Pace& a_p, float a_player)
 		{
-			std::vector<Unseen> u{ { Loc::T("$AG_LB_GreyLanterns", "The Grey Lanterns"), Loc::T("$AG_LB_GreyLanternsLeader", "Sigrun Halfhand"), 196, {} },
-			                       { Loc::T("$AG_LB_Stormbringers", "Stormbringers"), Loc::T("$AG_LB_StormbringersLeader", "J'zahri"), 198, {} } };
-			for (std::size_t i = 0; i < u.size(); ++i) u[i].pace = i < a_pace.size() ? a_pace[i] : Pace{ 0.0f, 0.0f, 0.0f };
-			return u;
+			const float p = std::max(0.0f, a_player);
+			if (a_p.level <= 0.0f || p >= a_p.level) return std::floor(a_p.peak);
+			const float t = 1.0f - p / a_p.level;
+			return std::floor(a_p.start + (a_p.peak - a_p.start) * (1.0f - t * t));
 		}
-		float Paced(const Pace& a_p, float a_player) { return std::floor(std::min(a_p.cap, a_p.start + a_p.share * std::max(0.0f, a_player))); }
 
 		std::mutex g_lock;
 		Config     g_cfg;
@@ -81,6 +119,18 @@ namespace AG::LeaderBoard
 		int   g_endHow{ 0 };       // 0 still on the board; 1 he fell, 2 he left Skyrim (both after his treachery); 3 he died before his quest
 		float g_endDay{ -1.0f };
 		float g_endScore{ -1.0f }; // his Renown frozen the day he was done (-1: not taken yet, a save from before it was kept)
+		// the named parties disbanded by their leader's death, by id: the Renown frozen that day, the day, and whether the
+		// leader's card has been handed in ("Disbanded (KIA)"; until then "Disbanded (MIA)")
+		struct Ended { float score{ -1.0f }, day{ -1.0f }; bool card{ false }; };
+		std::map<std::string, Ended, std::less<>> g_disbanded;
+		// the board's news: the player's party passed the Golden Hand (0), is among the first three (1), is first (2). Each
+		// line is written once, as a fact the Guild's people may have heard, and kept: CHIM's state carries this save's
+		// lines; SkyrimNet is given each once (g_told) as world knowledge (AG_SkyrimNetInit), whose condition shows it only
+		// while this save's board globals hold it, so an earlier save reloaded does not know it
+		constexpr int                       kNewsCount = 3;
+		std::array<std::string, kNewsCount> g_news;
+		int                                 g_told{ 0 };   // the news SkyrimNet has been given, 1 << each
+		std::chrono::steady_clock::time_point g_loadedAt{};  // (SkyrimNet's script registers for the news as a save loads: none sent before then)
 
 		// the Renown of the player's best party, active or disbanded (0 with none)
 		float PlayerRenown(const nlohmann::json& a_standings)
@@ -166,8 +216,19 @@ namespace AG::LeaderBoard
 				rows.push_back(std::move(r));
 			}
 			for (auto& o : OldParties()) rows.push_back({ o.name, "", o.note, o.from, o.to, o.renown, true, false, false, false });
+			const auto named = NamedParties();
 			std::lock_guard l(g_lock);
-			for (auto& u : UnseenParties(g_cfg.unseen)) rows.push_back({ u.name, u.leader, "", u.since, 0, Paced(u.pace, mine), false, false, false, false });
+			for (std::size_t i = 0; i < named.size(); ++i) {
+				auto& n = named[i];
+				const auto e = g_disbanded.find(kNamed[i]);
+				if (e == g_disbanded.end()) {
+					rows.push_back({ n.name, n.leader, "", n.since, 0, Paced(g_cfg.named[i], mine), false, false, false, false });
+					continue;
+				}
+				if (e->second.score < 0.0f) e->second.score = Paced(g_cfg.named[i], mine);
+				rows.push_back({ n.name, "", e->second.card ? Loc::T("$AG_LB_NoteDisbandedKIA", "Disbanded (KIA)") : Loc::T("$AG_LB_NoteDisbandedMIA", "Disbanded (MIA)"),
+				                 n.since, YearOf(e->second.day), e->second.score, true, false, false, false });
+			}
 			Row r; r.rival = true; r.name = Loc::T("$AG_LB_GoldenHand", "The Golden Hand"); r.from = 200;
 			r.renown = RivalScore(mine);
 			if (g_endHow) {
@@ -326,8 +387,46 @@ namespace AG::LeaderBoard
 			}
 		};
 
-		// The standings for the NPCs' lines (dialogue conditions read globals, not natives), the board's story pieces, and
-		// the day the player's party passed him. One look at the standings and one ranking serve all of it
+		bool SkyrimNetLoaded()
+		{
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			auto* file = dh ? dh->LookupModByName("SkyrimNet.esp") : nullptr;
+			return file && file->GetCompileIndex() != 0xFF;
+		}
+
+		// the board's news (g_news), from the ranking just made: written the first time each holds, and sent to SkyrimNet
+		void TellNews(const std::vector<Row>& a_rows)
+		{
+			const int best = BestPlaceOf(a_rows), active = PlaceOf(a_rows, false);
+			if (best < 1) return;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			const std::string you = player ? player->GetDisplayFullName() : std::string();
+			const bool net = SkyrimNetLoaded() && std::chrono::steady_clock::now() - g_loadedAt > std::chrono::seconds(10);
+			std::vector<std::pair<int, std::string>> send;
+			{
+				std::lock_guard l(g_lock);
+				const bool holds[kNewsCount] = { g_passed, best <= 3, best == 1 };
+				for (int k = 0; k < kNewsCount; ++k) {
+					if (!holds[k]) continue;
+					auto& line = g_news[k];
+					if (line.empty()) {
+						const auto& party = a_rows[(k == 0 && active > 0 ? active : best) - 1].name;   // (passing him: the party that did it)
+						line = k == 0 ? Loc::F("$AG_LB_NewsPassed", "{0}, the adventuring party of {1}, has risen above Caralion of Cloudrest's Golden Hand on the Adventurers Guild's party leader board.", party, you)
+						     : k == 1 ? Loc::F("$AG_LB_NewsTopThree", "{0}, the adventuring party of {1}, is written in red among the first three parties on the Adventurers Guild's party leader board.", party, you)
+						              : Loc::F("$AG_LB_NewsFirst", "{0}, the adventuring party of {1}, stands first on the Adventurers Guild's party leader board, above the Frostbitten, who had held it since the Great War.", party, you);
+						SKSE::log::info("LeaderBoard: news: {}", line);
+					}
+					if (net && !(g_told & (1 << k))) {
+						g_told |= 1 << k;
+						send.emplace_back(k, line);
+					}
+				}
+			}
+			for (auto& [k, line] : send) SendModEvent("AG_LeaderBoard_News", line, static_cast<float>(k));
+		}
+
+		// The standings for the NPCs' lines (dialogue conditions read globals, not natives), the board's story pieces, the
+		// day the player's party passed him, and the board's news. One look at the standings and one ranking serve all of it
 		void Check()
 		{
 			if (Guild::Dormant()) return;
@@ -353,6 +452,7 @@ namespace AG::LeaderBoard
 					SendModEvent("AG_LeaderBoard_PassedRival", "", static_cast<float>(mine));
 				}
 			}
+			TellNews(rows);
 			Refresh(rows);
 		}
 
@@ -403,16 +503,20 @@ namespace AG::LeaderBoard
 					const auto& b = j.at("leaderBoard");
 					auto pace = [](const nlohmann::json& a_j, Pace a_p) {
 						a_p.start = std::max(0.0f, a_j.value("start", a_p.start));
-						a_p.cap = std::max(a_p.start, a_j.value("cap", a_p.cap));
-						if (a_j.contains("catchAt")) {   // the player's party catches it at exactly this Renown
-							const float at = std::max(a_p.start + 1.0f, a_j.at("catchAt").get<float>());
-							a_p.share = CatchShare(a_p.start, at);
-						} else a_p.share = std::clamp(a_j.value("share", a_p.share), 0.0f, 0.99f);
+						a_p.peak = std::max(a_p.start, a_j.value("peak", a_p.peak));
+						if (a_j.contains("catchAt") && a_p.peak - a_p.start > 2.0f) {   // the player's party catches it at exactly this Renown
+							const float at = std::clamp(a_j.at("catchAt").get<float>(), a_p.start + 1.0f, a_p.peak - 1.0f);
+							a_p.level = CatchLevel(a_p.start, a_p.peak, at);
+						} else a_p.level = std::max(1.0f, a_j.value("levelsAt", a_p.level));
 						return a_p;
 					};
 					if (b.contains("rival")) c.rival = pace(b.at("rival"), c.rival);
-					if (b.contains("unseen") && b.at("unseen").is_array())
-						for (std::size_t i = 0; i < b.at("unseen").size() && i < c.unseen.size(); ++i) c.unseen[i] = pace(b.at("unseen")[i], c.unseen[i]);
+					if (auto n = b.find("named"); n != b.end() && n->is_object())
+						for (auto& [id, p] : n->items()) {
+							const auto it = std::ranges::find_if(kNamed, [&](std::string_view k) { return SameText(k, id); });
+							if (it == kNamed.end()) SKSE::log::warn("LeaderBoard: guild.json: leaderBoard.named: no party {}", id);
+							else c.named[static_cast<std::size_t>(it - kNamed.begin())] = pace(p, c.named[static_cast<std::size_t>(it - kNamed.begin())]);
+						}
 				}
 			}
 		} catch (const std::exception& e) {
@@ -518,18 +622,63 @@ namespace AG::LeaderBoard
 		Refresh();
 	}
 
+	void Disband(std::string_view a_party, bool a_cardHandedIn)
+	{
+		const int i = NamedIndex(a_party);
+		if (i < 0) {
+			SKSE::log::warn("LeaderBoard: Disband: no named party {}", a_party);
+			return;
+		}
+		const float mine = PlayerRenown(Party::Standings());
+		float       at;
+		bool        fresh;
+		{
+			std::lock_guard l(g_lock);
+			auto [e, made] = g_disbanded.try_emplace(std::string(kNamed[i]));
+			fresh = made;
+			if (!fresh && (e->second.card || !a_cardHandedIn)) return;   // already as asked: its Renown stays frozen, a card stays handed in
+			if (fresh) { e->second.score = Paced(g_cfg.named[i], mine); e->second.day = Guild::Day(); }
+			if (e->second.score < 0.0f) e->second.score = Paced(g_cfg.named[i], mine);
+			e->second.card = e->second.card || a_cardHandedIn;
+			at = e->second.score;
+		}
+		SKSE::log::info("LeaderBoard: {} {} at {}{}", kNamed[i], fresh ? "disbanded" : "leader's card handed in", at, a_cardHandedIn ? " (KIA)" : " (MIA)");
+		Refresh();
+	}
+
+	bool IsDisbanded(std::string_view a_party)
+	{
+		const int i = NamedIndex(a_party);
+		std::lock_guard l(g_lock);
+		return i >= 0 && g_disbanded.contains(kNamed[i]);
+	}
+
 	std::string Dump()
 	{
 		nlohmann::json j = Data();
 		std::lock_guard l(g_lock);
 		j["rival"] = { { "passed", g_passed }, { "endHow", g_endHow }, { "endDay", g_endDay }, { "endScore", g_endScore } };
+		auto& d = j["disbanded"] = nlohmann::json::object();
+		for (auto& [id, e] : g_disbanded) d[id] = { { "score", e.score }, { "day", e.day }, { "card", e.card } };
 		return j.dump(1);
+	}
+
+	std::vector<std::string> News()
+	{
+		std::lock_guard l(g_lock);
+		std::vector<std::string> out;
+		for (auto& n : g_news)
+			if (!n.empty()) out.push_back(n);
+		return out;
 	}
 
 	nlohmann::json Save()
 	{
 		std::lock_guard l(g_lock);
-		return { { "passed", g_passed }, { "endHow", g_endHow }, { "endDay", g_endDay }, { "endScore", g_endScore } };
+		nlohmann::json d = nlohmann::json::object();
+		for (auto& [id, e] : g_disbanded) d[id] = { { "score", e.score }, { "day", e.day }, { "card", e.card } };
+		return { { "passed", g_passed }, { "endHow", g_endHow }, { "endDay", g_endDay }, { "endScore", g_endScore },
+		         { "news", g_news }, { "told", g_told }, { "disbanded", std::move(d) } };
 	}
 
 	void Load(const nlohmann::json& a_j)
@@ -539,11 +688,22 @@ namespace AG::LeaderBoard
 		g_endHow = a_j.value("endHow", 0);
 		g_endDay = a_j.value("endDay", -1.0f);
 		g_endScore = a_j.value("endScore", -1.0f);   // (missing: taken at the next look, from the player's Renown then)
+		g_news = {};
+		if (auto n = a_j.find("news"); n != a_j.end() && n->is_array())   // (a save from before the news: written at the next look)
+			for (std::size_t i = 0; i < n->size() && i < g_news.size(); ++i)
+				if ((*n)[i].is_string()) g_news[i] = (*n)[i].get<std::string>();
+		g_told = a_j.value("told", 0);
+		g_disbanded.clear();
+		if (auto d = a_j.find("disbanded"); d != a_j.end() && d->is_object())   // (a save from before the named parties: none)
+			for (auto& [id, e] : d->items())
+				if (e.is_object()) g_disbanded[id] = { e.value("score", -1.0f), e.value("day", -1.0f), e.value("card", false) };
+		g_loadedAt = std::chrono::steady_clock::now();
 	}
 
 	void Revert()
 	{
 		std::lock_guard l(g_lock);
 		g_passed = false; g_endHow = 0; g_endDay = -1.0f; g_endScore = -1.0f;
+		g_news = {}; g_told = 0; g_disbanded.clear(); g_loadedAt = std::chrono::steady_clock::now();
 	}
 }

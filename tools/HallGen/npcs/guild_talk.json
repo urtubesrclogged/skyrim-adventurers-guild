@@ -23,9 +23,7 @@
      "id": "W1c",
      "parent": "W0",
      "prompt": "Did you ever make S-rank yourself?",
-     "gate": [
-      "belowS"
-     ],
+     "gate": ["belowS"],
      "says": {
       "AGHallGuildMaster": {
        "": [
@@ -76,6 +74,22 @@
        ]
       }
      }
+    },
+    {
+     "id": "W4a",
+     "parent": "W4",
+     "prompt": "How do I recruit other adventurers?",
+     "gate": ["member"],
+     "says": {
+      "AGHallGuildMaster": {
+       "": [
+        "You can register any companion you already have or convince an adventurer you come across to join you.",
+        "The higher your rank and the better your Speech, the more likely you'll be to convince them.",
+        "Some people, you just can't win over though and best to accept it now."
+       ]
+      }
+     },
+     "ids": "29C0"
     },
     {
      "id": "W5",
@@ -337,9 +351,7 @@
      "id": "C4",
      "parent": "C0",
      "prompt": "What do I do with my guild card?",
-     "gate": [
-      "member"
-     ],
+     "gate": ["member"],
      "says": {
       "AGHallClerkDay": {
        "": [
@@ -359,9 +371,7 @@
      "id": "C4s",
      "parent": "C4",
      "prompt": "What are the stamps for?",
-     "gate": [
-      "member"
-     ],
+     "gate": ["member"],
      "says": {
       "AGHallClerkDay": {
        "": [

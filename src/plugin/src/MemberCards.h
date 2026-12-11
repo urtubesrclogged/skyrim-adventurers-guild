@@ -40,8 +40,11 @@ namespace AG::MemberCards
 	// What the card page shows for the copy with this item name; null when the name is not one of ours.
 	nlohmann::json CardFor(const std::string& a_itemName);
 	// SkyrimNet's "show your guild card" (AG_ShowGuildCard.yaml): the card this adventurer carries, opened for the player
-	// to read as if they had read it themselves. A status line, for the log.
+	// to read as if they had read it themselves; one never given theirs is given it now and shows it. A status line, for the log.
 	std::string ShowCardOf(RE::Actor* a_actor);
+	// Recruiting (Recruit.cpp's swap): the adventurer's card records and own copies go to the reference that replaces them;
+	// one who was never given a card is given it now. On the game's thread.
+	void Transfer(RE::Actor* a_from, RE::Actor* a_to);
 
 	nlohmann::json Save();
 	void           Load(const nlohmann::json& a_j);

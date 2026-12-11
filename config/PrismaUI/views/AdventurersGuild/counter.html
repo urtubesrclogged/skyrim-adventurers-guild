@@ -213,6 +213,7 @@
   .noteside .btn { width: 100%; }
   .tier { width: 46px; height: 46px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 22px;
           border: 1px solid var(--bronze-dim); color: var(--bronze); background: rgba(0, 0, 0, 0.3); }
+  .tier img.unranked { height: 34px; }  /* a townsfolk request: the Guild sets it no rank */
 
   /* ---------- services: section tabs + 2x3 card grid (paged) ---------- */
   .svc { display: flex; gap: 22px; height: 100%; }
@@ -405,6 +406,8 @@
      the sheet has room: four above the first rule, four across it, two under the wax seal, each in its own place and
      at its own tilt (STAMP_PLACES), filled in the order the card was stamped. Ink darkens the paper under it. */
   .stamp { position: absolute; pointer-events: none; mix-blend-mode: multiply; }
+  /* Nessa's card only: a heart drawn in red ink after her name (tools/make_heart.py) */
+  .heartmark { width: 36px; height: 36px; margin-left: 8px; vertical-align: -6px; transform: rotate(-6deg); mix-blend-mode: multiply; }
   /* blood on a dead adventurer's card: it soaks the paper as ink does, and stops where the sheet does */
   .bloodlayer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; mix-blend-mode: multiply;
     -webkit-mask: url(tex/skin/sheet.png) center / 100% 100% no-repeat; mask: url(tex/skin/sheet.png) center / 100% 100% no-repeat; }
@@ -498,7 +501,7 @@ let data = { registered: false, letter: "-", merit: 0, reputation: 0, reports: [
              missives: [0,0,0,0,0,0], trophies: { items: [], total: 0, bonus: 0 }, appraisal: 0, training: [0,0,0] };
 let tab = "card", section = null, qsec = null, note = null, isec = "dungeon";
 let qhold = "@all", qrank = "", qsort = "high", holdPick = false;   /* the Quests lists' filters (the hold: the hall only) */
-const page = { quests: 0, board: 0, notices: 0, bounties: 0, trophies: 0, records: 0, services: 0, party: 0, recruit: 0, register: 0, ledger: 0, founders: 0, traits: 0 };
+const page = { quests: 0, board: 0, notices: 0, petitions: 0, bounties: 0, trophies: 0, records: 0, services: 0, party: 0, recruit: 0, register: 0, ledger: 0, founders: 0, traits: 0 };
 
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function day(d) {
@@ -601,7 +604,7 @@ function cardFace(c) {
   return `<div class="face">
       ${c.letter ? `<img class="rankseal${shownRank(c) === "SS" ? " ss" : ""}" src="tex/rank_${esc(shownRank(c))}.png" alt=""/>` : ""}
       <div class="who">
-        <h2>${esc(c.name || t("$AG_UI_Adventurer", "Adventurer"))}</h2>
+        <h2>${esc(c.name || t("$AG_UI_Adventurer", "Adventurer"))}${c.heart ? `<img class="heartmark" src="tex/heart_nessa.png" alt=""/>` : ""}</h2>
         <div class="line">${esc(c.letter ? t("$AG_UI_CardRankAdventurer", "{0} Rank Adventurer", shownRank(c)) :t("$AG_UI_NotRegistered", "Not registered with the Adventurers Guild"))}${c.registered ? esc(t("$AG_UI_RegisteredOn", " · registered {0}", c.registered)) : ""}</div>
         ${c.letter ? `<div class="partyline"><span class="lead">${esc(c.partyLead || t("$AG_UI_CardParty", "Party"))}</span> ${c.party ? `<b>${esc(c.party)}</b>${c.partyMeta ? ` <span class="meta">· ${esc(c.partyMeta)}</span>` : ""}` : "—"}</div>` : ""}
       </div></div>`;
@@ -662,7 +665,9 @@ function renderMemberCard() {
   const mb = data.member, d = mb.date || {};
   if (mb.worn) return renderWornCard();
   const c = { name: mb.name, letter: mb.letter, registered: d.year != null ? calDate(d.year, d.month, d.day) : "",
-    party: mb.party, merit: mb.merit, reputation: mb.reputation, goldEarned: mb.goldEarned, level: mb.level, next: mb.next };
+    /* a random party's leader or member (the name drawn when that party was made); the player's party says "Party" */
+    partyLead: mb.partyRole === "leader" ? t("$AG_UI_CardLeader", "Leader of") : mb.partyRole === "member" ? t("$AG_UI_CardMember", "Member of") : "",
+    party: mb.party, merit: mb.merit, reputation: mb.reputation, goldEarned: mb.goldEarned, level: mb.level, next: mb.next, heart: !!mb.heart };
   // a dead adventurer's card is torn: the sheet is cut to what is left of it, and the shadow it throws is thrown by
   // that shape (so it lies on a wrapper: a shadow drawn on the sheet itself would be cut away with the rip)
   return `<div class="card member${mb.dead ? " dead" : ""}">
@@ -743,19 +748,30 @@ function holdGrid(list, head) {
 }
 
 function renderQuests() {
-  /* Up to four sub-tabs: Bounties (the game's own Jarls' bounties: one per hold at a time, so one row or a line saying
+  /* Up to five sub-tabs: Bounties (the game's own Jarls' bounties: one per hold at a time, so one row or a line saying
      there is none; always there, it needs no other mod), Local Missives (Missives, this hold's board), Provincial
-     Notices (The Notice Board, one board for the whole province), Ready to Hand-in (all three, and dungeon reports).
+     Notices (The Notice Board, one board for the whole province), Townsfolk Requests (with SkyrimNet: people of the
+     hold who have work, each a pointer to the person; PetitionWatch), Ready to Hand-in (all of them, and dungeon reports).
      A board whose mod is not installed has no tab. */
-  const reports = data.reports || [], posts = data.postings || [], notices = data.notices || [];
+  const reports = data.reports || [], posts = data.postings || [], notices = data.notices || [], petitions = data.petitions || [];
   const bounty = data.bounty || null, offered = bounty && bounty.state === "offer";
   const boards = data.boards || { missives: true, notices: false };
-  const has = { bounties: true, board: !!boards.missives, notices: !!boards.notices, reports: true };
+  const has = { bounties: true, board: !!boards.missives, notices: !!boards.notices, petitions: !!boards.petitions, reports: true };
   if (!qsec || !has[qsec]) qsec = reports.length ? "reports" : offered ? "bounties" : has.board ? "board" : has.notices ? "notices" : "bounties";
   const where = data.branch || "local";
   const tabBtn = (id, label, n) => has[id] ? `<button data-qsec="${id}" class="${qsec === id ? "on" : ""}">${esc(label)}${n ? ` (${n})` : ""}</button>` : "";
-  const tabs = `<div class="qsec">${tabBtn("bounties", t("$AG_UI_Bounties", "Bounties"), data.hall ? (data.bounties || []).filter((x) => x.state === "offer").length : offered ? 1 : 0)}${tabBtn("board", data.hall ? t("$AG_UI_Missives", "Missives") : t("$AG_UI_LocalMissives", "Local Missives"), posts.length)}${tabBtn("notices", t("$AG_UI_ProvincialNotices", "Provincial Notices"), notices.length)}${tabBtn("reports", t("$AG_UI_ReadyHandIn", "Ready to Hand-in"), reports.length)}</div>`;
-  const isNotices = qsec === "notices", isBounties = qsec === "bounties";
+  const tabs = `<div class="qsec">${tabBtn("bounties", t("$AG_UI_Bounties", "Bounties"), data.hall ? (data.bounties || []).filter((x) => x.state === "offer").length : offered ? 1 : 0)}${tabBtn("board", data.hall ? t("$AG_UI_Missives", "Missives") : t("$AG_UI_LocalMissives", "Local Missives"), posts.length)}${tabBtn("notices", t("$AG_UI_ProvincialNotices", "Provincial Notices"), notices.length)}${tabBtn("petitions", t("$AG_UI_Petitions", "Townsfolk Requests"), petitions.length)}${tabBtn("reports", t("$AG_UI_ReadyHandIn", "Ready to Hand-in"), reports.length)}</div>`;
+  const isNotices = qsec === "notices", isBounties = qsec === "bounties", isPetitions = qsec === "petitions";
+  if (isPetitions && note) {
+    /* a townsperson's request: no rank (what it is worth is known when it is done), and Take only points the journal at them */
+    const n = note, row = petitions.find((x) => x.id === n.id), still = !!row;
+    const who = n.who || (row && row.who) || "", place = n.place || (row && row.place) || "";
+    return `<div class="notebox"><div class="note"><h3>${esc(n.title || t("$AG_UI_Petition", "Townsfolk Request"))}</h3>
+        <div class="meta">${esc(place ? t("$AG_UI_PetitionMeta", "Request from {0} · Unranked · {1}", who, place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0} · Unranked", who))}</div>
+        <div class="text">${n.text ? esc(n.text) : esc(t("$AG_UI_ReadingPetition", "Reading the request…"))}</div></div>
+      <div class="noteside"><button class="btn" data-back="1">${esc(t("$AG_UI_Back", "‹ Back"))}</button>
+        ${still ? `<button class="btn" data-action="accept:${esc(n.id)}">${esc(t("$AG_UI_Take", "Take"))}</button>` : `<div class="empty" style="padding:10px 0;font-size:16px">${esc(t("$AG_UI_NoLonger", "No longer posted."))}</div>`}</div></div>`;
+  }
   if ((qsec === "board" || isNotices || isBounties) && note) {
     const n = note, still = isBounties ? (data.hall ? (data.bounties || []).some((x) => x.id === n.id && x.state === "offer") : !!(offered && bounty.id === n.id))
       : (isNotices ? notices : posts).some((x) => x.id === n.id);
@@ -843,6 +859,29 @@ function renderQuests() {
         <div class="detail">${esc(t("$AG_UI_NoticeDetail", "Guild Notice · Rank {0} · posted across the province", x.tier))}</div></div>
         <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`).join("") +
       pager("notices", pages);
+  }
+  if (isPetitions) {
+    const hint = `<div class="boardhint">${esc(t("$AG_UI_PetitionHint", "Taking a request marks the person in your journal. Speak with them to hear it out; bring the Guild your report when the work is done."))}</div>`;
+    /* the hall lists every hold's requests, hold by hold; its hold button shows one hold's alone (as on the missives) */
+    const hall = !!data.hall, order = (data.holds || []).map((h) => h.key);
+    const all = hall ? petitions.slice().sort((a, b) => order.indexOf(a.hold) - order.indexOf(b.hold)) : petitions;
+    const list = hall && qhold !== "@all" ? all.filter((x) => x.hold === qhold) : all;
+    const pick = hall ? `<div class="qfilter"><button class="btn qhold ${holdPick ? "open" : ""}" data-qpick="1">${esc(t("$AG_UI_HoldPick", "Hold:"))} <span class="v">${esc(holdName(qhold))}</span> ${holdPick ? "&#x25B4;" : "&#x25BE;"}</button></div>` : "";
+    const top = `<div class="bar-top">${tabs}${list.length ? `<span class="sum caps"><b>${list.length}</b> ${esc(t("$AG_UI_Posted", "posted"))}</span>` : ""}</div>${pick}`;
+    if (hall && holdPick) return top + holdGrid(all, t("$AG_UI_ChooseHoldPetitions", "Choose a hold to see only its people's requests."));
+    if (!list.length) return top + `<div class="empty">${esc(hall && qhold === "@all" ? t("$AG_UI_PetitionsEmptyAll", "Nobody in Skyrim has asked the Guild for help right now.")
+                                                                                   : t("$AG_UI_PetitionsEmpty", "Nobody in {0} has asked the Guild for help right now.", hall ? holdName(qhold) : where))}<br/>${esc(t("$AG_UI_PetitionsEmpty2", "The Guild hears of new requests every few days."))}</div>`;
+    /* who asks and where they live; the hall adds the hold, unless the place already is its name */
+    const meta = (x) => {
+      const place = hall && x.holdName && x.holdName !== x.place ? (x.place ? t("$AG_UI_PetitionPlaceHold", "{0}, {1}", x.place, x.holdName) : x.holdName) : x.place;
+      return place ? t("$AG_UI_PetitionMeta", "Request from {0} · Unranked · {1}", x.who, place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0} · Unranked", x.who);
+    };
+    const { items, pages } = paged("petitions", list, ROWS);
+    return top +
+      items.map((x) => `<div class="row tight"><span class="tier"><img class="unranked" src="tex/board/unranked_bronze.png" alt=""></span><div class="body"><div class="title">${esc(x.title)}</div>
+        <div class="detail">${esc(meta(x))}</div></div>
+        <button class="btn" data-note="${esc(x.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-action="accept:${esc(x.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`).join("") +
+      pager("petitions", pages) + hint;
   }
   if (!reports.length) return `<div class="bar-top">${tabs}</div><div class="empty">${esc(t("$AG_UI_NoReports", "No completed quests to report."))}<br/>${esc(t("$AG_UI_NoReports2", "Take a bounty, a missive or a notice, finish it, then return here to submit your report."))}</div>`;
   const merit = reports.reduce((a, x) => a + x.merit, 0), gold = reports.reduce((a, x) => a + x.gold, 0), rep = reports.reduce((a, x) => a + (x.rep || 0), 0);
@@ -1301,7 +1340,7 @@ $("main").addEventListener("click", (e) => {
   if (sconfirm && b.dataset.action === "service:" + sconfirm) { focusKey = "sconfirm:" + sconfirm; sconfirm = null; render(); }
   if (b.dataset.isec) { isec = b.dataset.isec; page.services = 0; holdPick = false; render(); return; }
   if (b.dataset.qsec) { qsec = b.dataset.qsec; note = null; holdPick = false; qrank = ""; render(); return; }
-  const firstPage = () => { page.board = page.notices = page.bounties = page.services = 0; };
+  const firstPage = () => { page.board = page.notices = page.petitions = page.bounties = page.services = 0; };
   if (b.dataset.qpick) { holdPick = !holdPick; render(); return; }
   if (b.dataset.qhold) { qhold = b.dataset.qhold; holdPick = false; firstPage(); render(); return; }
   if (b.dataset.qrank !== undefined) { qrank = b.dataset.qrank; firstPage(); render(); return; }

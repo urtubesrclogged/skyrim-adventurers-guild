@@ -66,13 +66,14 @@ def blot(d, x, y, r, rnd):
 
 # the rows as the board stands before the player has a party (LeaderBoard.cpp: the old parties' scores, the climbing
 # parties at their start): (renown, years, active, ink: "old" Great War / "mid" / "new" this year)
-ROWS = [(698, "172\u2013174", False, "old"), (587, "172\u2013174", False, "old"), (433, "171\u2013174", False, "old"),
-        (341, "196\u2013200", False, "mid"), (289, "196 \u2013", True, "new"), (262, "193\u2013201", False, "new"),
-        (193, "197\u2013199", False, "mid"), (157, "199\u2013200", False, "mid"), (143, "198 \u2013", True, "new"),
-        (129, "197\u2013201", False, "new"), (121, "200 \u2013", True, "new")]
-GOLDEN = 10                              # the Golden Hand's row (the last): the strike piece lies over it
-CORRECTED = 4                            # the Grey Lanterns: an old figure struck, the new one beside it
-RESTRUCK = 6                             # Curved Swords: the name begun, struck out, written again
+ROWS = [(698, "172\u2013174", False, "old"), (587, "182\u2013201", False, "new"), (489, "196\u2013200", False, "mid"),
+        (433, "171\u2013174", False, "old"), (347, "193\u2013201", False, "new"), (340, "198 \u2013", True, "new"),
+        (289, "196 \u2013", True, "new"), (283, "197\u2013199", False, "mid"), (213, "194 \u2013", True, "new"),
+        (211, "199\u2013200", False, "mid"), (180, "200 \u2013", True, "new")]
+GOLDEN = 10                              # the Golden Hand's row (the last: his start, 180, ranks eleventh, above Mead and
+                                         # Steel's 177): the strike piece lies over it
+CORRECTED = 6                            # the Grey Lanterns: an old figure struck, the new one beside it
+RESTRUCK = 7                             # Curved Swords: the name begun, struck out, written again
 LAYOUT = {}
 
 def sheet():

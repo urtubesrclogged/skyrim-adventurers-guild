@@ -25,7 +25,7 @@ OUT = sys.argv[1]; os.makedirs(OUT, exist_ok=True)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "blender"))
 import window_parts as wp
 EMIT = 1.8                                 # the Glow shader's Emissive_Mult 2.0 by colour 0.9, from Bryling's window: the atlas is the wanted brightness over this
-DAY = 1.375                                # on the region (the great hall's readings, 2026-11-02: 0.55 at diffuse 0.4 peaked near 100-113 at noon, the inn's panes 255): about 2.5 times as much on screen, the glow to near full and the rest by PANE, not by Emissive_Mult, unproven under External Emittance
+DAY = 0.70                                 # on the region: vanilla's clear glass (Solitude's slgcwalwin01, its panes' p90 0.68 by diffuse, glow, colour and mult); the panes come to mean ~0.58, p90 ~0.66. 1.375 (p90 1.34) overshot 1.0 and glared on Community Shaders with bloom and auto exposure; vanilla's mean (0.325) read dull grey, since vanilla's mean takes in its lead. glass_level_check.py gates it
 PANE = 0.8                                 # the lit panes' diffuse, and the glow raised to match (the game multiplies a glow by it, seen in the first in-game test). Up from 0.4: under white it takes in the room's ambient, which whitened it in a bright room
 SIZE = 1024; LATTICE = 6                   # keep equal to window_lead.TILE
 TILT = 0.045                               # a quarry's lean as a slope, about 2.5 degrees: a reflection swings twice that, so neighbouring quarries show different sky

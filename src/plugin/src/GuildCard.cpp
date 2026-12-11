@@ -7,13 +7,16 @@
 
 #include "Counter.h"
 #include "Dungeons.h"
+#include "Adventurers.h"
 #include "Guild.h"
+#include "GuildHall.h"
 #include "MemberCards.h"
 
 #include <nlohmann/json.hpp>
 #include "Loc.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
+#include "UiHost.h"
 
 #include <chrono>
 #include <mutex>
@@ -37,12 +40,21 @@ namespace AG::GuildCard
 		constexpr std::string_view kUnder[]{ RE::BookMenu::MENU_NAME, RE::InventoryMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME,
 			RE::TweenMenu::MENU_NAME, RE::FavoritesMenu::MENU_NAME, RE::BarterMenu::MENU_NAME, RE::GiftMenu::MENU_NAME };
 
+		// The card's row in Magelight UI's list of mod pages (1.11.0, its toggle key): there while a member carries the card,
+		// and nothing else of the Guild's is ever listed. -1 until set this session.
+		std::atomic<int> g_listed{ -1 };
+		void OnPicked();
+
 		// game thread
 		void UpdateMissing()
 		{
 			auto* pc = RE::PlayerCharacter::GetSingleton();
-			if (!g_gMissing || !g_card || !pc) return;
-			g_gMissing->value = Guild::Registered() && !Guild::Dormant() && pc->GetItemCount(g_card) <= 0 ? 1.0f : 0.0f;
+			if (!g_card || !pc) return;
+			const bool member = Guild::Registered() && !Guild::Dormant();
+			const bool carried = pc->GetItemCount(g_card) > 0;
+			if (g_gMissing) g_gMissing->value = member && !carried ? 1.0f : 0.0f;
+			if (const int listed = member && carried ? 1 : 0; g_listed.exchange(listed) != listed)
+				UiHost::SetListed(Counter::View(), listed ? Loc::T("$AG_UI_ListCard", "Guild Card").c_str() : nullptr, "tex/emblem_list.png", &OnPicked);
 		}
 
 		// the card entering or leaving the player's inventory (dropped, stored, sold, picked up, handed over)
@@ -228,6 +240,17 @@ namespace AG::GuildCard
 				return;
 			}
 			if (!Guild::Registered() || Guild::Dormant()) return;
+			if (!Has()) {
+				RE::SendHUDMessage::ShowHUDMessage(Loc::T("$AG_Card_NotCarried", "You are not carrying your guild card.").c_str());
+				return;
+			}
+			Counter::OpenCard();
+		}
+
+		// The card's row picked from Magelight UI's list (game thread; the list has closed, so no menu is up): as the key.
+		void OnPicked()
+		{
+			if (!g_card || Counter::IsOpen() || !Guild::Registered() || Guild::Dormant()) return;
 			if (!Has()) {
 				RE::SendHUDMessage::ShowHUDMessage(Loc::T("$AG_Card_NotCarried", "You are not carrying your guild card.").c_str());
 				return;
@@ -526,17 +549,132 @@ namespace AG::GuildCard
 		return mask;
 	}
 
+	int NoStamperMask()
+	{
+		int mask = 0;
+		for (std::size_t i = 0; i < kHoldCities.size(); ++i)
+			if (Adventurers::NoOneToStamp(std::string(kHoldCities[i]))) mask |= 1 << i;
+		return mask;
+	}
+
+	std::vector<std::string> HallStampsDue()
+	{
+		std::vector<std::string> due;
+		if (!Guild::Registered() || Guild::Dormant() || !Has()) return due;
+		const int on = HoldStampMask();
+		const int none = NoStamperMask();
+		for (std::size_t i = 0; i < kHoldCities.size(); ++i) {
+			const std::string city(kHoldCities[i]);
+			if ((none & (1 << i)) && !(on & (1 << i)) && Dungeons::ClearedIn(city) >= Guild::StampDungeons()) due.push_back(city);
+		}
+		return due;
+	}
+
+	int StampAtHall()
+	{
+		int n = 0;
+		for (const auto& city : HallStampsDue())
+			if (CollectHoldStamp(city)) ++n;
+		SKSE::log::info("GuildCard: the Guild Hall's clerk stamped {} card stamp(s) of holds with no one left to stamp it", n);
+		return n;
+	}
+
+	namespace
+	{
+		std::atomic<int> g_noStamper{ -1 };  // the last NoStamperMask seen by WatchNoStampers (-1: none yet this session)
+		constexpr RE::FormID kStampRestGlobal = 0x9F60;  // AGHallStampRestGlobal, the hall plugin's (its npcgen block "the hall's stamps")
+	}
+
+	void WatchNoStampers()
+	{
+		constexpr const char* kHall = "AdventurersGuild - Guild Hall.esp";
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (auto* g = dh && dh->LookupModByName(kHall) ? dh->LookupForm<RE::TESGlobal>(kStampRestGlobal, kHall) : nullptr) {
+			const float due = HallStampsDue().empty() ? 0.0f : 1.0f;
+			if (g->value != due) {
+				g->value = due;
+				SKSE::log::info("GuildCard: the Guild Hall's clerks {} stamps for holds with no one left to stamp the card", due > 0.0f ? "have" : "have no");
+			}
+		}
+		const int mask = NoStamperMask();
+		const int was = g_noStamper.exchange(mask);
+		if (was == mask) return;
+		std::string holds;
+		for (std::size_t i = 0; i < kHoldCities.size(); ++i)
+			if (mask & (1 << i)) holds += std::format("{}{}", holds.empty() ? "" : ", ", kHoldCities[i]);
+		SKSE::log::info("GuildCard: holds with no one left to stamp the card: {}", holds.empty() ? "none" : holds);
+		if (was < 0 && mask == 0) return;  // nothing to tell at the first look
+		Guild::Notify("AG_HoldNoStamper", holds, static_cast<float>(mask));
+		SyncAllStampsGlobal();
+	}
+
 	void SyncAllStampsGlobal()
 	{
 		constexpr const char* kHall = "AdventurersGuild - Guild Hall.esp";
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		auto* g = dh && dh->LookupModByName(kHall) ? dh->LookupForm<RE::TESGlobal>(kAllStampsGlobal, kHall) : nullptr;
 		if (!g) return;
-		const float all = HoldStampMask() == (1 << kHoldCities.size()) - 1 ? 1.0f : 0.0f;
+		// a hold with no one left to stamp the card counts as stamped (its stamp is no longer asked for)
+		const float all = (HoldStampMask() | NoStamperMask()) == (1 << kHoldCities.size()) - 1 ? 1.0f : 0.0f;
 		if (g->value != all) {
 			g->value = all;
-			SKSE::log::info("GuildCard: all nine hold stamps {} the card in hand", all > 0.0f ? "are on" : "are not on");
+			SKSE::log::info("GuildCard: all nine hold stamps {} the card in hand (or no one is left to stamp it)", all > 0.0f ? "are on" : "are not on");
 		}
+		SyncSecretsObjectives();
+	}
+
+	namespace
+	{
+		// each hold's counter, for the journal: the capital's inn (whoever takes the inn over keeps the stamp there)
+		constexpr std::array<std::string_view, 9> kHoldInns{ "the Bannered Mare", "the Winking Skeever", "Candlehearth Hall", "the Bee and Barb",
+			"the Silver-Blood Inn", "Dead Man's Drink", "the Moorside Inn", "the Windpeak Inn", "the Frozen Hearth" };
+		constexpr std::uint16_t kFirstStampObjective = 11;  // Guild Secrets: hold i's objective is 11 + i
+	}
+
+	void SyncSecretsObjectives()
+	{
+		SKSE::GetTaskInterface()->AddTask([] {
+			auto* q = GuildHall::GuildSecretsQuest();
+			if (!q) return;
+			// the plugin's own objective text (already in the player's language), kept before it is first replaced: a
+			// stamped hold's objective shows it again. The replaced text lives on the form only, so it is set again each load.
+			static std::array<std::string, kHoldCities.size()> plugin;
+			static bool kept = false;
+			if (!kept) {
+				for (auto* o : q->objectives)
+					if (o && o->index >= kFirstStampObjective && o->index < kFirstStampObjective + kHoldCities.size() && o->displayText.c_str())
+						plugin[o->index - kFirstStampObjective] = o->displayText.c_str();
+				kept = true;
+			}
+			const int mask = HoldStampMask();
+			const int none = NoStamperMask();
+			const int need = Guild::StampDungeons();
+			int changed = 0;
+			for (auto* o : q->objectives) {
+				if (!o || o->index < kFirstStampObjective || o->index >= kFirstStampObjective + kHoldCities.size()) continue;
+				const std::size_t i = o->index - kFirstStampObjective;
+				const std::string city(kHoldCities[i]);
+				// what still stands between the player and the stamp: reports the Guild has from the hold, then the visit
+				const int reported = (mask & (1 << i)) ? -1 : Dungeons::ClearedIn(city);
+				std::string text = plugin[i];
+				if (reported >= 0 && (none & (1 << i)))
+					text = Loc::F("$AG_Obj_StampNoOne", "{}: no one is left in the hold to stamp your card.", Guild::CityName(city));
+				else if (reported >= 0) {
+					const auto name = Guild::CityName(city);
+					const int left = need - reported;
+					if (left > 1)
+						text = Loc::F("$AG_Obj_StampClear", "{}: clear and report {} more dungeons in the hold.", name, left);
+					else if (left == 1)
+						text = Loc::F("$AG_Obj_StampClearOne", "{}: clear and report 1 more dungeon in the hold.", name);
+					else
+						text = Loc::F("$AG_Obj_StampAt", "{}: have your card stamped at {}.", name, Loc::T("$AG_Inn_" + city, kHoldInns[i]));
+				}
+				if (text.empty() || text == (o->displayText.c_str() ? o->displayText.c_str() : "")) continue;
+				o->displayText = text;
+				++changed;
+			}
+			if (changed) SKSE::log::debug("GuildCard: {} Guild Secrets stamp objective(s) reworded", changed);
+		});
 	}
 
 	bool Issued() { return g_issued.load(); }

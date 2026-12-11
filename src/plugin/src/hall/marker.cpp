@@ -13,6 +13,7 @@
 #include "../Guild.h"
 #include "../GuildHall.h"
 #include "../Loc.h"
+#include "../Visitors.h"
 
 #include <mutex>
 
@@ -224,7 +225,7 @@ namespace Hall
 		if (auto* ref = MarkerRef(g_marker)) {
 			TakeOffPlayersList(ref);
 			ref->Disable();
-			ref->SetDelete(true);
+			AG::Visitors::Discard(ref);   // deleted on a later beat, never in the same pass
 			SKSE::log::info("Hall: map marker {:08X} taken down", g_marker);
 		}
 		g_marker = 0;

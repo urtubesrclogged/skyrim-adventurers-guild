@@ -80,6 +80,18 @@ Function WithdrawMissive(Quest akQuest) Global
 	EndIf
 EndFunction
 
+; Missives' vampire missives (2.0): the report's marker (aiAlias, its "HallMarker") moved to akMarker. Chosen by the DLL
+; (MissiveWatch.cpp, PointVampireReports): the Hall of the Vigilant has burned, and any Vigilant of Stendarr takes the report.
+Function PointVampireReport(Quest akQuest, Int aiAlias, ObjectReference akMarker) Global
+	ReferenceAlias marker = None
+	If akQuest
+		marker = akQuest.GetAlias(aiAlias) as ReferenceAlias
+	EndIf
+	If marker && akMarker
+		marker.ForceRefTo(akMarker)
+	EndIf
+EndFunction
+
 ; The Guild Hall posts the holds' work (2.0): its roll, chosen by the DLL (MissiveWatch.cpp, HallRoll), run as Missives' own
 ; board script runs it. akStops: posted and not taken, rolled down (stage 110). akStarts: started with the hall's Missives
 ; board loaded, so the note lands in it. Missives for the Good Guys makes its board alias optional and creates the note
@@ -119,7 +131,7 @@ Function HallRoll(Quest[] akStarts, Quest[] akStops, ObjectReference akBoard, Bo
 		EndIf
 		i += 1
 	EndWhile
-	Debug.Trace("AG_QuestHelper.HallRoll: " + posted + " posted, " + failed + " could not start, " + akStops.Length + " rolled down")
+	AG_Native.Log("AG_QuestHelper.HallRoll: " + posted + " posted, " + failed + " could not start, " + akStops.Length + " rolled down", failed == 0)
 EndFunction
 
 ; Take a posted missive from the guild counter exactly as if the player had picked its note off the board:
@@ -138,7 +150,7 @@ Function AcceptMissive(Quest akQuest, Int aiPostedStage = 0) Global
 		note = noteAlias.GetReference()
 	EndIf
 	If !note
-		Debug.Trace("AG_QuestHelper.AcceptMissive: " + akQuest + " has no Missive note")
+		AG_Native.Log("AG_QuestHelper.AcceptMissive: " + akQuest + " has no Missive note")
 		Return
 	EndIf
 	ObjectReference board = None
@@ -165,7 +177,7 @@ Function AcceptNotice(Quest akQuest, String asNoteAlias, ObjectReference akBoard
 		note = noteAlias.GetReference()
 	EndIf
 	If !note
-		Debug.Trace("AG_QuestHelper.AcceptNotice: " + akQuest + " has no note in alias " + asNoteAlias)
+		AG_Native.Log("AG_QuestHelper.AcceptNotice: " + akQuest + " has no note in alias " + asNoteAlias)
 		Return
 	EndIf
 	If akBoard && akBoard.GetItemCount(note) > 0
@@ -254,7 +266,7 @@ Function GiveMemberCard(Actor akOwner, Form akCard, String asName) Global
 	EndIf
 	ObjectReference card = akOwner.PlaceAtMe(akCard, 1, False, True)
 	If !card
-		Debug.Trace("AG_QuestHelper.GiveMemberCard: no card could be made for " + akOwner)
+		AG_Native.Log("AG_QuestHelper.GiveMemberCard: no card could be made for " + akOwner)
 		Return
 	EndIf
 	If asName != ""
@@ -302,5 +314,72 @@ Function StopHallBounty(Quest akQuest, Keyword akTaken) Global
 	If hold && hold.GetLocation() && akTaken
 		hold.GetLocation().SetKeywordData(akTaken, 0)
 	EndIf
+	akQuest.Stop()
+EndFunction
+
+; ---- Townsfolk requests (PetitionWatch, with SkyrimNet) ----
+; AG_PetitionQuest holds six pointers: alias Petitioner<n> and objective 10 + n, "Speak with <Alias=Petitioner<n>> ...".
+; The quest of the person is their own and is never touched here.
+
+; A request taken at the counter: the journal points at the person.
+Function ShowPetition(Quest akQuest, Int aiSlot, Actor akWho) Global
+	If !akQuest || !akWho
+		Return
+	EndIf
+	If !akQuest.IsRunning() && !akQuest.IsStarting()
+		akQuest.Start()
+	EndIf
+	; a second request taken in the same visit may find the quest still starting for the first: its aliases are filled
+	; as it starts, so the person is put in theirs once it has (at most a few seconds, menus open or not)
+	Int waits = 0
+	While akQuest.IsStarting() && waits < 50
+		Utility.WaitMenuMode(0.1)
+		waits += 1
+	EndWhile
+	If !akQuest.IsRunning()
+		Return
+	EndIf
+	ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + aiSlot) as ReferenceAlias
+	If !who
+		Return
+	EndIf
+	Int objective = 10 + aiSlot
+	; the slot may have pointed at someone else before: shown anew, not as a line already done
+	akQuest.SetObjectiveDisplayed(objective, False)
+	akQuest.SetObjectiveCompleted(objective, False)
+	who.ForceRefTo(akWho)
+	akQuest.SetObjectiveDisplayed(objective, True, True)
+EndFunction
+
+; The player spoke to them and took the work up (abDone), or the request was struck: the pointer goes.
+Function ClosePetition(Quest akQuest, Int aiSlot, Bool abDone) Global
+	If !akQuest || !akQuest.IsRunning()
+		Return
+	EndIf
+	Int objective = 10 + aiSlot
+	If abDone
+		akQuest.SetObjectiveCompleted(objective)
+	EndIf
+	akQuest.SetObjectiveDisplayed(objective, False)
+	ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + aiSlot) as ReferenceAlias
+	If who
+		who.Clear()
+	EndIf
+EndFunction
+
+; Prepare to Uninstall: every pointer gone, the quest stopped.
+Function StopPetitions(Quest akQuest) Global
+	If !akQuest || !akQuest.IsRunning()
+		Return
+	EndIf
+	Int slot = 0
+	While slot < 6
+		akQuest.SetObjectiveDisplayed(10 + slot, False)
+		ReferenceAlias who = akQuest.GetAliasByName("Petitioner" + slot) as ReferenceAlias
+		If who
+			who.Clear()
+		EndIf
+		slot += 1
+	EndWhile
 	akQuest.Stop()
 EndFunction

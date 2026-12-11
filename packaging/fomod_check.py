@@ -1,23 +1,27 @@
 """Reads a packaged archive's installer the way a mod manager does and checks what each choice installs.
 usage: python fomod_check.py <archive.zip> <staging folder>      (package.sh runs it after packaging)
 
-For every choice the installer's groups allow (SelectExactlyOne: one option; SelectAny: any set; ...; here the Guild Hall page:
-the hall near Riverwood, the hall near Solitude, or none), it works out the installed files (destination path -> archive entry) from fomod/ModuleConfig.xml,
-and checks:
+For every choice the installer's pages allow, in order (a page shows only when its <visible> holds for the flags the pages before
+it set; each group by its type, SelectExactlyOne: one option; SelectAny: any set; ...; here the Guild Hall page: the hall near
+Riverwood, the hall near Solitude, or none; then, with a hall, the Hall Textures page: the hall's own or the player's texture
+mods), it works out the installed files (destination path -> archive entry) from fomod/ModuleConfig.xml: the required files, the
+chosen options' files, and each conditional install whose flags the choice sets. It checks:
   - info.xml and ModuleConfig.xml parse, with nothing left unfilled (@...@), and the elements in the order schema 5.0 requires;
   - every source folder or file the installer names is in the archive, and every archive entry outside fomod/ is installed by
     some choice (nothing packed for nobody);
   - no two entries install to the same path (paths compared without case, as Windows does);
   - the default choice is everything the installer marks Recommended or Required, and it equals the staging folder: core + the
-    whole Riverwood hall (full/Riverwood) + docs (to docs/Adventurers Guild/), byte for byte; the Solitude hall's choice equals
-    core + its whole hall (full/Solitude) + docs. (The archive holds the halls as a shared folder and each hall's own: this is
-    what proves a choice of either installs exactly that hall.)
+    whole Riverwood hall (full/Riverwood) + docs (to docs/Adventurers Guild/), byte for byte. Each hall with each texture choice
+    equals core + that whole hall (full/<site>, or yours/<site> for the player's texture mods: package.py's) + docs. (The archive
+    holds the halls in layers of a shared folder and each hall's own: this is what proves a choice installs exactly that hall.)
   - no choice installs both halls' own folders;
+  - every texture of ours (textures/AdventurersGuild/) a mesh a choice installs names is installed with it, and with the player's
+    texture mods no installed mesh names one that has a vanilla original (packaging/vanilla_textures.json);
   - each plugin a choice installs comes with its Strings files in every language (both plugins are localized);
   - without the hall, both plugins' rule holds: the core plugin and DLL go in, nothing of the hall does (its plugin, its
     SKSE/Plugins/AdventurersGuild/Hall/ data, its scripts, meshes, textures and voices).
 """
-import hashlib, itertools, os, re, sys, zipfile
+import hashlib, itertools, json, os, re, sys, zipfile
 import xml.etree.ElementTree as ET
 
 # (2026-11-25) both plugins are localized (tools/Localize): each needs its Strings files in every language the game ships in, or
@@ -32,7 +36,18 @@ ORDER = {  # schema 5.0 (ModConfig5.0.xsd): each element's children, in the orde
     "config": ["moduleName", "moduleImage", "moduleDependencies", "requiredInstallFiles", "installSteps", "conditionalFileInstalls"],
     "installStep": ["visible", "optionalFileGroups"],
     "plugin": ["description", "image", "files", "conditionFlags", "typeDescriptor"],
+    "pattern": ["dependencies", "files"],
 }
+# the hall's folders (package.py's): each site's own in every layer, and the shared ones
+HALL_OWN = {"Riverwood": ("02 Guild Hall Riverwood/", "05 Guild Hall Textures Riverwood/", "08 Your Textures Riverwood/"),
+            "Solitude": ("03 Guild Hall Solitude/", "06 Guild Hall Textures Solitude/", "09 Your Textures Solitude/")}
+HALL_TOPS = ("01 Guild Hall Shared/", "04 Guild Hall Textures Shared/", "07 Your Textures Shared/") + HALL_OWN["Riverwood"] + HALL_OWN["Solitude"]
+# each hall and texture choice (its flags) -> the staged whole hall it must install
+WHOLE = {("Riverwood", "Guild"): "full/Riverwood", ("Solitude", "Guild"): "full/Solitude",
+         ("Riverwood", "Yours"): "yours/Riverwood", ("Solitude", "Yours"): "yours/Solitude"}
+TEXREF = re.compile(rb"(?i)(?:textures[\\/])?adventurersguild[\\/][\w\\/ .-]*?\.dds")
+vt = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vanilla_textures.json"), encoding="utf-8"))
+ORIGINALS = {k.lower() for k in vt["originals"]}
 
 zpath, stage = sys.argv[1], sys.argv[2]
 z = zipfile.ZipFile(zpath)
@@ -80,21 +95,47 @@ def expand(files_el):
     return out
 
 
+def holds(dep, flags):
+    """a <visible>/<dependencies> (compositeDependency): its flagDependency children and nested <dependencies>, by its operator"""
+    if dep is None:
+        return True
+    got = []
+    for c in dep:
+        if c.tag == "flagDependency":
+            got.append(flags.get(c.get("flag"), "") == (c.get("value") or ""))
+        elif c.tag == "dependencies":
+            got.append(holds(c, flags))
+        else:
+            bad.append(f"ModuleConfig.xml: a <{c.tag}> condition, which this check does not model")
+            got.append(False)
+    return any(got) if dep.get("operator", "And") == "Or" else all(got)
+
+
 rif = cfg.find("requiredInstallFiles")
 required = expand(rif if rif is not None else [])
-options = []  # (name, type, [(dst, entry)])
-groups = []  # (group name, type, [option names])
-for g in cfg.iter("group"):
-    names_in = []
-    for p in g.iter("plugin"):
-        t = p.find("typeDescriptor/type")
-        fl = p.find("files")
-        if fl is None and p.find("conditionFlags") is None:
-            bad.append(f"option '{p.get('name')}' has neither files nor conditionFlags (schema 5.0 needs one)")
-        options.append((p.get("name"), t.get("name") if t is not None else "?", expand(fl if fl is not None else [])))
-        names_in.append(p.get("name"))
-    groups.append((g.get("name"), g.get("type"), names_in))
-kind = {o[0]: o[1] for o in options}
+options = {}  # name -> (type, [(dst, entry)], {flag: value})
+steps = []  # (step name, its <visible> or None, [(group name, type, [option names])])
+for st in cfg.iter("installStep"):
+    vis = st.find("visible")
+    groups = []
+    for g in st.iter("group"):
+        names_in = []
+        for p in g.iter("plugin"):
+            t = p.find("typeDescriptor/type")
+            fl = p.find("files")
+            if fl is None and p.find("conditionFlags") is None:
+                bad.append(f"option '{p.get('name')}' has neither files nor conditionFlags (schema 5.0 needs one)")
+            if p.get("name") in options:
+                bad.append(f"two options are named '{p.get('name')}'")
+            options[p.get("name")] = (t.get("name") if t is not None else "?", expand(fl if fl is not None else []),
+                                      {f.get("name"): (f.text or "") for f in p.iter("flag")})
+            names_in.append(p.get("name"))
+        groups.append((g.get("name"), g.get("type"), names_in))
+    steps.append((st.get("name"), vis, groups))
+patterns = []  # (<dependencies>, [(dst, entry)])
+for pt in cfg.iter("pattern"):
+    fl = pt.find("files")
+    patterns.append((pt.find("dependencies"), expand(fl if fl is not None else [])))
 
 
 def picks(gtype, opts):
@@ -108,9 +149,35 @@ def picks(gtype, opts):
     return [s for s in subsets if rule[gtype](s)]
 
 
+def flags_of(chosen):
+    fl = {}
+    for _, _, groups in steps:
+        for _, _, opts in groups:
+            for o in opts:
+                if o in chosen:
+                    fl.update(options[o][2])
+    return fl
+
+
+def walk(i=0, chosen=frozenset(), only=None):
+    """every choice the pages allow, a page at a time (only: each group's preselected options, for the default)"""
+    if i == len(steps):
+        yield set(chosen)
+        return
+    _, vis, groups = steps[i]
+    if not holds(vis, flags_of(chosen)):
+        yield from walk(i + 1, chosen, only)
+        return
+    per = [[only(opts)] if only else picks(t, opts) for _, t, opts in groups]
+    for c in itertools.product(*per):
+        yield from walk(i + 1, chosen | set().union(*c), only)
+
+
 def install(chosen):
+    fl = flags_of(chosen)
     m, lower = {}, {}
-    for dst, entry in required + [x for o in options if o[0] in chosen for x in o[2]]:
+    extra = [x for o in options if o in chosen for x in options[o][1]] + [x for dep, fs in patterns if holds(dep, fl) for x in fs]
+    for dst, entry in required + extra:
         k = dst.lower()
         if k in lower and lower[k] != entry:
             bad.append(f"two archive entries install to {dst}: {lower[k]} and {entry} (choice: {sorted(chosen) or 'none'})")
@@ -119,9 +186,9 @@ def install(chosen):
     return m
 
 
-# (every entry some choice installs: read from the options, not installed all at once, which a choice-of-one group never does and
-# whose two halls share every destination)
-everything = {e for _, e in required} | {e for o in options for _, e in o[2]}
+# (every entry some choice installs: read from the options and patterns, not installed all at once, which a choice-of-one group
+# never does and whose two halls share every destination)
+everything = {e for _, e in required} | {e for o in options.values() for _, e in o[1]} | {e for _, fs in patterns for _, e in fs}
 orphans = sorted(set(n for n in names if not n.startswith("fomod/")) - everything)
 bad += [f"packed but never installed: {n}" for n in orphans[:20]]
 # every image the installer names is in the archive (a missing one leaves the installer's picture pane empty)
@@ -129,41 +196,71 @@ for im_ in cfg.iter():
     if im_.tag.split("}")[-1] in ("image", "moduleImage") and im_.get("path"):
         if im_.get("path").replace("\\", "/").lower() not in {n.lower() for n in names}:
             bad.append(f"the installer names an image the archive does not hold: {im_.get('path')}")
-default = set()
-for gname, gtype, opts in groups:
-    pre = {o for o in opts if kind[o] in ("Recommended", "Required")}
-    if pre not in picks(gtype, opts):
-        bad.append(f"group '{gname}' ({gtype}): its preselected options {sorted(pre)} are not a choice the group allows")
-    default |= pre
-HALL_OWN = ("02 Guild Hall Riverwood/", "03 Guild Hall Solitude/")   # (each hall's own; package.py's OWN)
-HALL_TOPS = ("01 Guild Hall Shared/",) + HALL_OWN
-hall_opts = {o[0] for o in options if any(e.startswith(HALL_TOPS) for _, e in o[2])}
-sol_opts = {o[0] for o in options if any(e.startswith("03 Guild Hall Solitude/") for _, e in o[2])}
-combos = [set().union(*c) for c in itertools.product(*[picks(t, o) for _, t, o in groups])] if groups else [set()]
+for _, _, groups in steps:
+    for gname, gtype, opts in groups:
+        pre = {o for o in opts if options[o][0] in ("Recommended", "Required")}
+        if pre not in picks(gtype, opts):
+            bad.append(f"group '{gname}' ({gtype}): its preselected options {sorted(pre)} are not a choice the group allows")
+default = next(walk(only=lambda opts: {o for o in opts if options[o][0] in ("Recommended", "Required")}))
+combos = list(walk())
+nif_refs = {}
+
+
+def textures_ok(combo, got):
+    """every texture of ours an installed mesh names is installed; with the player's texture mods, none with a vanilla original"""
+    keys = {k.lower() for k in got}
+    yours = flags_of(combo).get("HallTextures") == "Yours"
+    for dst, e in got.items():
+        if not dst.lower().endswith(".nif"):
+            continue
+        if e not in nif_refs:
+            nif_refs[e] = {("textures/" + t if not t.startswith("textures/") else t) for t in
+                           (m.group().decode("latin1").lower().replace("\\", "/") for m in TEXREF.finditer(z.read(e)))}
+        for t in nif_refs[e]:
+            if t not in keys:
+                bad.append(f"choice {sorted(combo)}: {dst} wears {t}, which the choice does not install")
+            if yours and re.sub(r"_n$", "", os.path.basename(t)[:-4]) in ORIGINALS:
+                bad.append(f"choice {sorted(combo)}: {dst} still wears {t}, though the player's texture mods were chosen")
+
+
+hall_combos = {}
 without = 0
 for combo in combos:
     got = install(combo)
+    textures_ok(combo, got)
     keys = {k.lower() for k in got}
+    entries = set(got.values())
+    in_hall = any(e.startswith(HALL_TOPS) for e in entries)
     for f in CORE_MUST:
         if f.lower() not in keys:
             bad.append(f"choice {sorted(combo) or 'none'}: the core's {f} is not installed")
-    if combo & hall_opts:
+    sites = [s for s, tops in HALL_OWN.items() if any(e.startswith(tops) for e in entries)]
+    if len(sites) > 1:
+        bad.append(f"choice {sorted(combo)}: installs both halls")
+    if in_hall:
         for f in HALL_MUST:
             if f.lower() not in keys:
                 bad.append(f"choice {sorted(combo)}: the hall's {f} is not installed")
-    if {t.rstrip("/") for t in HALL_OWN} <= {e.split("/")[0] for e in got.values() if e.startswith(HALL_OWN)}:
-        bad.append(f"choice {sorted(combo)}: installs both halls")
-    if not combo & hall_opts:
+        fl = flags_of(combo)
+        k = (fl.get("GuildHall"), fl.get("HallTextures"))
+        if k not in WHOLE:
+            bad.append(f"choice {sorted(combo)}: installs the hall with flags {k}, which no staged hall stands for")
+        elif k in hall_combos:
+            bad.append(f"choices {sorted(hall_combos[k])} and {sorted(combo)} both stand for {k}")
+        else:
+            hall_combos[k] = combo
+    else:
         without += 1
         hall_entries = [k for k, e in got.items() if e.startswith(HALL_TOPS)]
         if HALL_ESP.lower() in keys or hall_entries or any(k.startswith(("skse/plugins/adventurersguild/hall/", "strings/adventurersguild - guild hall_")) for k in keys):
             bad.append(f"choice {sorted(combo) or 'none'}: no hall chosen, but hall files are still installed ({len(hall_entries)})")
 if not without:
     bad.append("no choice installs the core without the hall")
-if not default & hall_opts:
+if not any(e.startswith(HALL_TOPS) for e in install(default).values()):
     bad.append("the default choice does not install the hall")
 
-# the default install (Riverwood's hall) and the Solitude hall's against the staging folder, byte for byte
+
+# each hall and texture choice against the staging folder, byte for byte
 def against_stage(chosen, hall_top, what):
     d_ = install(chosen)
     want = {}
@@ -173,7 +270,9 @@ def against_stage(chosen, hall_top, what):
             for f in fs:
                 rel = os.path.relpath(os.path.join(dp, f), root).replace("\\", "/")
                 want[(dst + "/" if dst else "") + rel] = os.path.join(dp, f)
-    if set(d_) != set(want):
+    if not os.path.isdir(os.path.join(stage, hall_top)):
+        bad.append(f"the {what} install: no staged {hall_top} to compare with")
+    elif set(d_) != set(want):
         bad.append(f"the {what} install differs from the staging folder: {len(set(d_) - set(want))} extra, {len(set(want) - set(d_))} missing")
     else:
         for k, p in want.items():
@@ -182,17 +281,22 @@ def against_stage(chosen, hall_top, what):
     return d_
 
 
-d = against_stage(default, "full/Riverwood", "default")
-sol = next((c for c in combos if c & sol_opts), None)
-if sol is None:
-    bad.append("no choice installs the Solitude hall")
-else:
-    ds = against_stage(sol, "full/Solitude", "Solitude hall's")
+counts = {}
+for k, top in WHOLE.items():
+    if k not in hall_combos:
+        bad.append(f"no choice installs the {k[0]} hall with HallTextures={k[1]}")
+        continue
+    counts[k] = len(against_stage(hall_combos[k], top, f"{k[0]} hall with HallTextures={k[1]}"))
+d = install(default)
+if hall_combos.get(("Riverwood", "Guild")) != default:
+    bad.append(f"the default choice ({sorted(default)}) is not the Riverwood hall with its own textures")
 
 if bad:
     print("INSTALLER CHECK FAILED:", *bad[:40], sep="\n  ")
     sys.exit(1)
-off = install(next(c for c in combos if not c & hall_opts))
-print(f"installer check: version {version}; {len(combos)} possible choice(s); the default ({', '.join(sorted(default))}) installs {len(d)} files, "
-      f"same as staged; the Solitude hall's ({', '.join(sorted(sol))}) {len(ds)} files, same as staged; without the hall ({', '.join(sorted(next(c for c in combos if not c & hall_opts))) or 'nothing'}) {len(off)} files, "
+none_ = next(c for c in combos if not any(e.startswith(HALL_TOPS) for e in install(c).values()))
+off = install(none_)
+print(f"installer check: version {version}; {len(combos)} possible choice(s); the default ({', '.join(sorted(default))}) installs {len(d)} files; "
+      + "; ".join(f"{s} hall, HallTextures={t}: {n} files" for (s, t), n in counts.items())
+      + f", each same as staged, every texture its meshes name installed; without the hall ({', '.join(sorted(none_)) or 'nothing'}) {len(off)} files, "
       f"none of the hall's; no conflicts, nothing orphaned")

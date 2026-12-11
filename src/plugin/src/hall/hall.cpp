@@ -16,11 +16,14 @@
 #include "../Guild.h"
 #include "../GuildHall.h"
 #include "../Loc.h"
+#include "../Visitors.h"
 
 #include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <unordered_set>
 #include <algorithm>
@@ -41,6 +44,7 @@ namespace Hall
 		constexpr const char*   kPlugin = "AdventurersGuild - Guild Hall.esp";
 		constexpr RE::FormID    kNightGlow = 0x0008277B;  // FXLightRegionInvertWindowWhiterun, the region vanilla's window glow follows, in Skyrim.esm
 		constexpr RE::FormID    kTamriel = 0x3C;    // the worldspace every site stands in
+		constexpr RE::FormID    kFrontDoorIn = 0x001835;   // the front door's inside half (the ledger keeps its ID; Visitors.cpp's too)
 		constexpr float         kPi = 3.14159265358979f, kCellSize = 4096.0f;
 		// The version a save's hall is checked against is the layout's plus this: changing how the hall is placed or
 		// hidden rebuilds it on load, like a new layout does. 2: rocks sized by their object bounds, as Papyrus does.
@@ -94,8 +98,9 @@ namespace Hall
 		std::mutex                 g_lock;
 		std::string                g_version;  // the layout the placed hall was built from; empty: none placed
 		std::vector<RE::FormID>    g_placed;   // the pieces (created references)
-		std::vector<RE::FormID>    g_hidden;   // vanilla references we disabled
+		std::vector<RE::FormID>    g_hidden;   // references we disabled (vanilla's, and other mods' decor where the hall stands)
 		std::vector<RE::FormID>    g_toShow;   // hidden by a hall that no longer stands there: shown again when their cells load
+		std::unordered_set<RE::FormID> g_decorKeptLogged;   // another mod's pieces where the hall stands that the hide pass kept (named once)
 		float                      g_siteX = 0, g_siteY = 0;   // where the placed hall stands (its layout's first site)
 		bool                       g_swept = false;   // this game's sweep for pieces of ours the co-save does not list is done
 		bool                       g_active = false;  // the hall's plugin is loaded: everything here waits on it
@@ -177,10 +182,11 @@ namespace Hall
 			return r && !r->IsDeleted() ? r : nullptr;
 		}
 
+		// disabled now, deleted on a later beat once its 3D is gone (AG::Visitors' list), never in the same pass
 		void DeletePiece(RE::TESObjectREFR* a_ref)
 		{
 			a_ref->Disable();
-			a_ref->SetDelete(true);
+			AG::Visitors::Discard(a_ref);
 		}
 
 		// The attached exterior cell of Tamriel that holds a point, from the loaded grid (as Nav's EngineAt finds one). Not
@@ -240,6 +246,154 @@ namespace Hall
 			return false;
 		}
 
+		// ---- another mod's decor where the hall stands: a plain static or moveable static of a mod (not the base game's) that runs
+		// into one of the hall's pieces is hidden with the trees (2026-12-03: Ancient Land's Snow Elf archway across the Riverwood
+		// terrace and into the corner of the building, a broken pillar inside its walls). Left alone: a plugin made for the hall
+		// (one with an AG plugin among its masters), anything a quest or script may count on (persistent, scripted, linked,
+		// enable-parented), a mod's landscape pieces (ground, as vanilla's), and a part of another mod's building (Hide).
+		bool IsGameFile(std::string_view a_name)
+		{
+			for (const char* f : { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" })
+				if (_stricmp(std::string(a_name).c_str(), f) == 0) return true;
+			return false;
+		}
+
+		bool IsOurs(std::string_view a_name)
+		{
+			const std::string n(a_name);
+			return _stricmp(n.c_str(), kPlugin) == 0 || _stricmp(n.c_str(), "AdventurersGuild.esp") == 0;
+		}
+
+		bool MadeForTheHall(const RE::TESFile* a_file)
+		{
+			if (IsOurs(a_file->GetFilename())) return true;
+			if (a_file->masterPtrs)
+				for (std::uint32_t i = 0; i < a_file->masterCount; ++i)
+					if (const auto* m = a_file->masterPtrs[i]; m && IsOurs(m->GetFilename())) return true;
+			for (const char* m : const_cast<RE::TESFile*>(a_file)->masters)   // (BSSimpleList has no const iteration)
+				if (m && IsOurs(m)) return true;
+			return false;
+		}
+
+		bool HasScript(RE::TESObjectREFR* a_ref)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!policy) return true;   // (no way to tell: left alone)
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			if (handle == policy->EmptyHandle()) return false;
+			RE::BSSpinLockGuard l(vm->attachedScriptsLock);
+			return vm->attachedScripts.find(handle) != vm->attachedScripts.end();
+		}
+
+		// the plugin that placed a reference: its own record of the file, or, with none, the one its FormID's load index names
+		// (a full plugin's, or a light one's); none for one made at run time
+		const RE::TESFile* FileOf(RE::TESObjectREFR* a_ref)
+		{
+			if (const auto* f = a_ref->GetFile(0)) return f;
+			auto*      dh = RE::TESDataHandler::GetSingleton();
+			const auto id = a_ref->GetFormID();
+			if (!dh || (id >> 24) == 0xFF) return nullptr;
+			if ((id >> 24) == 0xFE) return dh->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((id >> 12) & 0xFFF));
+			return dh->LookupLoadedModByIndex(static_cast<std::uint8_t>(id >> 24));
+		}
+
+		// the record flags of every placed reference in a plugin's worldspaces, as written in the file (form IDs as the file
+		// writes them), read once per file; empty when the file cannot be read
+		const std::unordered_map<std::uint32_t, std::uint32_t>& FileRefFlags(const RE::TESFile* a_file)
+		{
+			static std::unordered_map<std::string, std::unordered_map<std::uint32_t, std::uint32_t>> cache;
+			const std::string name(a_file->GetFilename());
+			if (auto it = cache.find(name); it != cache.end()) return it->second;
+			auto&       out = cache[name];
+			std::string dir = a_file->path;
+			if (dir.empty()) dir = "Data\\";
+			else if (dir.back() != '\\' && dir.back() != '/') dir += '\\';
+			std::ifstream in(dir + name, std::ios::binary);
+			if (!in) {
+				SKSE::log::warn("Hall: {}{} could not be read for its references' flags", dir, name);
+				return out;
+			}
+			in.seekg(0, std::ios::end);
+			const auto size = static_cast<std::uint64_t>(in.tellg());
+			struct Header
+			{
+				char          type[4];
+				std::uint32_t size, a, b, c, d;
+			};
+			static_assert(sizeof(Header) == 24);
+			// a_end: the end of the group being walked; groups are entered only inside a worldspace's top group
+			std::function<void(std::uint64_t, std::uint64_t, bool)> walk = [&](std::uint64_t a_at, std::uint64_t a_end, bool a_world) {
+				while (a_at + sizeof(Header) <= a_end) {
+					Header h;
+					in.seekg(static_cast<std::streamoff>(a_at));
+					if (!in.read(reinterpret_cast<char*>(&h), sizeof h)) return;
+					if (std::memcmp(h.type, "GRUP", 4) == 0) {
+						if (h.size < sizeof h || a_at + h.size > a_end) return;
+						const bool world = a_world || (h.b == 0 && std::memcmp(&h.a, "WRLD", 4) == 0);
+						if (world) walk(a_at + sizeof h, a_at + h.size, true);
+						a_at += h.size;
+						continue;
+					}
+					if (a_world && (std::memcmp(h.type, "REFR", 4) == 0 || std::memcmp(h.type, "ACHR", 4) == 0)) out[h.b] = h.a;
+					a_at += sizeof h + h.size;
+				}
+			};
+			walk(0, size, false);
+			return out;
+		}
+
+		// whether a reference is persistent, as its plugins write it. A light plugin's temporary references are held in
+		// memory as persistent ones (every one of them, in a loaded cell or not), so for one a light plugin made or last
+		// wrote, the flag is read from the record of the last plugin to write it
+		bool Persistent(RE::TESObjectREFR* a_ref)
+		{
+			constexpr std::uint32_t kPersistentFlag = 0x400;
+			const auto* origin = FileOf(a_ref);
+			const auto* last = a_ref->GetFile(-1);
+			if (!origin || !last || !(origin->IsLight() || last->IsLight())) return a_ref->IsPersistent();
+			// its form ID as the last file writes it: the index of the plugin that made it in that file's masters, or past
+			// them for the file's own
+			std::uint32_t index = last->masterCount;
+			if (origin != last) {
+				index = UINT32_MAX;
+				for (std::uint32_t i = 0; i < last->masterCount; ++i)
+					if (last->masterPtrs && last->masterPtrs[i] == origin) index = i;
+				if (index == UINT32_MAX) return a_ref->IsPersistent();
+			}
+			const auto id = a_ref->GetFormID();
+			const auto local = (index << 24) | (origin->IsLight() ? (id & 0xFFF) : (id & 0xFFFFFF));
+			const auto& flags = FileRefFlags(last);
+			const auto  it = flags.find(local);
+			if (it == flags.end()) return a_ref->IsPersistent();
+			return (it->second & kPersistentFlag) != 0;
+		}
+
+		// a plain static or moveable static placed by a mod (not the base game's, nor one made for the hall)
+		bool IsModStatic(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_base)
+		{
+			if (!a_base || !(a_base->Is(RE::FormType::Static) || a_base->Is(RE::FormType::MovableStatic))) return false;
+			const auto* file = FileOf(a_ref);
+			return file && !IsGameFile(file->GetFilename()) && !MadeForTheHall(file);
+		}
+
+		// why a mod's static is left standing (nullptr: it is decor, and goes)
+		const char* DecorKept(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_base)
+		{
+			// the ground: a mod's landscape pieces (a fix's snow drift at site B) stay, as vanilla's do; its rocks and trees are
+			// the rock and tree rules'
+			if (auto* model = a_base->As<RE::TESModel>(); model && model->GetModel()) {
+				std::string m = model->GetModel();
+				std::ranges::transform(m, m.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+				if (m.starts_with("landscape\\") || m.find("\\landscape\\") != std::string::npos) return "landscape";
+			}
+			if (Persistent(a_ref)) return "persistent";
+			if (a_ref->extraList.HasType(RE::ExtraDataType::kEnableStateParent) || a_ref->extraList.HasType(RE::ExtraDataType::kEnableStateChildren)) return "enable parent";
+			if (a_ref->extraList.HasType(RE::ExtraDataType::kLinkedRef) || a_ref->extraList.HasType(RE::ExtraDataType::kLinkedRefChildren)) return "linked";
+			if (HasScript(a_ref)) return "scripted";
+			return nullptr;
+		}
+
 		// Every reference within a radius: the attached cells' own, and the worldspace's persistent cell, which holds
 		// persistent references wherever they stand (PO3's search, which AGHall2 used, sees those too; a grid-only search
 		// missed the dirt cliff cap at the stair's foot).
@@ -263,7 +417,7 @@ namespace Hall
 
 		// ---- the hide pass. AGHall2.HideTrees, natively: trees in the site's boxes; landscape rocks, boulders, stumps and logs in
 		// them (only small ones in a "trees and small pieces" box); whatever stood more than 40 above the land on a hidden rock; and
-		// what a mod set on any hidden support. One sweep of the loaded references near the site answers every question from a list
+		// what a mod set on any hidden support; another mod's decor that runs into the hall (IsModDecor). One sweep of the loaded references near the site answers every question from a list
 		// (walking the cells again for each support and rider took about 110 ms a pass on MGO; the sweep, about 4 ms).
 		struct NearRef
 		{
@@ -353,6 +507,83 @@ namespace Hall
 					else ++kept;                                // too big for a "trees and small pieces" box: ground
 				}
 			});
+			// another mod's decor (IsModDecor) that runs into the hall: its box (its base's bounds times its scale, turned with it) overlaps
+			// a built piece's, from above and in height. The pieces, not the site's boxes, which reach out over the approach for its
+			// trees (2026-12-03: a season mod's ice floe, an invisible 2,200-unit dummy on the river at Riverwood, reached a box)
+			struct Footprint { float x[4], y[4], z0, z1; };
+			auto footprint = [](const RE::NiPoint3& a_p, float a_angle, float a_scale, const RE::TESBoundObject* a_b) {
+				Footprint   f;
+				const auto& bd = a_b->boundData;
+				const float ca = std::cos(a_angle), sa = std::sin(a_angle);
+				const float cx[4]{ bd.boundMin.x, bd.boundMax.x, bd.boundMax.x, bd.boundMin.x }, cy[4]{ bd.boundMin.y, bd.boundMin.y, bd.boundMax.y, bd.boundMax.y };
+				for (int i = 0; i < 4; ++i) {
+					const float X = cx[i] * a_scale, Y = cy[i] * a_scale;
+					f.x[i] = a_p.x + X * ca + Y * sa, f.y[i] = a_p.y - X * sa + Y * ca;   // as the game turns a reference
+				}
+				f.z0 = a_p.z + bd.boundMin.z * a_scale, f.z1 = a_p.z + bd.boundMax.z * a_scale;
+				return f;
+			};
+			auto overlap = [](const Footprint& a, const Footprint& b) {
+				if (a.z1 < b.z0 || b.z1 < a.z0) return false;
+				for (const auto* q : { &a, &b })   // the four sides' normals as separating axes
+					for (int e = 0; e < 2; ++e) {
+						const float nx = -(q->y[e + 1] - q->y[e]), ny = q->x[e + 1] - q->x[e];
+						float       a0 = 1e30f, a1 = -1e30f, b0 = 1e30f, b1 = -1e30f;
+						for (int i = 0; i < 4; ++i) {
+							const float pa = a.x[i] * nx + a.y[i] * ny, pb = b.x[i] * nx + b.y[i] * ny;
+							a0 = std::min(a0, pa), a1 = std::max(a1, pa), b0 = std::min(b0, pb), b1 = std::max(b1, pb);
+						}
+						if (a1 < b0 || b1 < a0) return false;
+					}
+				return true;
+			};
+			std::vector<Footprint> built;   // the site's pieces, but its flowers and ferns
+			for (const auto& q : a_l.pieces) {
+				auto* b = q.site == a_s.id && q.base ? RE::TESForm::LookupByID<RE::TESBoundObject>(q.base) : nullptr;
+				if (b && !b->Is(RE::FormType::Flora) && !b->Is(RE::FormType::Tree)) built.push_back(footprint(q.pos, q.angle * kPi / 180.0f, q.scale, b));
+			}
+			// ... but not a part of another mod's building: a piece whose plugin has a door within kBuildingReach of it stays (Interesting
+			// NPCs' house at site B: its walkway stair, 332 from its own load door, reaches the hall. Taking a step away would break
+			// their house; a building in the way is a site question)
+			constexpr float                                          kBuildingReach = 1500.0f;
+			std::vector<std::pair<const RE::TESFile*, RE::NiPoint3>> doorsOf;
+			for (auto& w : swept)
+				if (w.base && w.base->Is(RE::FormType::Door))
+					if (const auto* file = w.r->GetFile(0)) doorsOf.emplace_back(file, w.p);
+			auto partOfABuilding = [&](const NearRef& w) {
+				const auto* file = w.r->GetFile(0);
+				return std::ranges::any_of(doorsOf, [&](const auto& d) { return d.first == file && std::hypot(d.second.x - w.p.x, d.second.y - w.p.y) <= kBuildingReach; });
+			};
+			auto        describe = [](const NearRef& d) {
+				const auto* file = FileOf(d.r);
+				return std::format("{:08X} {} {} ({}) at {:.0f} {:.0f} {:.0f}", d.id, file ? file->GetFilename() : std::string_view("created"),
+					d.base ? RE::FormTypeToString(d.base->GetFormType()) : std::string_view("?"), d.base ? d.base->GetFormEditorID() : "", d.p.x, d.p.y, d.p.z);
+			};
+			constexpr float       kDecorNear = 1500.0f;
+			std::vector<NearRef*> decor;
+			{
+				auto*       tes0 = RE::TES::GetSingleton();
+				std::string kept;   // (one line for the site)
+				for (auto& w : swept) {
+					if (!w.base || off(w) || !IsModStatic(w.r, w.base) || clutter(w) || marker(w)) continue;
+					const auto f = footprint(w.p, w.r->GetAngleZ(), w.r->GetScale(), w.base);
+					const bool  reaches = std::ranges::any_of(built, [&](const Footprint& b) { return overlap(f, b); });
+					// (one that does not reach the hall is named only near it: within kDecorNear of the site, in plan)
+					if (!reaches && std::hypot(w.p.x - a_s.x, w.p.y - a_s.y) > kDecorNear) continue;
+					float       land = 0.0f;
+					const char* why = reaches ? DecorKept(w.r, w.base) : "does not reach a piece of the hall";
+					if (!why && partOfABuilding(w)) why = "part of a building of its plugin";
+					if (!why && tes0 && tes0->GetLandHeight(w.p, land) && f.z1 < land) why = "buried";
+					if (!why) {
+						decor.push_back(&w);
+						continue;
+					}
+					// one that runs into the hall and stays: named once a game, with why (the rules above), so a piece left
+					// standing in the walls can be told from one the pass never saw
+					if (g_decorKeptLogged.insert(w.id).second) kept += std::format("{}{}: {}", kept.empty() ? "" : "; ", describe(w), why);
+				}
+				if (!kept.empty()) SKSE::log::info("Hall: site {}: kept where the hall stands: {}", a_s.id, kept);
+			}
 			// Vanilla lays the fungus on a log or a stump as its own FLOR reference at the host's origin
 			// (TreePineForestLog01 + TreePineForestLog01MoraTapinella): left behind, it hangs where the log was.
 			auto companions = [&](const NearRef& h) {
@@ -392,11 +623,6 @@ namespace Hall
 			// it. Every pass looks at every hidden support, so a save that hid the support before this rule is mended as well.
 			int         stranded = 0;
 			std::string strandedLog;
-			auto        describe = [](const NearRef& d) {
-				const auto* file = d.r->GetFile(0);
-				return std::format("{:08X} {} {} ({}) at {:.0f} {:.0f} {:.0f}", d.id, file ? file->GetFilename() : std::string_view("created"),
-					d.base ? RE::FormTypeToString(d.base->GetFormType()) : std::string_view("?"), d.base ? d.base->GetFormEditorID() : "", d.p.x, d.p.y, d.p.z);
-			};
 			std::unordered_map<RE::FormID, NearRef*> byId;
 			for (auto& w : swept) byId.emplace(w.id, &w);
 			const std::vector<RE::FormID> supports(g_hidden.begin(), g_hidden.end());
@@ -434,7 +660,12 @@ namespace Hall
 			}
 			if (stranded) SKSE::log::info("Hall: site {}: hid {} ref(s) left standing on hidden supports: {}", a_s.id, stranded, strandedLog);
 			onTop += stranded;
-			n += onTop + flora;
+			int         decorN = 0;
+			std::string decorLog;
+			for (auto* d : decor)
+				if (hide(*d)) ++decorN, decorLog += (decorLog.empty() ? "" : "; ") + describe(*d);
+			if (decorN) SKSE::log::info("Hall: site {}: hid {} piece(s) of other mods' decor where the hall stands: {}", a_s.id, decorN, decorLog);
+			n += onTop + flora + decorN;
 			if (n || mended) Nav::OutdoorGroundChanged();   // (a hidden tree can be a navmesh obstacle: the game redoes its cut)
 			if (n)  // silent when there was nothing (new) to hide
 				SKSE::log::info("Hall: site {}: hid {} tree(s), {} rock(s), {} standing on them, {} flora growing on them; kept {} big rock(s)", a_s.id,
@@ -460,6 +691,7 @@ namespace Hall
 				auto ref = h.get();
 				if (!ref) {
 					++a_missing;
+					SKSE::log::warn("Hall: piece {} ({:08X}) at ({:.0f}, {:.0f}, {:.0f}) not placed: the game made no reference", p.rec, p.base, p.pos.x, p.pos.y, p.pos.z);
 					continue;
 				}
 				if (p.scale != 1.0f) ref->SetScale(p.scale);
@@ -526,6 +758,11 @@ namespace Hall
 					else if (!a_standing && !o->IsDisabled()) o->Disable(), ++off;
 				}
 				if (i) i->SetActivationBlocked(!o || o->IsDisabled());
+				if (i && !o) {   // (once each a session: an outside door not in this game blocks its inside door for good)
+					static std::unordered_set<RE::FormID> said;
+					if (said.insert(d.inside).second)
+						SKSE::log::warn("Hall: inside door {:08X} blocked: its outside door {:08X} not found (no such reference, or deleted)", d.inside, d.outside);
+				}
 			}
 			if (on || off) SKSE::log::info("Hall: doors: {} outside door(s) enabled, {} disabled ({})", on, off, a_why);
 		}
@@ -636,6 +873,14 @@ namespace Hall
 				std::vector<Nav::OutdoorDoor> od;
 				for (const auto& d : L.doors) od.push_back({ d.inside, d.outside, d.landing });
 				Nav::OutdoorSetDoors(od);
+				// (2026-12-04: NPCs to prefer the front door) every other door's inside half off the interior's door
+				// lists: out of the hall NPCs path by the front door (the visitors' way out, Visitors.cpp); in, any door still
+				std::vector<RE::FormID> others;
+				const auto              front = Resolve(std::format("{}|0x{:06X}", kPlugin, kFrontDoorIn));
+				for (const auto& d : L.doors)
+					if (d.inside && d.inside != front) others.push_back(d.inside);
+				if (front) Nav::OutdoorFrontDoorOnly(others);
+				else SKSE::log::warn("Hall: the front door's inside half not found: NPCs path out by any door");
 			}
 			// (2026-11-17) the save's hall stood at another site (the installer's other choice): taken down at once, its hidden references
 			// given back, without waiting for the installed site's cells. The rebuild below waited for those, so a game loaded at the old
@@ -800,7 +1045,10 @@ namespace Hall
 			}).detach();
 		}
 
-		// the hall's cells loading (arriving near it, or a reload) brings a waiting rebuild, more hiding, the navmesh
+		void WatchDecks();
+
+		// the hall's cells loading (arriving near it, or a reload) brings a waiting rebuild, more hiding, the navmesh, the watch on the
+		// landings
 		class CellSink : public RE::BSTEventSink<RE::TESCellFullyLoadedEvent>
 		{
 		public:
@@ -818,6 +1066,7 @@ namespace Hall
 							ShowWaiting("cells loaded");
 						}
 						if (!g_active) return;   // (no hall installed: only an old hall's hidden refs to give back)
+						WatchDecks();
 						if (pending) Reconcile("its cells loaded", false);
 						else ScheduleHideMore();
 						Nav::AutoApply();
@@ -847,7 +1096,6 @@ namespace Hall
 			RE::FormID   door = 0;
 			long long    start = 0, arrived = 0, solid = 0;
 			bool         wasIn = false, held = false, caught = false;   // wasIn: the deck already there as the player arrived
-			int          followersCaught = 0;
 		};
 		Arrival           g_arrival;   // (the main thread's only)
 		std::atomic_bool  g_watching{ false };
@@ -873,28 +1121,55 @@ namespace Hall
 			a_pc->SetPosition(RE::NiPoint3(a_landing.x, a_landing.y, a_landing.z + 10.0f), true);
 		}
 
-		// The player's followers come out with them and are set down on the same landing, often before the deck under it has
-		// its 3D (always so after the hall is rebuilt as the player comes out): one who drops through it, within kFallRadius
-		// of the landing and kFallDrop under it, is put back on it as the player is, each beside it, not on the player. The
-		// stair's foot is further out than that, so one walking down the stair is never taken back.
-		int CatchFollowers(const RE::NiPoint3& a_landing)
+		// Everyone near the hall, all the while the player is: one standing in its outline off its navmesh (Nav::OffHallNavmesh: under a
+		// deck, in the walls) is put on the nearest point of that navmesh. However they got there: placed and walked on the ground's
+		// navmesh while ours was not fitted (out of a door while the player was inside), dropped through a deck whose 3D came in
+		// after theirs, or pushed. Only once the hall's pieces round that point have their 3D (DeckIn), and only once seen so on
+		// kOffLooks looks running, so a door's own moment of passing is never taken. The player is left to themselves (they jump and
+		// climb) but for the way out of a door (ArrivalTick); so are the flying, the mounted, the seated and the knocked down
+		constexpr int             kOffLooks = 2;
+		std::map<RE::FormID, int> g_offLooks;   // (the main thread's only)
+
+		void CatchOffHall()
 		{
+			// (our navmesh not fitted, one put on it has none under them and walks back down to the ground's: caught again
+			// and again. Under a deck while ours is out, they stand on the ground's navmesh, as the engine placed them)
+			if (!Nav::OutdoorIn()) {
+				g_offLooks.clear();
+				return;
+			}
 			auto* lists = RE::ProcessLists::GetSingleton();
-			if (!lists) return 0;
-			int caught = 0, slot = 0;
+			if (!lists) return;
+			std::map<RE::FormID, int> seen;
 			for (auto& h : lists->highActorHandles) {
 				auto a = h.get();
-				if (!a || a->IsPlayerRef() || a->IsDead() || !a->IsPlayerTeammate()) continue;
+				if (!a || a->IsPlayerRef() || a->IsDead() || a->IsDisabled() || !a->Is3DLoaded() || a->IsOnMount() || a->IsInRagdollState() || a->IsInKillMove()) continue;
+				const auto* st = a->AsActorState();
+				if (!st || st->IsFlying() || st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal || st->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) continue;
 				auto* ws = a->GetWorldspace();
 				if (!ws || ws->GetFormID() != kTamriel) continue;
 				const auto q = a->GetPosition();
-				const float flat = std::hypot(q.x - a_landing.x, q.y - a_landing.y);
-				if (flat >= kFallRadius || q.z >= a_landing.z - kFallDrop) continue;
-				const float ang = 0.9f * static_cast<float>(++slot);   // each a step round the landing, 60 from its middle
-				a->SetPosition(RE::NiPoint3(a_landing.x + 60.0f * std::cos(ang), a_landing.y + 60.0f * std::sin(ang), a_landing.z + 10.0f), true);
-				++caught;
+				const auto to = Nav::OffHallNavmesh(q);
+				if (!to) continue;
+				const auto it = g_offLooks.find(a->GetFormID());
+				const int  n = (it == g_offLooks.end() ? 0 : it->second) + 1;
+				if (n < kOffLooks || !DeckIn(*to)) {   // (not yet: kept counting while the pieces there come in)
+					seen[a->GetFormID()] = n;
+					continue;
+				}
+				a->SetPosition(RE::NiPoint3(to->x, to->y, to->z + 10.0f), true);
+				// (counted by the spot they were put on, 128 units square: the first said in full, then the 5th, 25th, 125th...; each in the
+				// Detailed log. One spot caught again and again is a door or a deck that drops people the same way)
+				static std::map<std::pair<int, int>, int> bySpot;
+				const int k = ++bySpot[{ static_cast<int>(std::floor(to->x / 128.0f)), static_cast<int>(std::floor(to->y / 128.0f)) }];
+				const auto line = std::format("{:08X} stood off the hall's navmesh in its outline at ({:.0f}, {:.0f}, {:.0f}): put on it at ({:.0f}, {:.0f}, {:.0f})",
+					a->GetFormID(), q.x, q.y, q.z, to->x, to->y, to->z);
+				bool tell = k == 1;
+				for (int m = 5; m <= k && !tell; m *= 5) tell = m == k;
+				if (tell) SKSE::log::info("Hall: {}{}", line, k == 1 ? std::string() : std::format(" (the {}th put on this spot this session)", k));
+				else SKSE::log::debug("Hall: {}", line);
 			}
-			return caught;
+			g_offLooks = std::move(seen);
 		}
 
 		// one look, on the main thread; false: the watch is over
@@ -921,19 +1196,17 @@ namespace Hall
 					return false;
 				}
 			}
-			a.followersCaught += CatchFollowers(a.landing);
 			if (!a.solid || now - a.solid < kGraceMs) {   // held: kept on the landing while the deck comes in
 				a.held = true;
 				if (std::abs(p.z - a.landing.z) > 20.0f || flat > 40.0f) PutOnLanding(pc, a.landing);
 				return true;
 			}
-			if (flat < kFallRadius && p.z < a.landing.z - kFallDrop) {   // dropped straight down: no stair does that
+			// dropped straight down (no stair does that), or anywhere off the hall's navmesh in its outline (under the deck, in the walls)
+			if ((flat < kFallRadius && p.z < a.landing.z - kFallDrop) || Nav::OffHallNavmesh(p)) {
 				a.caught = true;
 				PutOnLanding(pc, a.landing);
 			}
 			if (now - a.solid < kGraceMs + kWatchMs) return true;
-			if (a.followersCaught)
-				SKSE::log::info("Hall: out by {:08X}: followers dropped through the deck at the landing and were put back on it ({} time(s))", a.door, a.followersCaught);
 			if (a.wasIn && a.caught)
 				SKSE::log::info("Hall: out by {:08X}: the deck's 3D was in as the player arrived, but the player fell through it and was put back on the landing", a.door);
 			else if (a.held || a.caught)
@@ -961,6 +1234,58 @@ namespace Hall
 					if (t->done) break;
 				}
 				g_watching = false;
+			}).detach();
+		}
+
+		// The landings are watched all the while the player is near the hall, from a load of its cells until the player is
+		// kDeckWatchArea from every landing or out of Tamriel (kDeckGraceMs after the last cell load at the earliest: a load can
+		// come before the player is out of a door): anyone off the hall's navmesh in its outline is put on it (CatchOffHall)
+		constexpr long long    kDeckTickMs = 500, kDeckGraceMs = 30000;
+		constexpr float        kDeckWatchArea = 12000.0f;
+		std::atomic_bool       g_deckWatching{ false };
+		std::atomic<long long> g_deckSince{ 0 };
+
+		// one look, on the main thread; false: the watch is over
+		bool DeckTick()
+		{
+			auto*                     pc = RE::PlayerCharacter::GetSingleton();
+			auto*                     ws = pc ? pc->GetWorldspace() : nullptr;
+			std::vector<RE::NiPoint3> landings;
+			{
+				std::scoped_lock l(g_lock);
+				if (!g_inGame) return false;
+				for (const auto& d : g_doors)
+					if (auto* o = Ref(d.outside); o && !o->IsDisabled()) landings.push_back(d.landing);
+			}
+			const bool nearHall = pc && ws && ws->GetFormID() == kTamriel && std::ranges::any_of(landings, [&](const RE::NiPoint3& l) {
+				const auto p = pc->GetPosition();
+				return std::hypot(p.x - l.x, p.y - l.y) < kDeckWatchArea;
+			});
+			if (!nearHall) return NowMs() - g_deckSince < kDeckGraceMs;
+			// (nobody moved while the Sleep/Wait menu is open: Party.cpp's beat says why; the next look after it does it)
+			if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) return true;
+			CatchOffHall();
+			return true;
+		}
+
+		void WatchDecks()
+		{
+			g_deckSince = NowMs();
+			if (g_deckWatching.exchange(true)) return;   // (a watch already running: its grace starts again)
+			std::thread([] {
+				for (;;) {
+					std::this_thread::sleep_for(std::chrono::milliseconds(kDeckTickMs));
+					struct Tick { std::atomic_bool done{ false }, ran{ false }; };
+					auto t = std::make_shared<Tick>();
+					SKSE::GetTaskInterface()->AddTask([t] {
+						t->done = !DeckTick();
+						t->ran = true;
+						t->ran.notify_one();
+					});
+					t->ran.wait(false);
+					if (t->done) break;
+				}
+				g_deckWatching = false;
 			}).detach();
 		}
 

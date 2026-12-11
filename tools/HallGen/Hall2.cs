@@ -454,7 +454,7 @@ static partial class Build
         // NPC session's block (0x8000-0x97FF, merged in after this build; 0x9000 on is its second block, 2026-11-05; 0x9800-0x99FF the promotion trials' block, AG Detail Work, 2026-11-05) is never the ledger's
         ModKey prevKey = mod.ModKey; bool renamed = false;
         FormKey Tr(FormKey k) => k.ModKey == prevKey ? new FormKey(mod.ModKey, k.ID) : k;
-        static bool Npc(uint id) => id >= 0x8000 && id <= 0x9E7F;   // (0x9A00-0x9A3F: the NPC build's trunks, the lived-in pass; 0x9A40-0x9A7F: Marius's practice idles, 2026-11-17; 0x9A80-0x9BFF: Nessa's, 2026-11-18; 0x9C00-0x9DFF: Guild Secrets, 2026-11-20; 0x9E00-0x9E7F: the visiting adventurers, 2026-11-20)
+        static bool Npc(uint id) => id >= 0x8000 && id <= 0xAFFF;   // (0xA000-0xAFFF: the adventurers expansion, 2026-11-30; 0x9A00-0x9A3F: the NPC build's trunks, the lived-in pass; 0x9A40-0x9A7F: Marius's practice idles, 2026-11-17; 0x9A80-0x9BFF: Nessa's, 2026-11-18; 0x9C00-0x9DFF: Guild Secrets, 2026-11-20; 0x9E00-0x9E7F: the visiting adventurers, 2026-11-20; 0x9F40-0x9F4F: the tavern chatter, 2026-12-06)
         var lightBases = new HashSet<FormKey>(mods.SelectMany(m => m.Lights).Select(l => l.FormKey));
         if (!string.IsNullOrEmpty(prevPath))
         {
@@ -462,14 +462,18 @@ static partial class Build
             prevKey = pm.ModKey; renamed = prevKey != mod.ModKey;
             foreach (var r in pm.EnumerateMajorRecords())
             {
+                // (2026-12-01) a light first, fixed IDs too: the chandelier's and the bounce's lights are fixed (0x7F1A, 0x7F14), and
+                // skipped before this their seven refs were not lights to the match, so each build retired them and placed new ones
+                if (r is ILightGetter) lightBases.Add(Tr(r.FormKey));
                 if (r.FormKey.ModKey == prevKey && (Npc(r.FormKey.ID) || Fixed(r.FormKey.ID))) continue;
                 if (r.FormKey.ModKey == prevKey) prevMax = Math.Max(prevMax, r.FormKey.ID);
                 if (r.EditorID is { } e && r.FormKey.ModKey == prevKey) { prevRec.TryAdd(e, Tr(r.FormKey)); prevKind.TryAdd(e, r.GetType()); }
-                if (r is ILightGetter) lightBases.Add(Tr(r.FormKey));
             }
             foreach (var c in pm.Cells.SelectMany(b => b.SubBlocks).SelectMany(sb => sb.Cells))
             {
-                if (c.EditorID is not ("AGHall2InteriorCell" or "AGHall2LookoutCell" or "AGHall2BasementCell")) continue;
+                // (2026-12-01) Vodahmin's Tomb too: left out, its ~380 copied references took new IDs every build (a save lost them,
+                // and the IDs climbed into the fixed block at 0x7F00)
+                if (c.EditorID is not ("AGHall2InteriorCell" or "AGHall2LookoutCell" or "AGHall2BasementCell" or "AGHall2BarrowCell")) continue;
                 if (c.NavigationMeshes.FirstOrDefault() is { } pn) prevNav[c.EditorID] = Tr(pn.FormKey);
                 prevByCell[c.EditorID] = c.Persistent.Concat(c.Temporary).OfType<IPlacedObjectGetter>().Where(r => r.Placement is not null && !Npc(r.FormKey.ID))
                     .Select(r => new PrevRef(Tr(r.FormKey), Tr(r.Base.FormKey), r.Placement!.Position, r.Placement.Rotation, r.Scale ?? 1f,
@@ -478,6 +482,10 @@ static partial class Build
             Console.WriteLine($"interior: ledger {Path.GetFileName(prevPath)}: IDs to 0x{prevMax:X}, " +
                               string.Join(", ", prevByCell.Select(kv => $"{kv.Key} {kv.Value.Count} refs")));
         }
+        // (2026-12-01) never below the highest ID a deployed build has given: retired refs dropped since (below) left their IDs
+        // unused, and an ID given again would carry an old save's changes onto a new piece
+        const uint kIdFloor = 0x7DDA;
+        prevMax = Math.Max(prevMax, kIdFloor);
         FormKey Fresh() { FormKey k; do k = newKey(); while (k.ID <= prevMax); return k; }
         if (renamed) Console.WriteLine($"interior: renamed from {prevKey.FileName}: the ledger's IDs carry over by number, its retired refs are dropped (no save holds the new plugin)");
         FormKey Rec(string ed) => prevRec.TryGetValue(ed, out var k) ? k : Fresh();   // a record the last build had, by editor ID
@@ -587,11 +595,20 @@ static partial class Build
         // faction tracks its own crime, does not report crimes against its members, can own, and is allied to itself; the
         // Harbinger's rooms belong to a hidden faction of his own) the guild owns the hall and handles theft in it itself;
         // the guild master's office, bedroom and strongroom belong to his own faction, so a registered member (in the guild's)
-        // still steals if he takes from them
+        // still steals if he takes from them.
+        // Unlike the Companions (whose members' crimes are not reported, and cost nothing: murder 0, assault 0), a crime
+        // against a member is reported to the guild, at the holds' values with murder halved (vanilla's CrimeFactionWhiterun:
+        // murder 1000, assault 40, trespass 5, pickpocket 25, theft at half the value); no arrest and no attack on sight (the
+        // guild has no guards). AG's DLL takes Reputation for a guild bounty as for a hold's, and settles it at a counter
         var guild = new Faction(Rec("AGHall2GuildFaction"), SkyrimRelease.SkyrimSE)
         {
             EditorID = "AGHall2GuildFaction", Name = "Adventurers Guild",
-            Flags = Faction.FactionFlag.HiddenFromPC | Faction.FactionFlag.TrackCrime | Faction.FactionFlag.DoNotReportCrimesAgainstMembers | Faction.FactionFlag.CanBeOwner,
+            Flags = Faction.FactionFlag.HiddenFromPC | Faction.FactionFlag.TrackCrime | Faction.FactionFlag.CanBeOwner,
+            CrimeValues = new CrimeValues
+            {
+                Arrest = false, AttackOnSight = false, Murder = 500, Assault = 40, Trespass = 5, Pickpocket = 25, StealMult = 0.5f,
+                Escape = 0, Werewolf = 0,
+            },
         };
         guild.Relations.Add(new Relation { Target = guild.FormKey.ToLink<IRelatableGetter>(), Reaction = CombatReaction.Ally });
         // (2026-10-27) AG's DLL finds the guild's faction by its ID: it must never move
@@ -876,7 +893,16 @@ static partial class Build
             {
                 var e = m[1].GetString()!; var mp = Arr(m[2]);
                 if (!byEd.TryGetValue(e, out var mb)) throw new Exception("interior: no record named " + e);
-                Add(new Plan("AGHall2InteriorCell", mb, mp[0], mp[1], mp[2], m[3].GetDouble(), 1, false) { Name = m[0].GetString(), Persistent = true, J = m.GetArrayLength() > 4 ? m[4] : null });   // (a fifth item: its settings, "disabled")
+                var j_ = m.GetArrayLength() > 4 ? m[4] : (JsonElement?)null;
+                // (a fifth item: its settings, "disabled"; "fixed": a fixed ID in the fixed block, one the DLL names)
+                FormKey? fk_ = null;
+                if (j_ is { } jf_ && jf_.TryGetProperty("fixed", out var fx_))
+                {
+                    var id_ = fx_.GetUInt32();
+                    if (!Fixed(id_) || plans.Any(p_ => p_.FixedKey?.ID == id_)) throw new Exception($"interior: {m[0].GetString()}'s fixed ID 0x{id_:X} is outside the fixed block or taken");
+                    fk_ = new FormKey(mod.ModKey, id_);
+                }
+                Add(new Plan("AGHall2InteriorCell", mb, mp[0], mp[1], mp[2], m[3].GetDouble(), 1, false) { Name = m[0].GetString(), Persistent = true, J = j_, FixedKey = fk_ });
             }
         var lpath = Path.Combine(dir, "hall2_lookout.json");
         JsonDocument? ld = File.Exists(lpath) ? JsonDocument.Parse(File.ReadAllText(lpath)) : null;
@@ -985,7 +1011,12 @@ static partial class Build
             Add(new Plan(ce_, V(0x00003B), at_.X, at_.Y, at_.Z, 0, 1, false) { Name = nm_, Persistent = true, FixedKey = new FormKey(mod.ModKey, id_) });   // XMarker
         }
 
-        // the match, cell by cell: every (plan, ledger ref) pair of the same kind, nearest first, a shared name before all
+        // the match, cell by cell: every (plan, ledger ref) pair of the same kind, nearest first, a shared name before all. Run here
+        // and again before the IDs are given (MatchLedger below): pieces added after this point (Vodahmin's Tomb, the barrow's way
+        // down, the tomb's trigger and alcoves) were never matched, so they took new IDs every build and their old refs were kept,
+        // retired (2026-12-01). A plan already matched keeps its ref; a ledger ref already taken is not given twice
+        void MatchLedger()
+        {
         foreach (var (cellEd, prevs) in prevByCell)
         {
             var cand = new List<(double cost, Plan p, PrevRef r)>();
@@ -1006,13 +1037,15 @@ static partial class Build
                     else if ((p.Name is null) != (r.Ed is null)) cost += 1e7;              // a named ref only for a named piece
                     cand.Add((cost, p, r));
                 }
-            var taken = new HashSet<FormKey>();
+            var taken = new HashSet<FormKey>(plans.Where(p_ => p_.Prev is not null).Select(p_ => p_.Prev!.Key));
             foreach (var (cost, p, r) in cand.OrderBy(c => c.cost))
             {
                 if (p.Prev is not null || taken.Contains(r.Key)) continue;
                 p.Prev = r; taken.Add(r.Key);
             }
         }
+        }
+        MatchLedger();
 
         var cells = new Dictionary<string, Cell> { ["AGHall2InteriorCell"] = cell };
         Cell? lcell = null;
@@ -1272,6 +1305,7 @@ static partial class Build
             return r;
         }
         if (levelsUsed_.Count != levels_.Count) throw new Exception($"light_levels.json: {levels_.Count - levelsUsed_.Count} of {levels_.Count} entries met no light: " + string.Join(" ", levels_.Where((e_, i_) => !levelsUsed_.Contains(i_)).Select(e_ => e_.GetProperty("id").GetString())));
+        MatchLedger();   // (the pieces added since the first match)
         int kept = 0, fresh = 0;
         foreach (var p in plans)
         {
@@ -1340,6 +1374,12 @@ static partial class Build
         // were kept on the STATs that became ACTIs under new IDs, and those STATs were no longer written; a disabled ref whose
         // base is missing still crashes the engine. A retired ref whose base was this plugin's and is gone is dropped)
         var emitted = new HashSet<FormKey>(mod.EnumerateMajorRecords().Select(m_ => m_.FormKey));
+        // (2026-12-01) a retired ref nobody can touch goes: a static, a moveable static (mist, fire) or a light, unnamed. A player
+        // cannot pick up, open, move or use one, so no save holds a change to it; until the ledger match was fixed (37fb8db,
+        // f25ede0) the barrow's dressing and seven lights were retired and placed again every build, ~2,000 disabled copies
+        var inert = new HashSet<FormKey>(mods.SelectMany(m_ => m_.Statics.Select(x_ => x_.FormKey).Concat(m_.MoveableStatics.Select(x_ => x_.FormKey)).Concat(m_.Lights.Select(x_ => x_.FormKey)))
+            .Concat(mod.Statics.Select(x_ => x_.FormKey)).Concat(mod.MoveableStatics.Select(x_ => x_.FormKey)).Concat(mod.Lights.Select(x_ => x_.FormKey)));
+        int inertDropped = 0;
         foreach (var (cellEd, prevs) in renamed ? new Dictionary<string, List<PrevRef>>() : prevByCell)
             foreach (var r in prevs.Where(r => !plans.Any(p => p.Prev == r)))
             {
@@ -1349,6 +1389,7 @@ static partial class Build
                 // what the engine makes of a disabled room bound is unknown; markers hold nothing a save needs)
                 if (r.Base == V(0x00001F) || r.Base == V(0x000020)) { dropped++; continue; }
                 if (r.Ed is "AGHall2DaylightMarker" or "AGHall2DayNightControl") { dropped++; continue; }   // (2026-11-02: the old switch, nothing a save needs)
+                if (r.Ed is null && inert.Contains(r.Base)) { dropped++; inertDropped++; continue; }
                 // (its name only if no live reference took it: 2026-10-27, the board's ref A retired as its base changed kind,
                 // and two refs of one name broke the NPC merge's lookup by name)
                 var ed_ = r.Ed is { } e0 && plans.Any(p => p.Name == e0) ? null : r.Ed;
@@ -1861,7 +1902,7 @@ static partial class Build
             else throw new Exception($"interior: no vanilla reference of {p.Base} carries {name}");
         }
         var land = landPlan.Ref!;
-        Console.WriteLine($"interior: {plans.Count} refs ({kept} keep the ledger's IDs, {fresh} new), {retired} retired (disabled), {dropped} retired dropped (base gone), {doors} load doors, {links} links");
+        Console.WriteLine($"interior: {plans.Count} refs ({kept} keep the ledger's IDs, {fresh} new), {retired} retired (disabled), {dropped} retired dropped (base gone, or {inertDropped} that nothing can touch), {doors} load doors, {links} links");
         Console.WriteLine($"interior: cell {cell.EditorID} {cellKey}, shell {shell.FormKey}, door in {doorIn.FormKey} out {doorOut.FormKey}, landing {land.FormKey} at {land.Placement!.Position}");
         if (land.FormKey != landKey) throw new Exception($"interior: the landing point moved off its ID ({land.FormKey}, was {landKey}): a save holds it");
         if (patioLand is not null && patioLand.Ref!.FormKey != patioLandKey) throw new Exception($"interior: the back door's landing point is {patioLand.Ref.FormKey}, its door says {patioLandKey}");

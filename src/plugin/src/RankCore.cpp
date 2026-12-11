@@ -77,7 +77,10 @@ namespace AG
 		}
 		g_sDefault = SnapSLevel(static_cast<int>(ini.GetLongValue("Ranks", "SLevel", 80)));
 		SetSLevel(g_sDefault);
-		SKSE::log::info("Bands: a new game starts with S at level {} (the MCM holds it per save)", g_sDefault.load());
+		// (read at plugin load and again once the game's data is in: said again only if it changed)
+		static int saidS = -1;
+		if (std::exchange(saidS, g_sDefault.load()) != g_sDefault.load())
+			SKSE::log::info("Bands: a new game starts with S at level {} (the MCM holds it per save)", g_sDefault.load());
 
 		g_threat.score = ini.GetBoolValue("Threat", "DangerScore", true);
 		constexpr const char* scoreKeys[]{ "ScoreD", "ScoreC", "ScoreB", "ScoreA", "ScoreS" };
@@ -122,8 +125,10 @@ namespace AG
 				else SKSE::log::warn("[ThreatKeywords] {}: expected \"+N\", \"floor X\" and/or \"max X\"", k.pItem);
 			}
 		}
-		SKSE::log::info("Threat: danger score {} (D>={} C>={} B>={} A>={} S>={}), {} keyword rule(s)", g_threat.score ? "on" : "off",
+		const auto threat = std::format("Threat: danger score {} (D>={} C>={} B>={} A>={} S>={}), {} keyword rule(s)", g_threat.score ? "on" : "off",
 			g_threat.scoreMin[0], g_threat.scoreMin[1], g_threat.scoreMin[2], g_threat.scoreMin[3], g_threat.scoreMin[4], g_threat.keywords.size());
+		static std::string saidThreat;
+		if (std::exchange(saidThreat, threat) != threat) SKSE::log::info("{}", threat);
 	}
 
 	Bands GetBands()

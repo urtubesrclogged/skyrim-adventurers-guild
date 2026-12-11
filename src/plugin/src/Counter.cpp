@@ -18,6 +18,7 @@
 #include "Loc.h"
 #include "MissiveWatch.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "UiHost.h"
 #include "RankCore.h"
 #include "Shop.h"
@@ -209,7 +210,7 @@ namespace AG::Counter
 				if (arg.starts_with("details:")) {   // read-only: send the note's text to the view
 					SKSE::log::debug("Counter: action '{}'", arg);
 					const auto id = arg.substr(8);  // a missive or a notice: each watch knows its own quests
-					const auto details = BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
+					const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
 					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
 					return;
 				}
@@ -239,7 +240,7 @@ namespace AG::Counter
 				else if (arg.starts_with("turnin:")) msg = Shop::TurnIn(arg.substr(7));
 				else if (arg.starts_with("accept:")) {
 					const auto id = arg.substr(7);
-					msg = BountyWatch::Owns(id) ? BountyWatch::Accept(id) : NoticeWatch::Owns(id) ? NoticeWatch::Accept(id) : MissiveWatch::Accept(id);
+					msg = PetitionWatch::Owns(id) ? PetitionWatch::Accept(id) : BountyWatch::Owns(id) ? BountyWatch::Accept(id) : NoticeWatch::Owns(id) ? NoticeWatch::Accept(id) : MissiveWatch::Accept(id);
 				}
 				else if (arg.starts_with("party:")) {
 					// the party registry (founding, renaming, disbanding) is the Guild Hall's alone while MCM > Guild Hall says so
@@ -628,7 +629,7 @@ namespace AG::Counter
 				if (const int cleared = here.empty() || GuildHall::IsBranch(here) ? -1 : Dungeons::ClearedIn(here); cleared >= 0 && std::find(have.begin(), have.end(), here) == have.end())
 					data["stampProgress"] = { { "city", Guild::CityName(here) }, { "have", cleared }, { "need", Guild::StampDungeons() }, { "waiting", Dungeons::WaitingIn(here) } };
 			}
-			data["inProgress"] = MissiveWatch::InProgress() + NoticeWatch::InProgress() + BountyWatch::InProgress();  // the card's "to do" note
+			data["inProgress"] = MissiveWatch::InProgress() + NoticeWatch::InProgress() + BountyWatch::InProgress() + PetitionWatch::InProgress();  // the card's "to do" note
 			data["trophies"] = Shop::TrophiesData();
 			if (GuildHall::IsBranch(Branch()) && !g_cardOnly.load()) {
 				GuildHall::CounterData(data);  // the Guild Hall (2.0): every hold's missives and bounties, and the holds to filter them by
@@ -639,7 +640,9 @@ namespace AG::Counter
 				if (!g_cardOnly.load() && data["bounty"].is_null()) GuildHall::BountyRequests(data, Branch());  // none: this hold's Jarl may be asked
 			}
 			data["notices"] = NoticeWatch::Postings();
-			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() } };  // which sub-tabs the Quests tab has
+			// townsfolk requests (with SkyrimNet): this hold's at an inn, every hold's at the Guild Hall
+			data["petitions"] = g_cardOnly.load() ? nlohmann::json::array() : PetitionWatch::Postings(GuildHall::IsBranch(Branch()) ? std::string() : Branch());
+			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() }, { "petitions", PetitionWatch::Active() } };  // which sub-tabs the Quests tab has
 			data["party"] = Party::CounterData();
 			// the Guild Hall's counter sells every hold's Intel, as it lists every hold's work
 			const bool everyHold = GuildHall::IsBranch(Branch()) && !g_cardOnly.load();

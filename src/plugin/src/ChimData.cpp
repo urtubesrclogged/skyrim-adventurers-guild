@@ -5,13 +5,17 @@
 
 #include "ChimData.h"
 
+#include "AdvActions.h"
 #include "Adventurers.h"
 #include "Guild.h"
 #include "GuildHall.h"
+#include "LeaderBoard.h"
 #include "Loc.h"
 #include "Party.h"
+#include "PetitionWatch.h"
 #include "RankCore.h"
 #include "SkyrimNetData.h"
+#include "Visitors.h"
 #include "hall/hall.h"
 
 #include <chrono>
@@ -43,6 +47,12 @@ namespace AG::ChimData
 		bool                    g_queuedHello{ false };
 		std::thread             g_worker;
 		std::chrono::steady_clock::time_point g_nextTry{};
+
+		// Before the Storm: Balgruuf asks the Guild to protect Riverwood (JarlRequest.cpp). SkyrimNet reads the hall's
+		// AGHallJarlAskedGlobal in its lore's condition; CHIM's lore has no conditions, so its NPCs hear it as an event, once,
+		// when the global turns to 1 in play (-1: not read since the game was loaded, so a load never sends it again)
+		RE::TESGlobal* g_jarlAsked{ nullptr };  // the hall's plugin, 0x9772
+		int            g_jarlSeen{ -1 };
 
 		struct Server
 		{
@@ -212,9 +222,14 @@ namespace AG::ChimData
 				auto      factions = nlohmann::json::array();
 				for (auto& [name, f] : g_factions)
 					if (f && a->IsInFaction(f)) factions.push_back(name);
-				if (standing < 0 && note < 0 && tie < 0 && factions.empty()) continue;
+				// what a random adventurer's AI may do now (AdvActions: join, trade, job, tag), for its actions' rules (ag_chim.php)
+				auto adv = AdvActions::ChimOf(a);
+				if (standing < 0 && note < 0 && tie < 0 && factions.empty() && adv.is_null()) continue;
 				out.push_back({ { "name", Utf8(a->GetDisplayFullName()) }, { "standing", standing },
 					{ "note", note >= 0 && note < static_cast<int>(notes.size()) ? notes[note] : std::string() }, { "tie", tie }, { "factions", std::move(factions) } });
+				if (!adv.is_null()) out.back()["adv"] = std::move(adv);
+				// a random party's (SkyrimNet's "bands", by the actor's AG_SkyrimNetPartyFaction rank): {name, leads, leader, members}
+				if (auto band = Visitors::PartyJson(a); !band.is_null()) out.back()["band"] = std::move(band);
 			}
 			return out;
 		}
@@ -232,12 +247,17 @@ namespace AG::ChimData
 				if (faction) g_factions.emplace_back(name, faction);
 				else SKSE::log::warn("CHIM: faction {} ({}) not found", name, key.get<std::string>());
 			}
-			for (auto& p : j.at("plugins"))
+			for (auto& p : j.at("plugins")) {
+				// SkyrimNet.esp stands for townsfolk requests (their lore's AG_PetitionsOnGlobal): loaded is not enough, it needs its quest leads
+				if (p.get<std::string>() == "SkyrimNet.esp" && !PetitionWatch::On()) continue;
 				if (auto* file = dh->LookupModByName(p.get<std::string>()); file && file->GetCompileIndex() != 0xFF) g_plugins.push_back(p.get<std::string>());
+			}
 		} catch (const std::exception& e) {
 			SKSE::log::error("CHIM: chim.json could not be read ({}) - CHIM's NPCs will not know the Guild", e.what());
 			return;
 		}
+		if (auto* hall = dh->LookupModByName("AdventurersGuild - Guild Hall.esp"); hall && hall->GetCompileIndex() != 0xFF)
+			g_jarlAsked = dh->LookupForm<RE::TESGlobal>(0x9772, "AdventurersGuild - Guild Hall.esp");
 		g_worker = std::thread(Work);
 		g_worker.detach();
 		g_on = true;
@@ -250,12 +270,18 @@ namespace AG::ChimData
 		std::lock_guard l(g_qLock);
 		g_sent.clear();
 		g_hello = true;
+		g_jarlSeen = -1;
 	}
 
 	void Tick()
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!g_on || !player || Guild::Dormant()) return;
+		if (g_jarlAsked) {
+			const int asked = g_jarlAsked->value >= 0.5f ? 1 : 0;
+			if (g_jarlSeen == 0 && asked == 1) Event(Loc::T("$AG_Chim_JarlRequest", "Jarl Balgruuf of Whiterun has sent word to the Adventurers Guild hall next to Riverwood instead of sending his soldiers, asking the Guild to protect the village's people and give them shelter if need be, now that a dragon has destroyed Helgen."));
+			g_jarlSeen = asked;
+		}
 		{
 			std::lock_guard l(g_qLock);
 			if (std::chrono::steady_clock::now() < g_nextTry) return;
@@ -272,6 +298,7 @@ namespace AG::ChimData
 		j["hallSite"] = Hall::SitePlace();         // where it stands, for the lore that names it: 1 Riverwood, 2 Solitude (AG_GuildHallSiteGlobal)
 		j["hallOnly"] = { { "registration", GuildHall::OnlyAtHall(GuildHall::Only::kRegistration) }, { "promotion", GuildHall::OnlyAtHall(GuildHall::Only::kPromotion) } };
 		j["party"] = Party::SkyrimNetState();
+		j["boardNews"] = LeaderBoard::News();   // the party leader board's news, for the Guild's people (SkyrimNet: world knowledge)
 		j["near"] = Near();
 		j["plugins"] = g_plugins;
 		auto text = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -287,6 +314,18 @@ namespace AG::ChimData
 		g_queuedHello = hello;
 		if (hello) g_helloInFlight = true;
 		g_qCv.notify_one();
+	}
+
+	// one line to CHIM's event log, as it is, which its NPCs hear as something that has happened
+	void Event(const std::string& a_text)
+	{
+		if (!g_on || a_text.empty()) return;
+		SKSE::GetTaskInterface()->AddTask([a_text] {
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) return;
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			vm->DispatchStaticCall("AIAgentFunctions", "logMessage", RE::MakeFunctionArguments(RE::BSFixedString(a_text), RE::BSFixedString("info_guild")), cb);
+		});
 	}
 
 	void News(const std::string& a_line)

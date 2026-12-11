@@ -161,6 +161,8 @@ elif PART == "slip":
 elif PART == "strike":
     # the Guild strikes the Golden Hand out once Caralion is dishonored (the DLL enables it): a line of the keeper's ink
     # through his party's name and its Renown, on the sheet's last row, where the sheet as drawn has it
+    if "golden" not in LAYOUT:
+        sys.exit("lb_layout.json: the Golden Hand's row is not on the baked sheet (make_lb_textures.py GOLDEN): no strike piece")
     gl = LAYOUT["golden"]
     for (x0, x1), cell in ((gl["name"], STROKE_R[0]), (gl["renown"], STROKE_R[1])):
         u0, v0, u1, v1 = cell[0] / ATL, 1 - cell[3] / ATL, cell[2] / ATL, 1 - cell[1] / ATL

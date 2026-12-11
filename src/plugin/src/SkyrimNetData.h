@@ -14,9 +14,11 @@
 //   AG_SkyrimNetStandingFaction  0..5 a member at rank E..S, 10..15 retired at rank E..S, 20 can never join (a child, a
 //                                summon). An open member is never hidden: an assassin's secret membership is not marked.
 //   AG_SkyrimNetNoteFaction      the number of their bio line in state.json "notes"
-//   AG_SkyrimNetPartyFaction     Party::SkyrimNetTie: 0..4 an active member at that Bond tier, 10 + n a former member
+//   AG_SkyrimNetPartyFaction     Party::SkyrimNetTie: 0..4 an active member at that Bond tier, 10 + n a former member;
+//                                for a random party's (Visitors::PartyTie): 100 + slot its leader, 114 + slot the others
 // The player's side, in Data/SKSE/Plugins/AdventurersGuild/SkyrimNet/state.json (read_json), rewritten when it changes:
-//   {"version":1, "letters":[..], "notes":[..], "ledger":{Guild::LedgerJson}, "party":{Party::SkyrimNetState}}
+//   {"version":1, "letters":[..], "notes":[..], "ledger":{Guild::LedgerJson}, "party":{Party::SkyrimNetState},
+//    "bands":[Visitors::PartiesJson: the random parties by slot, {name, leader, members}]}
 // Nothing is done without SkyrimNet.dll.
 namespace AG::SkyrimNetData
 {

@@ -19,6 +19,7 @@ namespace AG::ChimData
 	void Install();                     // kDataLoaded
 	void OnGameLoaded();                // after a load or a new game: the next report says hello (the server brings Oghma up to date)
 	void Tick();                        // game thread, on the Guild's few-second beat (Guild::ConductTick)
+	void Event(const std::string& a_text);  // any thread: one line to CHIM's event log, as it is
 	void News(const std::string& a_line);  // any thread: a line just written in the player's Guild ledger
 	bool Present();                     // CHIM is installed (the MCM's Debug page)
 	bool Active();                      // ... and its server has taken a report

@@ -3,15 +3,37 @@
 // Free software under the GNU GPL v3 or later, with the additional permissions in EXCEPTIONS.md. NO WARRANTY.
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 #include "Roads.h"
+#include "Fallen.h"
+#include "NamedParties.h"
+#include "RankCore.h"
+#include "Rescue.h"
+#include "SoundPosition.h"
+#include "TagAlong.h"
 #include "Visitors.h"
+#include "Walk.h"
 #include "hall/hall.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <random>
+#include <set>
 #include <vector>
+
+// CommonLib(VR) only declares the trigger-enter event; its layout as CommonLibSSE-NG defines it: the trigger, then the one
+// who walked into it
+namespace RE
+{
+	struct TESTriggerEnterEvent
+	{
+		NiPointer<TESObjectREFR> caster;  // 00 the trigger
+		NiPointer<TESObjectREFR> target;  // 08 the one entering
+	};
+	static_assert(sizeof(TESTriggerEnterEvent) == 0x10);
+}
 
 namespace AG::Roads
 {
@@ -25,10 +47,14 @@ namespace AG::Roads
 		// the step faction's ranks for the road (the hall's visit uses 1-8): the leader walks, the others follow, all stay there
 		constexpr int kWalk = 9, kFollow = 10, kStay = 11;
 
-		// how often: about one an hour of real time outdoors, never two within 20 minutes; counted in
-		// real seconds spent travelling, so the timescale does not change it
-		constexpr float kGap = 1200.0f;    // after one, this long outdoors before the next may come
-		constexpr float kMean = 2400.0f;   // then a steady chance that averages one in this long
+		// how often, two ways, one group at a time. A roll every 30 seconds of real time travelling the wilds, its chance 3%
+		// for each minute since the last one came (one in about five minutes on average: few in the first minutes, most by
+		// the eighth; counted in real seconds, so the timescale does not change it; a load does not start it again). And
+		// vanilla's own road encounters' triggers: walking into one (WETrigger, a road one) brings ours one time in four
+		constexpr float kRollEvery = 30.0f;
+		constexpr float kPercentPerMinute = 3.0f;
+		constexpr float kTriggerPercent = 25.0f;
+		constexpr RE::FormID kWETrigger = 0x04A5EE;   // Skyrim.esm WETrigger (WETriggerScript; RoadEncounter on the road's)
 		// where they appear and when they go (skyrim-alife's numbers: 4,000-9,000 out, taken offline past 11,000)
 		constexpr float kNear = 4000.0f, kFar = 9000.0f, kGone = 11000.0f;
 		constexpr float kSight = 8000.0f;   // nearer than this and in the player's line of sight: seen, not taken away now
@@ -39,6 +65,7 @@ namespace AG::Roads
 		// his spot once (one who has loaded is already walking: putting him back undid his walk), and from kGrace + kRepair he
 		// goes by the usual rule
 		constexpr float kGrace = 10.0f, kRepair = 5.0f;
+		constexpr int   kDoorWait = 24;   // beats (about two minutes) a group waits at the hall's door before the wait is logged, once
 
 		// the inns (vanilla's LocTypeInn locations without Honeyside and the Lost Man's Reprieve, which carry the keyword and
 		// are not inns), Skyrim.esm's IDs
@@ -55,14 +82,46 @@ namespace AG::Roads
 			bool                         hall = false;      // going to the Guild Hall's door (else an inn)
 			bool                         arrived = false;
 			bool                         checked = false;   // after the grace: are they where they were made, and loaded?
+			bool                         entering = false;  // the leader at the hall's door: all go in together, once nothing holds any
+			int                          waited = 0;        // beats they have waited at the door since
 			std::chrono::steady_clock::time_point made = std::chrono::steady_clock::now();
 			RE::NiPoint3                 at;
+			// the walk's headway: where the leader last moved kHeadway on from, and when; said once when it stalls
+			RE::NiPoint3                          movedFrom;
+			std::chrono::steady_clock::time_point movedAt = std::chrono::steady_clock::now();
+			bool                                  stallSaid = false;
 		};
+		constexpr float kHeadway = 256.0f;
+		constexpr auto  kStall = std::chrono::seconds(120);   // loaded and no headway for this long: said once in the log
+
+		// ForceRefIntoAlias, read back (the engine's call returns nothing): a ref not in its alias has no package from the quest
+		void ForceAlias(RE::TESQuest* a_quest, std::uint32_t a_alias, RE::TESObjectREFR* a_ref)
+		{
+			a_quest->ForceRefIntoAlias(a_alias, a_ref);
+			if (a_quest->GetAliasedRef(a_alias).get().get() != a_ref)
+				SKSE::log::warn("Roads: {:08X} not in alias {} of {:08X} after ForceRefIntoAlias (the quest {}running)", a_ref ? a_ref->GetFormID() : 0u, a_alias,
+					a_quest->GetFormID(), a_quest->IsRunning() ? "" : "not ");
+		}
+
+		// for the log: each one made, "FF001234 level 30 rank C, Arrogant, trades C's wares; ..."
+		std::string Who(const std::vector<RE::Actor*>& a_made)
+		{
+			std::string out;
+			for (auto* a : a_made) out += fmt::format("{}{:08X} {}", out.empty() ? "" : "; ", a->GetFormID(), Visitors::Brief(a));
+			return out;
+		}
 
 		std::mutex                            g_lock;
 		std::optional<Group>                  g_group;
-		float                                 g_outdoors = 0.0f;   // seconds travelling since the last one came (or the game was loaded)
-		bool                                  g_due = false;       // the chance came up: the next place found has one
+		float                                 g_outdoors = 0.0f;   // seconds travelling since the last one came (kept across a load)
+		float                                 g_sinceRoll = 0.0f;  // seconds travelling since the last roll
+		bool                                  g_due = false;       // a roll or a trigger's chance came up: the next place found has one
+		bool                                  g_dueFallen = false; // ... and it is a fallen adventurer by the road, not a group
+		std::set<std::string>                 g_dueWhy;            // why the one due has not come yet, each said once in the log (each beat tries again)
+		// what comes when one is due: first offered to the named parties (NamedParties::Tick, on the same beat, after this
+		// one), then, declined or unanswered, a fallen adventurer or a group
+		enum class Offer { kNone, kAsked, kDecided };
+		Offer                                 g_offer = Offer::kNone;
 		std::chrono::steady_clock::time_point g_last{};
 		std::mt19937                          g_rng{ std::random_device{}() };
 
@@ -232,12 +291,48 @@ namespace AG::Roads
 			RE::TESObjectCELL* cell = nullptr;
 		};
 
-		// a place on the road: inside a navmesh triangle vanilla flags Preferred (its road pathing), in the loaded wilds,
-		// 4,000-9,000 out, above any water, never in the player's view: ahead of them only where something hides it, else to
-		// the side or behind, the nearest to ahead
-		std::optional<Spot> FindSpot(RE::PlayerCharacter* a_pc)
+		// every navmesh triangle of the loaded wilds (exterior, attached, not in a town or a settlement), above any water and
+		// not deleted or overlapping, handed to a_f with its centre, its cell, whether vanilla flags it Preferred (its road
+		// pathing), and its walking distance from the player (Walk; Walk::kNone when there is no way there)
+		template <class F>
+		void Triangles(F&& a_f)
 		{
 			using Flag = RE::BSNavmeshTriangle::TriangleFlag;
+			auto* tes = RE::TES::GetSingleton();
+			auto* grid = tes ? tes->gridCells : nullptr;
+			if (!grid || !grid->cells || grid->length >= 64) return;
+			for (std::uint32_t gx = 0; gx < grid->length; ++gx)
+				for (std::uint32_t gy = 0; gy < grid->length; ++gy) {
+					auto* cell = grid->GetCell(gx, gy);
+					if (!cell || !cell->IsExteriorCell() || !cell->IsAttached()) continue;
+					auto& rd = cell->GetRuntimeData();
+					if (!rd.navMeshes || rd.navMeshes->navMeshes.size() > 4096) continue;
+					if (Settled(cell->GetLocation())) continue;
+					const float water = cell->GetExteriorWaterHeight();
+					for (auto& sp : rd.navMeshes->navMeshes) {
+						if (!sp) continue;
+						auto*       m = static_cast<RE::BSNavmesh*>(sp.get());
+						const auto  id = sp->GetFormID();
+						const auto& V = m->vertices;
+						const auto& T = m->triangles;
+						if (V.size() > 200000 || T.size() > 200000 || (!V.empty() && !V.data()) || (!T.empty() && !T.data())) continue;
+						for (std::uint32_t i = 0; i < T.size(); ++i) {
+							const auto& t = T[i];
+							if (t.triangleFlags.any(Flag::kDeleted, Flag::kOverlapping)) continue;
+							if (t.vertices[0] >= V.size() || t.vertices[1] >= V.size() || t.vertices[2] >= V.size()) continue;
+							const auto c = (V[t.vertices[0]].location + V[t.vertices[1]].location + V[t.vertices[2]].location) / 3.0f;
+							if (c.z < water + 20.0f) continue;
+							a_f(c, cell, t.triangleFlags.all(Flag::kPreferred), [id, i] { return Walk::FromPlayer(id, i); });
+						}
+					}
+				}
+		}
+
+		// of the places given, one never in the player's view: ahead of them only where something hides it, else to the side
+		// or behind, the nearest to ahead
+		std::optional<Spot> OutOfView(RE::PlayerCharacter* a_pc, std::vector<Spot> a_all)
+		{
+			if (a_all.empty()) return std::nullopt;
 			const auto  me = a_pc->GetPosition();
 			auto        eye = me;
 			eye.z += 120.0f;
@@ -249,35 +344,7 @@ namespace AG::Roads
 				cx = r.entry[0][1];
 				cy = r.entry[1][1];
 			}
-			std::vector<Spot> all;
-			auto*             tes = RE::TES::GetSingleton();
-			auto*             grid = tes ? tes->gridCells : nullptr;
-			if (!grid || !grid->cells || grid->length >= 64) return std::nullopt;
-			for (std::uint32_t gx = 0; gx < grid->length; ++gx)
-				for (std::uint32_t gy = 0; gy < grid->length; ++gy) {
-					auto* cell = grid->GetCell(gx, gy);
-					if (!cell || !cell->IsExteriorCell() || !cell->IsAttached()) continue;
-					auto& rd = cell->GetRuntimeData();
-					if (!rd.navMeshes || rd.navMeshes->navMeshes.size() > 4096) continue;
-					if (Settled(cell->GetLocation())) continue;
-					const float water = cell->GetExteriorWaterHeight();
-					for (auto& sp : rd.navMeshes->navMeshes) {
-						auto* m = static_cast<RE::BSNavmesh*>(sp.get());
-						if (!m) continue;
-						const auto& V = m->vertices;
-						const auto& T = m->triangles;
-						if (V.size() > 200000 || T.size() > 200000 || (!V.empty() && !V.data()) || (!T.empty() && !T.data())) continue;
-						for (const auto& t : T) {
-							if (!t.triangleFlags.all(Flag::kPreferred) || t.triangleFlags.any(Flag::kDeleted, Flag::kOverlapping)) continue;
-							if (t.vertices[0] >= V.size() || t.vertices[1] >= V.size() || t.vertices[2] >= V.size()) continue;
-							const auto c = (V[t.vertices[0]].location + V[t.vertices[1]].location + V[t.vertices[2]].location) / 3.0f;
-							const float d = std::hypot(c.x - me.x, c.y - me.y);
-							if (d < kNear || d > kFar || std::abs(c.z - me.z) > 2000.0f || c.z < water + 20.0f) continue;
-							all.push_back({ c, cell });
-						}
-					}
-				}
-			if (all.empty()) return std::nullopt;
+			auto& all = a_all;
 			std::ranges::shuffle(all, g_rng);
 			if (all.size() > 80) all.resize(80);
 			std::optional<Spot> best;
@@ -300,49 +367,194 @@ namespace AG::Roads
 			return best;
 		}
 
-		// how many come: one, or rarely (one in eight) a party of two to four, as at the hall
-		int Size()
+		// a place on the road: inside a navmesh triangle vanilla flags Preferred (its road pathing), in the loaded wilds,
+		// 4,000-9,000 out on foot (or a_min-a_max) and no long way round (Walk::Within), never in the player's view. By the
+		// walk, not the straight line: a road across a river and up a cliff was picked by the straight line (Walk.h)
+		std::optional<Spot> FindSpot(RE::PlayerCharacter* a_pc, float a_min = kNear, float a_max = kFar)
 		{
-			return std::uniform_int_distribution<int>(1, 8)(g_rng) == 1 ? std::uniform_int_distribution<int>(2, 4)(g_rng) : 1;
+			const auto        me = a_pc->GetPosition();
+			std::vector<Spot> all;
+			Triangles([&](const RE::NiPoint3& c, RE::TESObjectCELL* cell, bool preferred, auto&& walk) {
+				if (!preferred || std::hypot(c.x - me.x, c.y - me.y) > a_max || std::abs(c.z - me.z) > 2000.0f) return;
+				if (const float w = walk(); w >= a_min && w <= a_max && Walk::Within(c, w)) all.push_back({ c, cell });
+			});
+			return OutOfView(a_pc, std::move(all));
 		}
 
-		// g_lock held. One (or a party) on the road; the count made
-		int MakeGroup(int a_count, RE::PlayerCharacter* a_pc)
+		// near a place found, on the ground: a_min to a_max from it, within 1,000 in height; on the road (Preferred) or off it;
+		// no long way round from the player on foot (Walk::Within). Out of the player's view as FindSpot's
+		std::optional<Spot> NearSpot(RE::PlayerCharacter* a_pc, const Spot& a_from, float a_min, float a_max, bool a_road)
 		{
+			std::vector<Spot> all;
+			Triangles([&](const RE::NiPoint3& c, RE::TESObjectCELL* cell, bool preferred, auto&& walk) {
+				const float d = std::hypot(c.x - a_from.at.x, c.y - a_from.at.y);
+				if (preferred == a_road && d >= a_min && d <= a_max && std::abs(c.z - a_from.at.z) <= 1000.0f && Walk::Within(c, walk())) all.push_back({ c, cell });
+			});
+			return OutOfView(a_pc, std::move(all));
+		}
+		// a party in trouble's attackers: on the same road, 400-800 from the group, the two sides facing each other (a standoff)
+		constexpr float kFoesMin = 400.0f, kFoesMax = 800.0f;
+		// a fallen adventurer by the road: off the road's own triangles, 250-700 from a place on it. Vanilla's WE100 lays its
+		// body at its SceneCenterMarker (ref type 04A5FE); Tamriel's such markers with a road within 3072 lie from the nearest
+		// preferred-path triangle's centre p25 277, median 572, p75 704 (n=85): the middle half, 277 read as about 250 since
+		// a centre overstates by up to half a triangle
+		constexpr float kRoadsideMin = 250.0f, kRoadsideMax = 700.0f;
+
+		// how many come: one, or (the same share as at the hall) a party of two to four
+		int Size()
+		{
+			return std::uniform_int_distribution<int>(0, 99)(g_rng) < Visitors::PartyPercent() ? std::uniform_int_distribution<int>(2, 4)(g_rng) : 1;
+		}
+
+		// g_lock held. One (or a party) on the road; the count made. A party whose leader is Friendly or Coin-minded may be on
+		// its way to a dungeon nearby instead (TagAlong's setting): then TagAlong takes them. a_tag (DevBench, MeetTag): a
+		// party made for the tag-along, its leader's temperament a_tag (0, 1; -1 as rolled, Friendly when neither), no inn
+		// needed; a_why says why none was made. Before any of that, a group may be in trouble (Rescue.cpp, its setting): rolled
+		// before the group is made, so a group in trouble is never more than one rank above the player (by the player's
+		// level, the scale the group's ranks are drawn on); its attackers placed near it on the road, and Rescue takes them
+		// all. a_trouble (DevBench, MeetTrouble): this group is in trouble, its attackers of that kind (-1 any); a_rank: its
+		// leader at that rank (-1 drawn as above)
+		// a_challenge (DevBench, MeetChallenger): a group for a challenge, never in trouble or for the tag-along, its leader
+		// at a_rank (-1 drawn). DevBench's party in trouble (a_trouble set) is placed at the near end of the road's own
+		// distances (kNear-kTestFar), so its standoff runs as for any; DevBench's challenger nearer (kChallengeMin-
+		// kChallengeMax), out of sight but within reach of the meeting before its road takes it away (at kNear and beyond
+		// one walking off to its inn was taken away unmet)
+		constexpr int   kNoTag = -2, kRollTrouble = -3;
+		constexpr float kTestFar = kNear + 2000.0f, kChallengeMin = 1500.0f, kChallengeMax = 3500.0f;
+		int MakeGroup(int a_count, RE::PlayerCharacter* a_pc, int a_tag = kNoTag, std::string* a_why = nullptr, int a_trouble = kRollTrouble, int a_rank = -1,
+			bool a_challenge = false)
+		{
+			auto why = [&](std::string_view a_w) {
+				if (a_why) *a_why = a_w;
+				return 0;
+			};
 			auto* quest = HallForm<RE::TESQuest>(kRoadQuest);
 			auto* dh = RE::TESDataHandler::GetSingleton();
 			auto* xmarker = RE::TESForm::LookupByID<RE::TESBoundObject>(kXMarker);
-			if (!quest || !dh || !xmarker || !HallForm<RE::TESNPC>(kVisitorBase)) return 0;
+			if (!quest || !dh || !xmarker || !HallForm<RE::TESNPC>(kVisitorBase)) return why("no road records in the hall's plugin");
+			const bool tag = a_tag != kNoTag;
+			const bool forcedTrouble = a_trouble != kRollTrouble;
 			auto* hold = HoldHere(a_pc);
-			auto [dest, hall] = Destination(hold, a_pc->GetPosition());
-			if (!dest) return 0;
-			const auto spot = FindSpot(a_pc);
-			if (!spot) return 0;
+			if (tag && !hold) return why("not in a hold");
+			auto [dest, hall] = tag ? std::pair<RE::TESObjectREFR*, bool>{ nullptr, false } : Destination(hold, a_pc->GetPosition());
+			if (!dest && !tag) return why("no inn to go to");
+			const auto spot = a_challenge ? FindSpot(a_pc, kChallengeMin, kChallengeMax) : forcedTrouble ? FindSpot(a_pc, kNear, kTestFar) : FindSpot(a_pc);
+			if (!spot) return why("no place on a road out of sight and in reach on foot (outdoors, in the loaded wilds)");
 			// placed from a marker made in the cell that holds the point, as alife does (an actor's own position set at once
 			// does not hold; the hall's first visitor). Not persistent: a persistent marker lives in the
 			// worldspace's persistent cell, and so did the one made at it (in a test: in "Wilderness", no package)
 			auto marker = dh->CreateReferenceAtLocation(xmarker, spot->at, RE::NiPoint3(), spot->cell, spot->cell->GetRuntimeData().worldSpace,
 				nullptr, nullptr, RE::ObjectRefHandle(), false, true).get();
-			if (!marker) return 0;
-			quest->ForceRefIntoAlias(kDestAlias, dest);
+			if (!marker) return why("no marker made");
+			std::vector<RE::Actor*> made;
+			std::string noTrouble = tag ? "a tag-along's party" : a_challenge ? "a challenger" : "", noTag;
+			const bool trouble = !tag && !a_challenge && (forcedTrouble || Rescue::Roll(&noTrouble));
+			// the leader from the whole rank band (in trouble: at most one rank above the player; DevBench: at a_rank); the
+			// crew at or below the leader's rank
+			int cap = trouble ? std::min(4, std::max(0, FromLevel(a_pc->GetLevel())) + 1) : 4;
+			int low = 0;
+			if ((trouble || a_challenge) && a_rank >= 0) cap = low = std::clamp(a_rank, 0, 4);
+			for (int i = 0; i < std::clamp(a_count, tag ? 2 : 1, 4); ++i) {
+				auto* a = Visitors::Make(marker.get(), cap, i == 0 ? low : 0);
+				if (!a) break;
+				if (i == 0) cap = FromLevel(a->GetLevel());
+				made.push_back(a);
+			}
+			Visitors::Unmake(marker.get());
+			if (made.empty()) return why("nobody made");
+			Visitors::NameParty(made);   // (a party of two or more: on the road, in trouble or for the tag-along alike)
+			const auto n = static_cast<int>(made.size());
+			if (trouble) {
+				// the attackers' marker: on the road near the group, facing them; the group turned to face it
+				std::string no = "no place for the attackers on the road near them, out of sight";
+				if (const auto foes = NearSpot(a_pc, *spot, kFoesMin, kFoesMax, true)) {
+					const float yaw = std::atan2(foes->at.x - spot->at.x, foes->at.y - spot->at.y);
+					auto foeMarker = dh->CreateReferenceAtLocation(xmarker, foes->at, RE::NiPoint3(0.0f, 0.0f, yaw + 3.14159265f), foes->cell,
+						foes->cell->GetRuntimeData().worldSpace, nullptr, nullptr, RE::ObjectRefHandle(), false, true).get();
+					if (foeMarker) {
+						for (auto* a : made) a->SetAngle(RE::NiPoint3(0.0f, 0.0f, yaw));
+						// (Rescue keeps the marker until its attackers are placed there, then takes it away)
+						no = Rescue::Take(made, hold, foeMarker.get(), forcedTrouble ? a_trouble : -1);
+						if (!no.empty()) Visitors::Unmake(foeMarker.get());
+					} else {
+						no = "no marker made for the attackers";
+					}
+				}
+				if (no.empty()) {
+					SKSE::log::info("Roads: {} in trouble on the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player: {}", n == 1 ? "an adventurer" : fmt::format("a party of {}", n),
+						spot->at.x, spot->at.y, spot->at.z, spot->at.GetDistance(a_pc->GetPosition()), Who(made));
+					return n;
+				}
+				if (forcedTrouble || !dest) {
+					for (auto* a : made) Visitors::Unmake(a);
+					return why(no);
+				}
+				SKSE::log::info("Roads: a group in trouble, but {}: they go on as any", no);
+				noTrouble = no;
+			}
+			if (tag && n >= 2) {
+				int t = a_tag;
+				if (t != 0 && t != 1) t = Visitors::Temper(made.front());
+				Visitors::DebugSetTemper(made.front(), t == 0 || t == 1 ? t : 0);
+			}
+			if (n < 2) noTag = "alone";
+			else if (a_challenge) noTag = "a challenger";
+			if (n >= 2 && (tag || (!a_challenge && TagAlong::Roll(made.front(), &noTag)))) {
+				const auto no = TagAlong::Take(made, hold);
+				if (no.empty()) {
+					SKSE::log::info("Roads: a party of {} on the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player, on its way to a dungeon (tag along): {}", n,
+						spot->at.x, spot->at.y, spot->at.z, spot->at.GetDistance(a_pc->GetPosition()), Who(made));
+					return n;
+				}
+				if (tag) {
+					for (auto* a : made) Visitors::Unmake(a);
+					return why(no);
+				}
+				SKSE::log::info("Roads: a party for the tag-along, but {}: they go to an inn", no);
+				noTag = no;
+			}
+			if (tag) {
+				for (auto* a : made) Visitors::Unmake(a);
+				return why("only one made");
+			}
+			ForceAlias(quest, kDestAlias, dest);
 			Group g;
 			g.dest = dest->GetHandle();
 			g.hall = hall;
 			g.at = spot->at;
-			for (int i = 0; i < std::clamp(a_count, 1, 4); ++i) {
-				auto* a = Visitors::Make(marker.get());
-				if (!a) break;
-				quest->ForceRefIntoAlias(static_cast<std::uint32_t>(i), a);
-				Visitors::SetStepOf(a, i == 0 ? kWalk : kFollow);
-				g.who.push_back(a->GetHandle());
+			for (std::size_t i = 0; i < made.size(); ++i) {
+				ForceAlias(quest, static_cast<std::uint32_t>(i), made[i]);
+				Visitors::SetStepOf(made[i], i == 0 ? kWalk : kFollow);
+				g.who.push_back(made[i]->GetHandle());
 			}
-			Visitors::Unmake(marker.get());
-			if (g.who.empty()) return 0;
-			const auto n = static_cast<int>(g.who.size());
-			SKSE::log::info("Roads: {} on the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player, going to {:08X} ({})", n == 1 ? "an adventurer" : fmt::format("a party of {}", n),
-				spot->at.x, spot->at.y, spot->at.z, spot->at.GetDistance(a_pc->GetPosition()), dest->GetFormID(), hall ? "the Guild Hall" : "an inn");
+			SKSE::log::info("Roads: {} on the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player, going to {:08X} ({}); no trouble: {}; no tag-along: {}: {}",
+				n == 1 ? "an adventurer" : fmt::format("a party of {}", n), spot->at.x, spot->at.y, spot->at.z, spot->at.GetDistance(a_pc->GetPosition()), dest->GetFormID(),
+				hall ? "the Guild Hall" : "an inn", noTrouble.empty() ? "-" : noTrouble, noTag.empty() ? "-" : noTag, Who(made));
 			g_group = std::move(g);
 			return n;
+		}
+
+		// g_lock held. A fallen adventurer by the road (Fallen.cpp), as vanilla's WE100 lays its dead treasure hunter at a scene
+		// marker by the road: beside a place on the road found as a group's is (ahead, out of sight), else on it; "" when made,
+		// else why not
+		std::string MakeFallen(RE::PlayerCharacter* a_pc)
+		{
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			auto* xmarker = RE::TESForm::LookupByID<RE::TESBoundObject>(kXMarker);
+			if (!dh || !xmarker || !HallForm<RE::TESNPC>(kVisitorBase)) return "no road records in the hall's plugin";
+			const auto road = FindSpot(a_pc);
+			if (!road) return "no place on a road out of sight (outdoors, in the loaded wilds)";
+			const auto at = NearSpot(a_pc, *road, kRoadsideMin, kRoadsideMax, false).value_or(*road);
+			const float yaw = std::uniform_real_distribution<float>(0.0f, 6.2831853f)(g_rng);
+			auto marker = dh->CreateReferenceAtLocation(xmarker, at.at, RE::NiPoint3(0.0f, 0.0f, yaw), at.cell, at.cell->GetRuntimeData().worldSpace, nullptr, nullptr,
+				RE::ObjectRefHandle(), false, true).get();
+			if (!marker) return "no marker made";
+			const auto no = Fallen::OnRoad(marker.get());
+			Visitors::Unmake(marker.get());
+			if (no.empty())   // (Fallen's own line says who and where)
+				SKSE::log::debug("Roads: a fallen adventurer by the road at ({:.0f}, {:.0f}, {:.0f}), {:.0f} from the player{}", at.at.x, at.at.y, at.at.z,
+					at.at.GetDistance(a_pc->GetPosition()), at.at == road->at ? " (on the road: no place beside it)" : "");
+			return no;
 		}
 
 		// g_lock held. The group on the road: put right a beat after they were made, a new leader if theirs is gone, arrived,
@@ -355,15 +567,24 @@ namespace AG::Roads
 			const float age = std::chrono::duration<float>(std::chrono::steady_clock::now() - g.made).count();
 			if (age < kGrace) return;
 			const bool repair = !g.checked;
+			int        put = 0;   // (one line for the group, below)
+			// the leader as the beat found them: one dead or gone is dropped below, so the lead is passed on by this, not by
+			// where the first living stands (as Rescue and TagAlong do)
+			const RE::ActorHandle wasLead = g.who.empty() ? RE::ActorHandle{} : g.who.front();
 			for (auto& h : g.who) {
 				auto a = h.get();
 				if (!a || a->IsDeleted()) {
 					h = {};
 					continue;
 				}
+				if (a->IsDead()) {   // a body: lootable until it is far and unseen (Fallen.cpp)
+					Fallen::Keep(a.get());
+					h = {};
+					continue;
+				}
 				// (alife's check) one who has not loaded, or did not come where he was made, is put there once, while nobody sees
 				if (repair && !a->Is3DLoaded() && !Seen(a_pc, a.get())) {
-					SKSE::log::info("Roads: {:08X} put on his spot (not loaded)", a->GetFormID());
+					++put;
 					a->SetPosition(g.at, true);
 					a->EvaluatePackage(true, false);
 				}
@@ -375,6 +596,7 @@ namespace AG::Roads
 					h = {};
 				}
 			}
+			if (put) SKSE::log::info("Roads: {} of the road's adventurers put on their spot (not loaded)", put);
 			g.checked = true;
 			if (age < kGrace + kRepair) return;
 			std::erase_if(g.who, [](const RE::ActorHandle& h) { return !h; });
@@ -385,11 +607,13 @@ namespace AG::Roads
 			}
 			// the leader dead or gone: the first of the others living leads on
 			const auto alive = std::ranges::find_if(g.who, [](const RE::ActorHandle& h) { auto a = h.get(); return a && !a->IsDead(); });
-			if (alive == g.who.end()) return;   // only bodies left: they go when out of sight
-			if (alive != g.who.begin()) {
+			if (alive == g.who.end()) return;   // (none living: a body is Fallen.cpp's)
+			if (alive != g.who.begin() || g.who.front() != wasLead) {
 				std::iter_swap(g.who.begin(), alive);
+				SKSE::log::info("Roads: the road's leader dead or gone: {:08X} leads on", g.who.front().get() ? g.who.front().get()->GetFormID() : 0u);
+				if (auto a = g.who.front().get(); a) Visitors::LeadParty(a.get());   // (the party's own lead and its title too, on a death)
 				if (auto a = g.who.front().get(); a && quest) {
-					quest->ForceRefIntoAlias(kLeaderAlias, a.get());
+					ForceAlias(quest, kLeaderAlias, a.get());
 					Visitors::SetStepOf(a.get(), g.arrived ? kStay : kWalk);
 					for (auto& o : g.who)
 						if (auto b = o.get(); b && b != a && !b->IsDead()) b->EvaluatePackage(true, false);
@@ -402,14 +626,50 @@ namespace AG::Roads
 			auto* dc = dest->GetParentCell();
 			const bool there = lc && dc && (lc == dc || (lc->IsExteriorCell() && dc->IsExteriorCell() && leader->GetWorldspace() == dest->GetWorldspace())) &&
 			                   leader->GetPosition().GetDistance(dest->GetPosition()) < kArrive;
-			if (!there) return;
+			if (!there && !g.entering) {
+				// the walk: one stalled while loaded (a package with nowhere to go, a door or a cliff in the way) is said once
+				const auto now = std::chrono::steady_clock::now();
+				if (!leader->Is3DLoaded() || leader->GetPosition().GetDistance(g.movedFrom) >= kHeadway) {
+					g.movedFrom = leader->GetPosition();
+					g.movedAt = now;
+				} else if (!g.stallSaid && now - g.movedAt >= kStall) {
+					g.stallSaid = true;
+					const auto* pkg = leader->GetCurrentPackage();
+					SKSE::log::warn("Roads: the road's adventurers have made no headway for {} s: the leader {:08X} at ({:.0f}, {:.0f}, {:.0f}) in {:08X}, {:.0f} from {:08X}, package {:08X}{}",
+						kStall.count(), leader->GetFormID(), leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ(),
+						leader->GetParentCell() ? leader->GetParentCell()->GetFormID() : 0u, leader->GetPosition().GetDistance(dest->GetPosition()), dest->GetFormID(),
+						pkg ? pkg->GetFormID() : 0u, leader->IsInCombat() ? " (in combat)" : "");
+				}
+				return;
+			}
 			if (g.hall) {
-				// at the hall's door: in they go, with the door's sound (the hall's own visitors are made inside, at its door)
+				// at the hall's door: in they go together, with the door's sound (the hall's own visitors are made inside, at its
+				// door). The others stop following first and stand about the door (kStay; their slots have no walk, and with no
+				// package the game's default walks them back to where they were made): a follow package aimed at the leader holds
+				// him (Visitors::WaitsOn), which left him alone at the door a beat after them. All go on the first beat that
+				// nothing holds any of them
+				if (!g.entering) {
+					g.entering = true;
+					bool others = false;   // (one alone goes in now, as before, if nothing holds him)
+					for (auto& h : g.who)
+						if (auto a = h.get(); a && a.get() != leader.get()) {
+							Visitors::SetStepOf(a.get(), kStay);
+							others = true;
+						}
+					if (others) return;
+				}
+				for (auto& h : g.who)
+					if (auto a = h.get())
+						if (const auto on = Visitors::WaitsOn(a.get()); !on.empty()) {
+							if (++g.waited == kDoorWait)
+								SKSE::log::warn("Roads: the road's adventurers have waited {} beats at the Guild Hall's door: {:08X} {}", g.waited, a->GetFormID(), on);
+							return;
+						}
 				if (auto* door = dest->GetBaseObject() ? dest->GetBaseObject()->As<RE::TESObjectDOOR>() : nullptr; door && door->openSound)
 					if (auto* m = RE::BSAudioManager::GetSingleton()) {
 						RE::BSSoundHandle s;
 						if (m->GetSoundHandle(s, door->openSound)) {
-							s.SetPosition(dest->GetPosition());
+							SetSoundPosition(s, dest->GetPosition());
 							s.Play();
 						}
 					}
@@ -426,6 +686,83 @@ namespace AG::Roads
 		}
 	}
 
+	namespace
+	{
+		// vanilla's road encounter triggers: the player walking into one (TESTriggerEnterEvent, on the game thread) is kept,
+		// and the next beat decides (under the road's lock)
+		std::atomic<std::uint32_t> g_triggerHit{ 0 };   // the trigger's FormID, 0 none
+
+		struct TriggerSink : RE::BSTEventSink<RE::TESTriggerEnterEvent>
+		{
+			static TriggerSink* Get() { static TriggerSink s; return &s; }
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESTriggerEnterEvent* a_e, RE::BSTEventSource<RE::TESTriggerEnterEvent>*) override
+			{
+				if (!a_e || !a_e->caster || !a_e->target || !a_e->target->IsPlayerRef()) return RE::BSEventNotifyControl::kContinue;
+				auto* base = a_e->caster->GetBaseObject();
+				if (base && base->GetFormID() == kWETrigger) g_triggerHit = a_e->caster->GetFormID();
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		// a WETrigger that is a road encounter's (its WETriggerScript's RoadEncounter, set on the placed trigger)
+		bool RoadTrigger(RE::TESObjectREFR* a_trigger)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!policy || !a_trigger) return false;
+			const auto handle = policy->GetHandleForObject(a_trigger->GetFormType(), a_trigger);
+			RE::BSTSmartPointer<RE::BSScript::Object> obj;
+			if (handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, "WETriggerScript", obj) || !obj) return false;
+			const auto* v = obj->GetProperty("RoadEncounter");
+			return v && v->IsBool() && v->GetBool();
+		}
+
+	// g_lock held. One is due: offered first to the named parties
+	void Due()
+	{
+		g_due = true;
+		g_offer = Offer::kAsked;
+		g_dueFallen = false;
+		g_dueWhy.clear();
+	}
+
+	// g_lock held. One came (a group, a fallen adventurer or a named party): the odds start low again
+	void Came()
+	{
+		g_due = false;
+		g_offer = Offer::kNone;
+		g_dueFallen = false;
+		g_outdoors = 0.0f;
+		g_sinceRoll = 0.0f;
+	}
+
+	// g_lock held. Not a named party this time: a fallen adventurer or a group, decided once
+	void Decide()
+	{
+		g_offer = Offer::kDecided;
+		g_dueFallen = Fallen::RollRoad();
+	}
+
+	// g_lock held. A road trigger walked into: one time in four (scaled by Random Adventurers) ours come, unless a group of
+	// ours is out already
+	void WatchTriggers()
+	{
+		static bool sink = [] {
+			if (auto* h = RE::ScriptEventSourceHolder::GetSingleton()) { h->AddEventSink<RE::TESTriggerEnterEvent>(TriggerSink::Get()); return true; }
+			return false;
+		}();
+		(void)sink;
+		const auto id = g_triggerHit.exchange(0);
+		if (!id || g_group || g_due) return;
+		auto* t = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+		if (!t || !RoadTrigger(t)) return;
+		const float chance = std::min(100.0f, kTriggerPercent * static_cast<float>(Visitors::Percent()) / 100.0f);
+		const bool  come = std::uniform_real_distribution<float>(0.0f, 100.0f)(g_rng) < chance;
+		SKSE::log::info("Roads: a road encounter's trigger ({:08X}) walked into: {}", id, come ? "ours come" : "not ours this time");
+		if (come) Due();
+	}
+	}
+
 	void Tick()
 	{
 		std::lock_guard l(g_lock);
@@ -437,23 +774,64 @@ namespace AG::Roads
 		dt = std::min(dt, 10.0f);
 		if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) dt = 0.0f;
 		Update(pc);
-		if (g_group || !Travelling(pc)) return;
-		g_outdoors += dt;
-		if (g_outdoors < kGap) return;
-		if (!g_due && std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng) >= dt / kMean) return;
-		g_due = true;   // from here, the first beat with a place on the road and somewhere to go
-		if (MakeGroup(Size(), pc) > 0) {
+		WatchTriggers();
+		// MCM Random Adventurers: 0 none on the road; otherwise the chance scales with it. The time runs from the last
+		// one's coming, while the player travels the wilds
+		const int  pct = Visitors::Percent();
+		const bool travelling = Travelling(pc);
+		if (pct <= 0) {
 			g_due = false;
-			g_outdoors = 0.0f;
+			g_offer = Offer::kNone;
+			return;
 		}
+		if (travelling) {
+			g_outdoors += dt;
+			g_sinceRoll += dt;
+		}
+		if (g_group || !travelling) return;
+		if (!g_due) {
+			if (g_sinceRoll < kRollEvery) return;
+			g_sinceRoll -= kRollEvery;
+			const float chance = std::min(100.0f, kPercentPerMinute * g_outdoors / 60.0f * static_cast<float>(pct) / 100.0f);
+			if (std::uniform_real_distribution<float>(0.0f, 100.0f)(g_rng) >= chance) return;
+			SKSE::log::info("Roads: the road's roll came up ({:.1f}% after {:.0f}s)", chance, g_outdoors);
+			Due();
+			return;   // the named parties answer on this beat
+		}
+		// the named parties had their beat and did not take it
+		if (g_offer == Offer::kAsked) Decide();
+		// from here, the first beat with a place on the road (and, for a group, somewhere to go). A road event is now and then
+		// a fallen adventurer by the road instead of a group (Fallen.cpp's setting)
+		std::string why;
+		if (g_dueFallen ? (why = MakeFallen(pc)).empty() : MakeGroup(Size(), pc, kNoTag, &why) > 0) Came();
+		else if (!why.empty() && g_dueWhy.insert(why).second) {   // (said once for each reason while it waits: it is tried every beat)
+			SKSE::log::info("Roads: the road's {} is due but not placed yet: {}", g_dueFallen ? "fallen adventurer" : "group", why);
+		}
+	}
+
+	bool NamedAsked()
+	{
+		std::lock_guard l(g_lock);
+		return g_due && g_offer == Offer::kAsked;
+	}
+
+	void NamedAnswer(bool a_met)
+	{
+		std::lock_guard l(g_lock);
+		if (!g_due || g_offer != Offer::kAsked) return;
+		if (a_met)
+			Came();
+		else
+			Decide();
 	}
 
 	void OnGameLoaded()
 	{
 		std::lock_guard l(g_lock);
-		g_group.reset();
-		g_outdoors = 0.0f;
+		g_group.reset();   // (g_outdoors kept: the time runs from the last one's coming, not from a load)
 		g_due = false;
+		g_dueFallen = false;
+		g_offer = Offer::kNone;
 		g_lastHold = nullptr;   // not carried across a load
 		auto* visitor = HallForm<RE::TESFaction>(0x009E00);
 		auto* pc = RE::PlayerCharacter::GetSingleton();
@@ -466,7 +844,8 @@ namespace AG::Roads
 				for (auto& [id, form] : *map)
 					if (id >= 0xFF000000)
 						// (a disabled one was taken away before the save: Visitors::OnGameLoaded deletes it)
-						if (auto* a = form ? form->As<RE::Actor>() : nullptr; a && !a->IsDeleted() && !a->IsDisabled() && a->GetFactionRank(visitor, false) >= 0) {
+						if (auto* a = form ? form->As<RE::Actor>() : nullptr; a && !a->IsDeleted() && !a->IsDisabled() && a->GetFactionRank(visitor, false) >= 0 &&
+							!NamedParties::IsNamed(a)) {   // (a named party's are NamedParties.cpp's)
 							const int step = Visitors::StepOf(a);
 							if (step >= kWalk && step <= kStay) found.push_back(a);
 						}
@@ -490,10 +869,27 @@ namespace AG::Roads
 					g.dest = d->GetHandle();
 					g.hall = d == HallRef(kFrontDoorOut);
 				}
+		if (g.hall && g.arrived) {   // (at the hall's door, the others standing about it: they go in together, Update)
+			g.arrived = false;
+			g.entering = true;
+		}
 		g.checked = true;
 		if (auto a = g.who.front().get()) g.at = a->GetPosition();
 		SKSE::log::info("Roads: {} road adventurer(s) taken up again from the save", g.who.size());
 		g_group = std::move(g);
+	}
+
+	RE::TESObjectREFR* MarkerOnRoad()
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto* xmarker = RE::TESForm::LookupByID<RE::TESBoundObject>(kXMarker);
+		if (!pc || !dh || !xmarker) return nullptr;
+		const auto spot = FindSpot(pc);
+		if (!spot) return nullptr;
+		return dh->CreateReferenceAtLocation(xmarker, spot->at, RE::NiPoint3(), spot->cell, spot->cell->GetRuntimeData().worldSpace, nullptr, nullptr,
+			RE::ObjectRefHandle(), false, true).get().get();
 	}
 
 	int Meet(int a_count)
@@ -504,11 +900,102 @@ namespace AG::Roads
 		return MakeGroup(a_count, pc);
 	}
 
+	std::string MeetTag(int a_count, int a_temper)
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return "no player";
+		std::string why;
+		return MakeGroup(a_count, pc, a_temper, &why) > 0 ? "" : why;
+	}
+
+	std::string MeetTrouble(int a_count, int a_kind, int a_rank)
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return "no player";
+		std::string why;
+		return MakeGroup(std::clamp(a_count, 1, 4), pc, kNoTag, &why, std::clamp(a_kind, -1, 4), std::clamp(a_rank, -1, 4)) > 0 ? "" : why;
+	}
+
+	std::string MeetChallenger(int a_count, int a_rank, std::vector<RE::Actor*>& a_made)
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return "no player";
+		// the road's group before them taken away (one group on the road at a time)
+		if (g_group) {
+			for (auto& h : g_group->who)
+				if (auto a = h.get(); a && !a->IsDead()) Visitors::Unmake(a.get());
+			g_group.reset();
+			SKSE::log::info("Roads: DevBench: the road's adventurers taken away for a challenger");
+		}
+		std::string why;
+		if (MakeGroup(std::clamp(a_count, 1, 4), pc, kNoTag, &why, kRollTrouble, std::clamp(a_rank, -1, 4), true) <= 0) return why.empty() ? "nobody made" : why;
+		if (!g_group) return "made, but not on the road";
+		for (auto& h : g_group->who)
+			if (auto a = h.get()) a_made.push_back(a.get());
+		return a_made.empty() ? "nobody made" : "";
+	}
+
+	std::string PlaceFallen()
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return "no player";
+		return MakeFallen(pc);
+	}
+
+	RE::BGSLocation* HoldOfPlayer()
+	{
+		std::lock_guard l(g_lock);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		return pc ? HoldHere(pc) : nullptr;
+	}
+
+	RE::TESObjectREFR* InnIn(RE::BGSLocation* a_hold)
+	{
+		// (no lock: TagAlong asks from under its own; its own generator)
+		thread_local std::mt19937 rng{ std::random_device{}() };
+		std::vector<RE::TESObjectREFR*> inns;
+		for (const auto id : kInns)
+			if (auto* l = RE::TESForm::LookupByID<RE::BGSLocation>(id); l && a_hold && HoldOf(l) == a_hold)
+				if (auto* c = CenterOf(l); c && !c->IsDisabled()) inns.push_back(c);
+		return inns.empty() ? nullptr : inns[std::uniform_int_distribution<std::size_t>(0, inns.size() - 1)(rng)];
+	}
+
+	std::vector<RE::Actor*> GroupOf(RE::Actor* a_actor)
+	{
+		std::vector<RE::Actor*> out;
+		std::lock_guard l(g_lock);
+		if (!a_actor || !g_group || std::ranges::find(g_group->who, a_actor->GetHandle()) == g_group->who.end()) return out;
+		for (auto& h : g_group->who)
+			if (auto a = h.get(); a && !a->IsDeleted()) out.push_back(a.get());
+		return out;
+	}
+
+	void Forget(RE::Actor* a_actor)
+	{
+		std::lock_guard l(g_lock);
+		if (!a_actor || !g_group) return;
+		std::erase(g_group->who, a_actor->GetHandle());
+		// (only a lone one is recruited: the group goes with them)
+		if (g_group->who.empty()) {
+			SKSE::log::info("Roads: the road's adventurer joined the player");
+			g_group.reset();
+		}
+	}
+
 	std::string Describe()
 	{
 		std::lock_guard l(g_lock);
 		auto* pc = RE::PlayerCharacter::GetSingleton();
-		std::string out = fmt::format("travelling {}, outdoors {:.0f}s of {:.0f}, due {}", pc && Travelling(pc), g_outdoors, kGap, g_due);
+		const int   pct = Visitors::Percent();
+		std::string out = fmt::format("travelling {}, outdoors {:.0f}s since the last, next roll in {:.0f}s at {:.1f}%, due {}{}, Random Adventurers {}%, parties {}%",
+			pc && Travelling(pc), g_outdoors, std::max(0.0f, kRollEvery - g_sinceRoll),
+			std::min(100.0f, kPercentPerMinute * (g_outdoors + std::max(0.0f, kRollEvery - g_sinceRoll)) / 60.0f * static_cast<float>(pct) / 100.0f), g_due,
+			!g_due ? "" : g_offer == Offer::kAsked ? " (offered to the named parties)" : g_dueFallen ? " (a fallen adventurer)" : " (a group)", pct,
+			Visitors::PartyPercent());
 		if (!g_group) return out + "; nobody on the road";
 		const auto& g = *g_group;
 		out += fmt::format("; {} on the road, going to {:08X} ({}), {}", g.who.size(), g.dest.get() ? g.dest.get()->GetFormID() : 0u,

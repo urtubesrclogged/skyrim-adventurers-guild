@@ -3,6 +3,8 @@
 
 	"guardVoices": ["MaleGuard", "MaleNord", "MaleNordCommander", "MaleCommander", "MaleSoldier", "FemaleNord"],
 	"solstheimGuardVoices": ["DLC2MaleDarkElfCynical", "MaleDarkElf"],
+	"_ownGuardCopies": "A named adventurer in a guard voice type who can be a guard: Sinmir, Whiterun's guard captain under the Stormcloaks (and a retired adventurer then). The guard lines are one recording per voice type, so each gets a copy of every guard line they can meet (guards 'any', 'retired', and their hold's), said in their own voice; the shared line is not said by them. Pinned in dialogue.ids.json as 'world:<id>:<npc>'.",
+	"ownGuardCopies": [ { "npc": "Sinmir", "hold": "Whiterun" } ],
 	"holdGuards": {
 		"Whiterun": "CrimeFactionWhiterun", "Haafingar": "CrimeFactionHaafingar", "Eastmarch": "CrimeFactionEastmarch",
 		"Rift": "CrimeFactionRift", "Reach": "CrimeFactionReach", "Falkreath": "CrimeFactionFalkreath",
@@ -15,44 +17,35 @@
 	"lines": [
 		{ "id": "ysolda_hi",     "who": "Ysolda", "whileAlive": "Hulda",            "rank": "B+", "text": "Hulda says you're one of the best adventurers on her books. Put in a good word for me when I buy the Mare?" },
 		{ "id": "ysolda_topic",  "who": "Ysolda", "whileAlive": "Hulda",            "topic": "The Adventurers Guild counter?", "text": "Do you think the Adventurers Guild would certify a merchant? I keep a better ledger than half the adventurers who sign it." },
-		{ "id": "wr_guard_new",  "guards": "Whiterun",       "status": "unregistered", "text": "Looking for work? The Adventurers Guild keeps its counter at the Bannered Mare. Hulda will take your name." },
 		{ "id": "wr_guard",      "guards": "Whiterun",       "text": "An adventurer, eh? Don't let the rank go to your head. The giants can't read." },
 		{ "id": "vilkas",        "who": "Vilkas",            "rank": "<B", "text": "The Adventurers Guild takes anyone with a sword and a dream. The Companions choose their own. There's a difference." },
 		{ "id": "farkas",        "who": "Farkas",            "rank": "<S", "text": "Adventurers are all right. Good fighters, some of them. Almost as good as us." },
 		{ "id": "aela",          "who": "AelaTheHuntress",   "rank": "<B", "text": "You adventurers hunt for pay. We hunt for the hunt. Still, a pelt's a pelt." },
 
-		{ "id": "sol_guard_new", "guards": "Haafingar",      "status": "unregistered", "text": "Adventurer? Corpulus keeps the Adventurers Guild counter at the Winking Skeever. Mind the Thalmor on your way." },
 
 		{ "id": "jorleif",       "who": "Jorleif",           "rank": "<B", "text": "Ulfric has little love for an Adventurers Guild that answers to no Jarl. He has less for trolls. Bring me proof and you'll be paid." },
-		{ "id": "wh_guard_new",  "guards": "Eastmarch",      "status": "unregistered", "text": "Candlelight Hall keeps the Adventurers Guild counter. Elda will take your name, if not your excuses." },
 		{ "id": "wh_guard_hi",   "guards": "Eastmarch",      "rank": "B+", "text": "Heard a ranked adventurer cleared out a barrow near Kynesgrove. That you? Hm. Not bad." },
 
 		{ "id": "rif_guard",     "guards": "Rift",           "text": "An adventurer. Good for you. Keep your hands where I can see them anyway." },
 
 		{ "id": "mk_guard",      "guards": "Reach",          "text": "Adventurer or not, you see nothing in Markarth. Understand?" },
-		{ "id": "mk_guard_new",  "guards": "Reach",          "status": "unregistered", "text": "Forsworn in the hills and work in the Silver-Blood Inn. Kleppr keeps the Adventurers Guild's book." },
 
-		{ "id": "fk_guard_new",  "guards": "Falkreath",      "status": "unregistered", "text": "Dead Man's Drink keeps the Adventurers Guild counter. Fitting name, for that line of work." },
 		{ "id": "runil",         "who": "Runil",             "text": "Many adventurers pass through my garden eventually. Do try to be an exception." },
 
 		{ "id": "aslfur",        "who": "Aslfur",            "rank": "<B", "text": "The Jarl sees visions. I see missives. At least the Adventurers Guild's actually get done." },
-		{ "id": "mo_guard_new",  "guards": "Hjaalmarch",     "status": "unregistered", "text": "Adventurer? Jonna at Moorside will want to see you. Plenty out in that fog needs killing." },
 
 		{ "id": "ds_guard",      "guards": "Pale", "questNotDone": "DA16", "text": "Nightmares every night, and adventurers every morning. At least your lot pays for their rooms." },
 		{ "id": "ds_guard_after", "guards": "Pale", "questDone": "DA16",   "text": "Nights are quiet since the nightmares stopped. Adventurers still keep the inn busy, though." },
 		{"id": "ds_karita", "who": "Karita", "text": "Adventurers tip better than miners. They also ask for the same three songs. I've made my peace with it."},
 
-		{ "id": "wi_guard_new",  "guards": "Winterhold",     "status": "unregistered", "text": "Two warm places in Winterhold: the College and the Frozen Hearth. The Adventurers Guild chose the one without mages." },
 		{ "id": "tolfdir",       "who": "Tolfdir",           "rank": "<B", "text": "Mages and adventurers aren't so different, you know. We both poke about in ruins we ought to leave alone." },
 
 		{ "id": "frea_hi",       "who": "DLC2Frea",          "rank": "S",  "text": "My father said you fight like the All-Maker's chosen. It seems your Guild agrees." },
 		{ "id": "rr_guard",      "guards": "Solstheim",      "text": "Another adventurer from the mainland. Stay out of the ash storms and away from the Bulwark's dead." },
-		{"id": "rr_guard_new", "guards": "Solstheim", "status": "unregistered", "text": "Came to Solstheim to earn your keep, outlander? The Adventurers Guild signs names at the Retching Netch. Ask for Geldis."},
 		{"id": "rr_guard_wall", "guards": "Solstheim", "text": "The Redoran Guard holds the wall. What lies beyond it is adventurer's work."},
 		{"id": "rr_guard_ash", "guards": "Solstheim", "text": "Ash in your boots, ash in your teeth. You'll stop noticing by the third day, adventurer. We all did."},
 		{"id": "rr_guard_coast", "guards": "Solstheim", "text": "Reavers along the coast, rieklings in the hills. Take your pick, adventurer. Nobody here will miss either."},
 		{"id": "rr_guard_low1", "guards": "Solstheim", "rank": "E-D", "text": "A fresh guild card won't stop an ash spawn, adventurer. Neither will that look on your face."},
-		{"id": "rr_guard_low2", "guards": "Solstheim", "rank": "E-D", "text": "Geldis signs anyone who can hold a pen. Holding a blade is the part we wait to see."},
 		{"id": "rr_guard_c", "guards": "Solstheim", "rank": "C", "text": "The last adventurer off the Northern Maiden went back on the next sailing. You're still here. On this island, that counts."},
 		{"id": "rr_guard_b", "guards": "Solstheim", "rank": "B", "whileAlive": "DLC2RRModynVeleth", "text": "Captain Veleth read your name out at muster. He doesn't do that for outlanders."},
 		{"id": "rr_guard_a", "guards": "Solstheim", "rank": "A", "text": "House Redoran doesn't rank its warriors by letters. If it did, adventurer, I know where it would put you."},

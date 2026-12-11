@@ -1,0 +1,37 @@
+# Adventurers Guild: SkyrimNet custom action (AG_SkyrimNetActions on AG_GuildDialogueQuest), 2.0. The player leaves the
+# tag-along's job before it is done: the menu's "Change of plans."
+# Offered only while the menu would offer the same: the decorator ag_adv_tag is AdventurersGuild.dll's own (AdvActions.cpp,
+# from the adventurers near the player), and the DLL checks again when the action runs. Do NOT add "tags:" or
+# "customCategory:" (see AG_HearPromotionCase.yaml).
+name: "AG_AdvTagAbandon"
+description: "{{ player.name }} came along on your party's job to clear a dungeon. Use ONLY when {{ player.name }} tells you plainly that they are leaving the job before it is done (they quit, go their own way or call it off). Your party carries on without them."
+
+questEditorId: "AG_GuildDialogueQuest"
+scriptName: "AG_SkyrimNetActions"
+executionFunctionName: "AdvAbandon_Execute"
+
+parameterMapping:
+  - type: "speaker"
+    name: "akSpeaker"
+    description: "the party's leader"
+
+eligibilityRules:
+  # ag_adv_tag answers in words: "walking" on the walk, "job_under_way" the job under way (SkyrimNet reads expectedValue as
+  # JSON, so a digit would be a number and never equal the decorator's text)
+  - conditions:
+      - decoratorName: "ag_adv_tag"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: "walking"
+      - decoratorName: "ag_adv_tag"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: "job_under_way"
+    logicalOperator: "OR"
+    required: true
+
+eventString: "{{ player.name }} left {{ actor.name }}'s party's job before it was done"
+isShortLived: false
+
+enabled: true
+defaultPriority: 5

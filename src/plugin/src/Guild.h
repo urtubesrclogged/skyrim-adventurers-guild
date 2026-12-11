@@ -42,6 +42,7 @@ namespace AG::Guild
 
 	void AddMerit(int a_amount, std::string_view a_why);            // Merit only, HUD line
 	void AddReputation(float a_amount, std::string_view a_why);     // Reputation only, silent; fractions carry
+	void LoseReputation(int a_amount, const std::string& a_why, bool a_notice);  // Reputation taken away, never below 0 (a_notice: the HUD line and toast)
 	void AddReward(int a_merit, int a_rep, std::string_view a_why);  // both, one HUD line
 	KillRewards Kills();
 	int  MissiveMerit(int a_rank);  // guild.json missiveMerit, 0 if unset
@@ -52,6 +53,7 @@ namespace AG::Guild
 	int  IntelMerit(int a_rank);    // guild.json intelMerit: price of a dungeon's location, by its threat rank
 	void OnMissiveCompleted(int a_rank, std::string_view a_title);  // tally + record + a report to hand in
 	void OnNoticeCompleted(int a_rank, std::string_view a_title);   // the same for a Notice Board quest (NoticeWatch)
+	void OnPetitionCompleted(int a_rank, std::string_view a_title); // ... and for a townsperson's request seen through (PetitionWatch)
 	void OnBountyCompleted(int a_rank, std::string_view a_title);   // ... and for a Jarl's bounty the hold has paid (BountyWatch)
 
 	// Reports: rewards earned in the field (missives, dungeon clears) that wait to be claimed at a counter.

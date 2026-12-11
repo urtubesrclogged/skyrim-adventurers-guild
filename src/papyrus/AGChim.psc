@@ -13,6 +13,9 @@ knowing it.}
 Bool Function DispatchExternalCommand(String asNpcName, String asCommand, String asParameter) Global
 	Actor npc = AIAgentFunctions.getAgentByName(asNpcName)
 	String result = AG_Native.ChimAction(npc, asCommand)   ; "" when the command is not one of ours
+	If result == "trading"   ; a random adventurer's trade (ExtCmdAGChim_AdvTrade): their wares open
+		npc.ShowBarterMenu()
+	EndIf
 	If result == ""
 		Return False
 	EndIf

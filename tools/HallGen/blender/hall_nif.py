@@ -26,7 +26,10 @@ MAP = {"stone": ("sstonewall", OWN + "AGH2XStone"), "base": ("sstonebase01", OWN
        "crest3d": ("sstonewall", OWN + "agcrest"), "planks": ("swoodbeam01", OWN + "AGH2XPlanks"), "crest": ("sstonewall", "textures" + BS + "adventurersguild" + BS + "hall" + BS + "aghallcrest"), "moss": ("smoss01", OWN + "AGH2XMoss"), "mosswall": ("smoss01", OWN + "AGH2XMossWall"), "wearcrack": ("smoss01", OWN + "AGH2XWearCrack"), "wearstain": ("smoss01", OWN + "AGH2XWearStain"), "spill": ("smoss01", OWN + "AGH2XSpill"), "break": ("sstonewall", OWN + "AGH2XStoneBreak"), "tile": ("sdragontile01", OWN + "AGH2XTile"), "dirt": ("sdirt01", OWN + "AGH2XDirt"),
        "roof": ("sroofslate01", OWN + "AGH2XTile") if ROOF == "tile" else ("sroofslate01", "OWN"),
        # the interior's (interior_gen.py): its iron work and the candle stand-ins until the real fittings (phase 7)
-       "iron": ("strims01", OWN + "AGH2XMetal"), "candle": ("strims01", OWN + "AGH2XTrim"), "cork": ("swoodbeam01", OWN + "AGH2XWood"), "paper": ("strims01", OWN + "AGH2XTrim")}
+       "iron": ("strims01", OWN + "AGH2XMetal"), "candle": ("strims01", OWN + "AGH2XTrim"), "cork": ("swoodbeam01", OWN + "AGH2XWood"), "paper": ("strims01", OWN + "AGH2XTrim"),
+       # (2026-12-04) the outside's Nordic touches: vanilla's carved finials and crossed tips, the end gables' plait band, the tower's iron spire
+       "carving": ("swoodbeam01", OWN + "AGH2XCarving"), "wrbeam": ("swoodbeam01", OWN + "AGH2XWRBeam"), "wrtrim": ("swoodbeam01", OWN + "AGH2XWRTrim"), "neck": ("swoodbeam01", OWN + "AGH2XNeck"),
+       "spire": ("strims01", OWN + "AGH2XMetal")}
 if ROOF == "tile": MAP["roof"] = ("sdragontile01", OWN + "AGH2XTile")
 # the hall's two paintings of itself (2026-10-27, textures/make_paintings.py): plain lit canvases, the stone's shader
 MAP.update({"painting1": ("sstonewall", OWN + "AGH2Painting1"), "painting2": ("sstonewall", OWN + "AGH2Painting2")})
@@ -147,6 +150,7 @@ for name_, sh in D["shapes"].items():
     # vanilla's colours come in raw as float layers, so these must go out raw the same way
     cl = bm.loops.layers.float_color.new("VERTEX_COLOR") if "c" in sh else None   # the baked age (shade, grime, damp): vanilla's way
     al = bm.loops.layers.float_color.new("VERTEX_ALPHA") if "a" in sh else None   # the moss decal's fade (PyNifly: alpha = its grey)
+    nl = [bm.loops.layers.float.new(n_) for n_ in ("ag_nx", "ag_ny", "ag_nz")] if "n" in sh else None   # (2026-12-04) given normals: set as custom normals below
     vs = [bm.verts.new(v) for v in sh["v"]]
     # each face as a fan from its first corner, as the collision is built (guildhall_gen's dump): bmesh's triangulation
     # filled concave faces across their hollows (an arch's spandrels, a quarter circle's
@@ -157,10 +161,13 @@ for name_, sh in D["shapes"].items():
         n = mathutils.Vector((0, 0, 0))
         for k in range(len(P)): n += P[k - 1].cross(P[k])
         return all((P[k] - P[0]).cross(P[k + 1] - P[0]).dot(n) > -1e-6 for k in range(1, len(P) - 1))
-    def add(idx, uvs, cols, alps):
+    def add(idx, uvs, cols, alps, nrms=None):
         try: face = bm.faces.new([vs[i] for i in idx])
         except ValueError: return
         for l, uv in zip(face.loops, uvs): l[uvl].uv = uv
+        if nrms is not None:
+            for l, n_ in zip(face.loops, nrms):
+                for k_ in range(3): l[nl[k_]] = n_[k_]
         if cols is not None:
             for l, c in zip(face.loops, cols): l[cl] = c
         if alps is not None:
@@ -213,17 +220,18 @@ for name_, sh in D["shapes"].items():
             sh["f"][fi] = [f[k] for k in order]; sh["uv"][fi] = [sh["uv"][fi][k] for k in order]
             if cl: sh["c"][fi] = [sh["c"][fi][k] for k in order]
             if al: sh["a"][fi] = [sh["a"][fi][k] for k in order]
+            if nl: sh["n"][fi] = [sh["n"][fi][k] for k in order]
             UNTWISTED += 1
     if UNTWISTED: print("UNTWISTED", name_, UNTWISTED, "twisted quads")
     for fi, (f, uvs) in enumerate(zip(sh["f"], sh["uv"])):
-        cols = sh["c"][fi] if cl else None; alps = sh["a"][fi] if al else None
+        cols = sh["c"][fi] if cl else None; alps = sh["a"][fi] if al else None; nrms = sh["n"][fi] if nl else None
         pick = lambda seq, t: seq and [seq[t[0]], seq[t[1]], seq[t[2]]]
         tris = None
         if len(f) > 3:                                                    # (a bent face, which no plane holds: its fan, as
             tris = ear_clip(f) if (flat(f) and not fan_ok(f)) else [(0, k, k + 1) for k in range(1, len(f) - 1)]   # collision)
         if tris:
-            for t in tris: add([f[t[0]], f[t[1]], f[t[2]]], pick(uvs, t), pick(cols, t), pick(alps, t))
-        else: add(f, uvs, cols, alps)
+            for t in tris: add([f[t[0]], f[t[1]], f[t[2]]], pick(uvs, t), pick(cols, t), pick(alps, t), pick(nrms, t))
+        else: add(f, uvs, cols, alps, nrms)
     if key in ("crest3d", "pipe"):
         # The export gives every face its own corners, so a shape comes out faceted. The crest's normal map was baked
         # against its smooth normals (crest_game.py) and the pipe is round: weld them and shade smooth; the pipe's boxes
@@ -250,6 +258,12 @@ for name_, sh in D["shapes"].items():
         print("TRIANGULATION OFF", name_, "faces", round(want_), "triangles", round(got_)); BAD_TRI.append(name_)
     name = "AGHall2_" + name_.replace("@", "_")
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    if nl:   # the given normals (the vanilla pieces' own, the spire's smooth ones) as custom normals, which PyNifly writes
+        ax_ = [me.attributes[n_].data for n_ in ("ag_nx", "ag_ny", "ag_nz")]
+        cn_ = [(ax_[0][i].value, ax_[1][i].value, ax_[2][i].value) for i in range(len(me.loops))]
+        for p in me.polygons: p.use_smooth = True
+        me.normals_split_custom_set(cn_)
+        for n_ in ("ag_nx", "ag_ny", "ag_nz"): me.attributes.remove(me.attributes[n_])
     if "VERTEX_COLOR" in me.color_attributes: me.color_attributes.active_color = me.color_attributes["VERTEX_COLOR"]
     me.materials.append(mat)
     o = bpy.data.objects.new(name, me); rootobj.users_collection[0].objects.link(o)

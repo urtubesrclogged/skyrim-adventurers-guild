@@ -47,7 +47,8 @@ CLAYCOL = {"stone": (0.55, 0.55, 0.56), "dressed": (0.42, 0.42, 0.43), "base": (
            "win3": (0.2, 0.22, 0.25), "door": (0.3, 0.24, 0.18), "steps": (0.5, 0.5, 0.5), "floor": (0.5, 0.5, 0.5),
            "grass": (0.3, 0.38, 0.22), "cloth": (0.5, 0.1, 0.08), "metal": (0.3, 0.3, 0.3), "dirt": (0.32, 0.26, 0.2),
            "planks": (0.3, 0.27, 0.22), "crest": (0.7, 0.6, 0.35), "moss": (0.3, 0.4, 0.2), "mosswall": (0.3, 0.4, 0.2), "wearcrack": (0.1, 0.1, 0.1), "wearstain": (0.12, 0.12, 0.1), "spill": (0.16, 0.1, 0.05), "break": (0.6, 0.62, 0.62),
-           "pipe": (0.3, 0.3, 0.3), "crest3d": (0.7, 0.6, 0.35), "wood2": (0.3, 0.22, 0.16), "planks2": (0.33, 0.27, 0.2)}
+           "pipe": (0.3, 0.3, 0.3), "crest3d": (0.7, 0.6, 0.35), "wood2": (0.3, 0.22, 0.16), "planks2": (0.33, 0.27, 0.2),
+           "carving": (0.25, 0.2, 0.16), "wrbeam": (0.25, 0.2, 0.16), "wrtrim": (0.25, 0.2, 0.16), "neck": (0.25, 0.2, 0.16), "spire": (0.2, 0.2, 0.2)}
 FILES = {"stone": "sstonewall02", "base": "sstonebase01", "trim": "strims01", "stucco": "sstuccowall", "wood": "swoodbeam01",
          "roof": "sroofslate01", "tile": "sdragontile01", "win1": "swindow01", "planks": "swoodplanks01", "crest": "../../adventurersguild/hall/AGHallCrest", "moss": "smoss01", "mosswall": "smoss02walls", "win3": "swindow03", "door": "sdoor02",
          "steps": "ssteps01", "floor": "sstonefloor01", "grass": "sgrass01", "metal": "smetaldet01", "dirt": "sdirt01",
@@ -214,6 +215,135 @@ def poly(key, pts, uvs=None, scale=S, swap=False):
         uvs = [((p.dot(t)) / scale, (p.dot(bt)) / scale) for p in pts]
         if swap: uvs = [(v, u) for u, v in uvs]
     GEO.setdefault(("roof" if key == "roof" else PART, key), []).append((pts, uvs))
+
+# (2026-12-04) the outside's Nordic touches. Vanilla's own carved pieces (the Hearthfire hub roof's gable-end finial, Whiterun's
+# crossed bargeboard tips) come in with their baked shade (vertex colours) and their normals, which their makers bent by hand:
+# smoothed again they land 10-44 degrees off (measured), so they go to the NIF as they are; the iron spire's round parts bring
+# smooth ones. NORM: (part, key) -> per face (colours or None, normals), alongside GEO's faces: a key in it has them for every face
+NORM = {}
+def poly_vn(key, pts, uvs, nrms, cols=None):
+    assert FRAME is None and key != "roof"
+    keep = [i for i in range(len(pts)) if (Vector(pts[i]) - Vector(pts[i - 1])).length > 1e-6]   # (as poly drops a corner given twice)
+    pts, uvs, nrms = [pts[i] for i in keep], [uvs[i] for i in keep], [nrms[i] for i in keep]
+    if cols is not None: cols = [cols[i] for i in keep]
+    k_ = (PART, key); n0 = len(GEO.get(k_, []))
+    poly(key, pts, uvs)
+    if len(GEO.get(k_, [])) > n0: NORM.setdefault(k_, []).append((cols, [tuple(Vector(n_).normalized()) for n_ in nrms]))
+KNOT = ("wrtrim", 1 - 440 / 512, 1 - 285 / 512)   # Whiterun's bold plait band (rows 285-440 of its trim sheet): on every gable's
+                                                   # bargeboards, the ridge caps and the timber storeys' sill and wall plates
+FINIALS = []      # the wing roofs' outer gables: (the end wall's x, the ridge's y, the ridge cap's top, which end)
+NORDIC = os.environ.get("AG_NORDIC", "1") != "0"
+HEAD_K, HEAD_T = 22 / 30, 48   # vanilla's crossed necks are 30 wide (ours 22) and its heads start 48 up the neck from the crossing
+
+VAN_TEX = {"wrdragoncarvings01": "carving", "wrwoodbeam01": "wrbeam", "wrtrims01": "wrtrim"}
+def van_parts(rel, keep, texs):
+    """vanilla's mesh meshes/rel: its loose parts (joined by edges) on the textures texs that keep(lo, hi) accepts, in the NIF's
+    frame, each {"lo", "hi", "mean" (of its corners), "faces": [(key, corners, uvs, colours, normals)]}"""
+    addon_utils.enable("io_scene_nifly", default_set=True, persistent=True)
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.pynifly(filepath=os.path.join(root, "meshes", *rel.split("/")))
+    new = [o for o in bpy.data.objects if o not in before]; parts = []
+    for o in new:
+        if o.type != 'MESH' or "bhk" in o.name or "MultiBound" in o.name or not o.active_material: continue
+        tex = os.path.splitext(os.path.basename(o.active_material.get("BSShaderTextureSet_Diffuse", "").replace(chr(92), "/")))[0].lower()
+        if tex not in texs: continue
+        me = o.data; M = o.matrix_world; Rn = M.to_3x3().inverted().transposed()
+        uvd = me.uv_layers.active.data; ca = me.color_attributes.get("VERTEX_COLOR"); cn = me.corner_normals
+        up_ = list(range(len(me.vertices)))
+        def find(i):
+            while up_[i] != i: up_[i] = up_[up_[i]]; i = up_[i]
+            return i
+        for e in me.edges:
+            a_, b_ = find(e.vertices[0]), find(e.vertices[1])
+            if a_ != b_: up_[a_] = b_
+        groups = {}
+        for p in me.polygons: groups.setdefault(find(p.vertices[0]), []).append(p)
+        def col(p, j):
+            if ca is None: return (1.0, 1.0, 1.0, 1.0)
+            return tuple(ca.data[p.vertices[j]].color) if ca.domain == 'POINT' else tuple(ca.data[p.loop_indices[j]].color)
+        for ps in groups.values():
+            co = [M @ me.vertices[v].co for v in sorted({v for p in ps for v in p.vertices})]
+            lo = Vector([min(c[k] for c in co) for k in range(3)]); hi = Vector([max(c[k] for c in co) for k in range(3)])
+            if not keep(lo, hi): continue
+            parts.append({"lo": lo, "hi": hi, "mean": sum(co, Vector()) / len(co),
+                          "faces": [(VAN_TEX[tex], [M @ me.vertices[v].co for v in p.vertices], [tuple(uvd[li].uv) for li in p.loop_indices],
+                                     [col(p, j) for j in range(len(p.vertices))], [(Rn @ Vector(cn[li].vector)).normalized() for li in p.loop_indices])
+                                    for p in ps]})
+    for o in new: bpy.data.objects.remove(o, do_unlink=True)
+    print("VANILLA", rel, len(parts), "parts", sum(len(p_["faces"]) for p_ in parts), "faces")
+    return parts
+def van_put(faces, T):
+    N3 = T.to_3x3().inverted().transposed()                    # (normals by the inverse transpose: the tips are scaled unevenly)
+    for key_, pts, uvs, cols, nrms in faces: poly_vn(key_, [T @ p for p in pts], uvs, [(N3 @ n).normalized() for n in nrms], cols)
+def clip_face(pts, attrs, f):
+    """the part of a polygon where f(corner) >= 0; attrs: a tuple of floats per corner, carried along the cut"""
+    out_p, out_a = [], []
+    for i in range(len(pts)):
+        a, b = pts[i], pts[(i + 1) % len(pts)]; fa, fb = f(a), f(b); aa, ab = attrs[i], attrs[(i + 1) % len(pts)]
+        if fa >= 0: out_p.append(a); out_a.append(aa)
+        if (fa >= 0) != (fb >= 0):
+            r = fa / (fa - fb)
+            out_p.append(a + (b - a) * r); out_a.append(tuple(x + (y - x) * r for x, y in zip(aa, ab)))
+    return out_p, out_a
+
+_WR, _HEADS = [], {}
+def wr_head(sv):
+    """Whiterun's carved head (wrhousewind01's crossed tip) on the board that rises towards sv (+1: +x, the back one of the two;
+    -1: -x, the front one), cut off its neck HEAD_T up from the crossing: each face as (key, corners in (t along the neck, s across
+    it to its lower edge, o out from the board's back), per corner (u, v, colour, normal in (t, s, o)))"""
+    if sv in _HEADS: return _HEADS[sv]
+    if not _WR: _WR.extend(van_parts("architecture/whiterun/wrbuildings/wrhousewind01.nif",
+                                     lambda lo, hi: lo.z >= 377 and hi.y < -200 and lo.y > -290 and lo.x > -250 and hi.x < -80,
+                                     ("wrdragoncarvings01", "wrwoodbeam01")))
+    A = Vector((-160, 0, 387)); P = math.atan2(418, 234)   # the necks' centre lines cross at A, at vanilla's board pitch
+    Dv = Vector((sv * math.cos(P), 0, math.sin(P))); Nv = Vector((sv * math.sin(P), 0, -math.cos(P))); Ov = Vector((0, -1, 0))
+    yB = -222.5 if sv > 0 else -237.6                      # the board's back (its front is 17 before it: -239.5, -254.6)
+    out = []
+    for p_ in _WR:
+        if p_["hi"].z - p_["lo"].z < 0.5 or (p_["mean"].x - A.x) * sv <= 0: continue   # (the flat cap at the crossing: not ours)
+        for k_, pts, uvs, cols, nrms in p_["faces"]:
+            P3 = [Vector(((q - A).dot(Dv), (q - A).dot(Nv), yB - q.y)) for q in pts]
+            at = [tuple(uv) + tuple(c) + (n.dot(Dv), n.dot(Nv), n.dot(Ov)) for uv, c, n in zip(uvs, cols, nrms)]
+            P3, at = clip_face(P3, at, lambda q: q.x - HEAD_T)
+            if len(P3) >= 3: out.append((k_, P3, at))
+    _HEADS[sv] = out
+    return out
+
+def crossed_board(p0, p1, dep, nrm):
+    """a bargeboard of a gable with crossed heads: from its eave end p0 up through p1, where the two boards' centre lines cross
+    at the apex (both on the verge, its back), and on past it as the neck of its carved head: the board is the neck, 22 wide and
+    dep deep (out along nrm), and Whiterun's head (wr_head) sits on its end at HEAD_K, its depth the board's (its carving's
+    relief, the front 1, kept at vanilla's own: at the board's 0.4 it flickered). Its face: the plait (KNOT) up to the crossing,
+    in step there with the neck's own texture (AGH2XNeck, make_neck.py), which grows from that plait into Whiterun's neck carving
+    by the head, where the head's carving takes over"""
+    p0, p1, nrm = Vector(p0), Vector(p1), Vector(nrm)
+    D = (p1 - p0).normalized(); N = nrm.cross(D).normalized()
+    if N.z > 0: N = -N
+    sv = -1 if D.cross(N).dot(nrm) > 0 else 1            # vanilla's head of the same hand (its +x one: (D x N) . out = -1)
+    white = (1.0, 1.0, 1.0, 1.0); L_ = HEAD_T * HEAD_K
+    def front(q_, buv, n_):                               # (the plait's u is 0 at the crossing: band_from)
+        at = [buv(q) for q in q_]
+        lo_, la = clip_face(q_, at, lambda q: -(q - p1).dot(D))
+        if len(lo_) >= 3: poly_vn(KNOT[0], lo_, la, [n_] * len(lo_), [white] * len(lo_))
+        hi_, _ = clip_face(q_, at, lambda q: (q - p1).dot(D))
+        if len(hi_) >= 3:                                 # the neck's texture: its half for this hand, u up the neck, v up across it
+            nu = [((q - p1).dot(D) / L_, (0.5 if sv > 0 else 0.0) + 0.5 * (11 - (q - p1).dot(N)) / 22) for q in hi_]
+            poly_vn("neck", hi_, nu, [n_] * len(hi_), [white] * len(hi_))
+    H = nrm.cross(UP).normalized(); No = nrm.cross(D - H * (2 * D.dot(H))).normalized()   # the other board's across
+    keep = None if sv > 0 else [lambda q: (q - p1).dot(No) - 11, lambda q: -(q - p1).dot(No) - 11]  # (its back hides this one's)
+    beam(p0, p1 + D * L_, 22, dep, nrm, band=KNOT, band_from=p1, front=front, back_keep=keep)
+    sc = (dep - 1) / (17 - 1)
+    om = lambda o: o * sc if o <= 16 else o - 17 + dep
+    for k_, P3, at in wr_head(sv):
+        pts = [p1 + D * (q.x * HEAD_K) + N * (q.y * HEAD_K) + nrm * om(q.z) for q in P3]
+        poly_vn(k_, pts, [a[0:2] for a in at], [(D * (a[6] / HEAD_K) + N * (a[7] / HEAD_K) + nrm * (a[8] / sc)).normalized() for a in at],
+                [a[2:6] for a in at])
+
+def ridge_cap(lo, hi, axis):
+    """the timber cap along a ridge (the box lo..hi, its length along axis), the plait (KNOT) on both its sides"""
+    (x0, y0, z0), (x1, y1, z1) = lo, hi; zc = (z0 + z1) / 2
+    if axis == "x": beam((x0, y1, zc), (x1, y1, zc), z1 - z0, y1 - y0, (0, -1, 0), band=KNOT, band_back=True)
+    else: beam((x0, y0, zc), (x0, y1, zc), z1 - z0, x1 - x0, (1, 0, 0), band=KNOT, band_back=True)
 
 def quad_on(W, u0, z0, u1, z1, d, key, rect=None, swap=False, kind=None):
     """A rectangle on wall W (origin, right, out), d out from the wall face."""
@@ -602,31 +732,48 @@ def moss_ribbon(path, z, side, base_w, seed=0.0, part="site", step=24.0, period=
             q = [rows[i][r], rows[i + 1][r], rows[i + 1][r + 1], rows[i][r + 1]]
             moss_quad(part, [(v[0].x, v[0].y, z) for v in q], [v[1] for v in q])
 
-def beam(p0, p1, w, deep, nrm, key="wood", back=True):
+def beam(p0, p1, w, deep, nrm, key="wood", back=True, band=None, band_back=False, front=None, band_from=None, back_keep=None):
     """A squared timber from p0 to p1, w wide in the wall plane, deep out along nrm (unit), grain along its length; every
-    face looks out, the back too (back=False: it lies on a face that hides it)."""
+    face looks out, the back too (back=False: it lies on a face that hides it). band = (key, v0, v1): its front face carved, rows
+    v0 (its lower edge) to v1 of that texture across it, square texels along it (from band_from: there its u is 0, else at p0);
+    band_back: its back too. front(corners, the band's uv of a point, its normal): draws the front face instead (band given).
+    back_keep: its back drawn only where one of these (disjoint) is >= 0, where another board's back on the same plane hides it."""
     p0, p1, nrm = Vector(p0), Vector(p1), Vector(nrm)
     a = (p1 - p0); L = a.length
     if L < 1e-6: return
     a.normalize(); s = nrm.cross(a).normalized() * (w / 2)
     c = [p0 - s, p1 - s, p1 + s, p0 + s]
-    front = [p + nrm * deep for p in c]
     def put(pts, along):
         q = [Vector(x) for x in pts]
         uv = [((x - p0).dot(a) / S, (x - p0).dot(along) / S) for x in q]
         poly(key, q, uv)
-    put(front, s.normalized())
+    fr_ = front; front = [p + nrm * deep for p in c]
+    if band:
+        k_, v0_, v1_ = band; up_ = s.normalized()
+        if up_.z < 0: up_ = -up_
+        b0_ = Vector(band_from) if band_from is not None else p0
+        buv = lambda x: ((x - b0_).dot(a) / w * (v1_ - v0_), v0_ + ((x - p0).dot(up_) + w / 2) / w * (v1_ - v0_))
+        q_ = [Vector(x) for x in front]
+        if fr_: fr_(q_, buv, nrm)
+        else: poly_vn(k_, q_, [buv(x) for x in q_], [nrm] * 4, [(1.0, 1.0, 1.0, 1.0)] * 4)
+    else: put(front, s.normalized())
     if FIX_FACES:   # (the sides and ends faced in until 2026-10-25: every shape is one-sided in game; see FIX_FACES)
         put([c[0], c[1], front[1], front[0]], nrm); put([c[2], c[3], front[3], front[2]], nrm)
         put([c[3], c[0], front[0], front[3]], nrm); put([c[1], c[2], front[2], front[1]], nrm)
-        if back: put(c[::-1], s.normalized())
+        if back and band and band_back:
+            poly_vn(band[0], c[::-1], [buv(x) for x in c[::-1]], [-nrm] * 4, [(1.0, 1.0, 1.0, 1.0)] * 4)
+        elif back and back_keep:
+            for f_ in back_keep:
+                pc_ = clip_face([Vector(x) for x in c[::-1]], [()] * 4, f_)[0]
+                if len(pc_) >= 3: put(pc_, s.normalized())
+        elif back: put(c[::-1], s.normalized())
     else:
         put([c[1], c[0], front[0], front[1]], nrm); put([c[3], c[2], front[2], front[3]], nrm)
         put([c[0], c[3], front[3], front[0]], nrm); put([c[2], c[1], front[1], front[2]], nrm)
 
-def wall_beam(W, a, b, w=18, deep=8, d0=0, key="wood"):
+def wall_beam(W, a, b, w=18, deep=8, d0=0, key="wood", band=None):
     o, r, n = W
-    beam(o + r * a[0] + UP * a[1] + n * d0, o + r * b[0] + UP * b[1] + n * d0, w, deep, n, key=key, back=d0 > 0)
+    beam(o + r * a[0] + UP * a[1] + n * d0, o + r * b[0] + UP * b[1] + n * d0, w, deep, n, key=key, back=d0 > 0, band=band)
 
 def door_casing(W, u0, u1, z0, z1):
     """the interior's doorway casing (interior_gen's door_head) on an outside wall, round a recessed doorway (u0, u1, z0, z1):
@@ -822,8 +969,8 @@ def timber_storey(x0, y0, x1, y1, z0, z1, windows=None, braces=True, sides=("fro
         doors = [(uc - w / 2 - 1, uc + w / 2 + 1) for uc, kind, w, h, sill, _ in items if kind in ("opening", "glazed_door") and sill < 20]   # (between the posts: they stand on the sill, so no gaps at the bottom; it stops 1 inside them, its end out of their inner sides' plane)
         tall = [(uc - w / 2 - 9, uc + w / 2 + 9) for uc, kind, w, h, sill, _ in items if z0 + sill + h > z1 - 20
                 or (dz and kind != "blank" and z0 + sill + h + 16 > z1 - 20 - dz + 0.01)]   # (under an eave: a head reaching the lowered plate stops it)
-        for r0, r1 in minus([(e0, e1)], doors): wall_beam(W, (r0, z0 + 10), (r1, z0 + 10), w=20, deep=10)    # sill plate
-        for r0, r1 in minus([(e0, e1)], tall): wall_beam(W, (r0, z1 - 10 - dz), (r1, z1 - 10 - dz), w=20, deep=10)     # wall plate
+        for r0, r1 in minus([(e0, e1)], doors): wall_beam(W, (r0, z0 + 10), (r1, z0 + 10), w=20, deep=10, band=KNOT)    # sill plate
+        for r0, r1 in minus([(e0, e1)], tall): wall_beam(W, (r0, z1 - 10 - dz), (r1, z1 - 10 - dz), w=20, deep=10, band=KNOT)     # wall plate
 
         posts = {9.0, L - 9.0} | set((posts_at or {}).get(side, []))
         busy = []                                          # u ranges no brace may cross: openings, jambs, shutter leaves
@@ -879,7 +1026,7 @@ def jetty_joists(W, L, z, step=48, out=None):
 ROOF_PLAN = []    # (plan polygon (x, y), lowest z of the roof's top): what each roof covers, for roof_cover_check.py
 ROOF_FILL = os.environ.get("AG_ROOF_FILL", "1") != "0"     # 0: the roofs as before the valley fill (roof_cover_check's own test)
 
-def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="roof", gable_ends=True, notch=(), cap_to=None):
+def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="roof", gable_ends=True, notch=(), cap_to=None, heads=()):
     """A pitched roof on the rectangle, ridge along axis ('x' or 'y'), eaves at z. Returns the ridge height.
     gable_ends: True, False, or the ends to close (("front", "back") for axis y, ("left", "right") for axis x).
     notch (axis x): [(slope -1 front / +1 back, x from, x to[, valleys])] where the eave stops at the wall line, because a
@@ -887,7 +1034,9 @@ def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="ro
     that roof meets this slope; wherever one runs below this slope's lower edge (near its eave corners it does), the
     slope is carried down to it, so the two roofs meet with no sky between them.
     The ridge cap runs verge to verge over gable ends; at an end that is not one it stops at the wall line, where the ridge
-    runs into the roof beyond (past that it stood up out of that roof). cap_to (axis y): where the cap's back end stops instead."""
+    runs into the roof beyond (past that it stood up out of that roof). cap_to (axis y): where the cap's back end stops instead.
+    Every bargeboard wears the plait (KNOT). heads (axis y): the ends ("front", "back") whose two boards cross at the apex and run
+    on into carved heads (crossed_board)."""
     if axis == "y":
         half = (x1 - x0) / 2; h = half * math.tan(math.radians(pitch)); xm = (x0 + x1) / 2
         rise = over * math.tan(math.radians(pitch))
@@ -902,8 +1051,9 @@ def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="ro
             poly("wood", bot)
             poly("wood", [(xe, ya, lo_z - th), (xe, yb, lo_z - th), (xe, yb, lo_z), (xe, ya, lo_z)][::(1 if sgn < 0 else -1)])
             # bargeboards along the rakes
-            for yy, nn in ((ya, (0, -1, 0)), (yb, (0, 1, 0))):
-                beam((xe, yy, lo_z - 8), (xm, yy, z + h - 8), 22, 6 if sgn < 0 else 7, nn)
+            for yy, nn, nm in ((ya, (0, -1, 0), "front"), (yb, (0, 1, 0), "back")):
+                if nm in heads and NORDIC: crossed_board((xe, yy, lo_z - 8), (xm, yy, z + h - 8), 6 if sgn < 0 else 7, nn)
+                else: beam((xe, yy, lo_z - 8), (xm, yy, z + h - 8), 22, 6 if sgn < 0 else 7, nn, band=KNOT)
         if gable_ends:
             for yy, nrm, nm in ((y0, -1, "front"), (y1, 1, "back")):
                 if gable_ends is not True and nm not in gable_ends: continue
@@ -911,7 +1061,7 @@ def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="ro
         ca, cb = ya, (cap_to if cap_to is not None else yb)
         if gable_ends is not True and "front" not in gable_ends: ca = y0
         if gable_ends is not True and "back" not in gable_ends and cap_to is None: cb = y1
-        box("wood", (xm - 10, ca, z + h - 12), (xm + 10, cb, z + h + 10))  # ridge cap
+        ridge_cap((xm - 10, ca, z + h - 12), (xm + 10, cb, z + h + 10), "y")
         return z + h
     else:
         half = (y1 - y0) / 2; h = half * math.tan(math.radians(pitch)); ym = (y0 + y1) / 2
@@ -952,9 +1102,9 @@ def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="ro
             for (a0, a1, ea), (b0, b1, eb) in zip(segs, segs[1:]):   # where the eave stops, the end of its slab is closed
                 if ea != eb:
                     poly("wood", facing([(a1, ye, lo_z), (a1, yw, z), (a1, yw, z - th), (a1, ye, lo_z - th)], (1 if ea else -1, 0, 0)))
-            for xx, nn in ((xa, (-1, 0, 0)), (xb, (1, 0, 0))):
+            for xx, nn, nm in ((xa, (-1, 0, 0), "left"), (xb, (1, 0, 0), "right")):
                 yy, zz = low[xx]
-                beam((xx, yy, zz - 8), (xx, ym, z + h - 8), 22, 6 if sgn < 0 else 7, nn)
+                beam((xx, yy, zz - 8), (xx, ym, z + h - 8), 22, 6 if sgn < 0 else 7, nn, band=KNOT)
         if gable_ends:
             for xx, nrm in ((x0, -1), (x1, 1)):
                 if gable_ends is not True and ("left" if nrm < 0 else "right") not in gable_ends: continue
@@ -962,7 +1112,7 @@ def gable_roof(x0, y0, x1, y1, z, pitch, axis, over=36, verge=30, th=14, key="ro
         ca, cb = xa, xb                                        # the ridge cap: to the wall line at an end with no gable
         if gable_ends is not True and "left" not in gable_ends: ca = x0
         if gable_ends is not True and "right" not in gable_ends: cb = x1
-        box("wood", (ca, ym - 10, z + h - 12), (cb, ym + 10, z + h + 10))
+        ridge_cap((ca, ym - 10, z + h - 12), (cb, ym + 10, z + h + 10), "x")
         return z + h
 
 def gable_frame(W, L, z, h, pair=None, skip=None, post_from=None, collar_at=None, struts=None):
@@ -972,7 +1122,7 @@ def gable_frame(W, L, z, h, pair=None, skip=None, post_from=None, collar_at=None
     rising into the gable); post_from: where the king post starts; collar_at / struts ((u_foot, u_top) pairs): by hand."""
     o, r, n = W; mid = L / 2
     te = 20 * mid / h + 0.5                                    # the tie's ends: where the roof over the gable reaches its top
-    for a_, b_ in ([(te, skip[0]), (skip[1], L - te)] if skip else [(te, L - te)]): wall_beam(W, (a_, z + 10), (b_, z + 10), w=20, deep=10)
+    for a_, b_ in ([(te, skip[0]), (skip[1], L - te)] if skip else [(te, L - te)]): wall_beam(W, (a_, z + 10), (b_, z + 10), w=20, deep=10, band=KNOT)
     rake = lambda zz: mid * (1 - (zz - z) / h)                 # half-width of the gable at height zz
     if not pair:
         zc = collar_at or z + h * 0.45
@@ -1014,11 +1164,11 @@ def abut_valleys(x0, x1, y_front, out, z, pitch, main, over=32):
     ze = z - over * tp
     return [((xe, y_at(ze), ze), (xm, y_at(zr), zr)) for xe in (x0 - over, x1 + over)]
 
-def abut_gable_roof(x0, x1, y_front, out, z, pitch, main, over=32, verge=36, th=14, key="roof"):
+def abut_gable_roof(x0, x1, y_front, out, z, pitch, main, over=32, verge=36, th=14, key="roof", head=False):
     """A gable roof (ridge along y, gable end at y_front facing out: -1 = -y, +1 = +y) whose back runs into a main roof
     slope: each plane stops on its valley with that slope, so nothing pokes through the main roof behind and there is
     no back gable. main = (y_wall, z_wall, pitch): the main slope's height at its wall line, rising away from the
-    gable's front. Returns the ridge height."""
+    gable's front. head: its two boards cross at the apex and run on into carved heads (crossed_board). Returns the ridge height."""
     xm = (x0 + x1) / 2
     yf = y_front + out * verge
     (E0, R0), (E1, R1) = abut_valleys(x0, x1, y_front, out, z, pitch, main, over)
@@ -1027,11 +1177,12 @@ def abut_gable_roof(x0, x1, y_front, out, z, pitch, main, over=32, verge=36, th=
         top = facing([(E[0], yf, ze), (xm, yf, zr), R, E], (s_, 0, 1))
         poly(key, top); coll_quad(top)
         poly("wood", facing([(q[0], q[1], q[2] - th) for q in top], (-s_, 0, -1)))
-        beam((E[0], yf, ze - 8), (xm, yf, zr - 8), 22, 6 if s_ < 0 else 7, (0, out, 0))
+        if head and NORDIC: crossed_board((E[0], yf, ze - 8), (xm, yf, zr - 8), 6 if s_ < 0 else 7, (0, out, 0))
+        else: beam((E[0], yf, ze - 8), (xm, yf, zr - 8), 22, 6 if s_ < 0 else 7, (0, out, 0), band=KNOT)
     tri = facing([(x0, y_front, z), (x1, y_front, z), (xm, y_front, zr)], (0, out, 0))
     poly("stucco", tri); coll_tri(*tri)
     ya, yb = sorted((yf, R0[1]))
-    box("wood", (xm - 10, ya, zr - 12), (xm + 10, yb, zr + 10))     # ridge cap
+    ridge_cap((xm - 10, ya, zr - 12), (xm + 10, yb, zr + 10), "y")
     ROOF_PLAN.append(([(E0[0], ya), (E1[0], ya), (E1[0], yb), (E0[0], yb)], ze))   # its whole rectangle: behind the valleys, the main roof
     return zr
 
@@ -1040,7 +1191,7 @@ def gable_timbers(W, L, z, h, window=None):
     o, r, n = W
     mid = L / 2
     te = 20 * mid / h + 0.5                                    # the tie's ends: where the roof over the gable reaches its top
-    wall_beam(W, (te, z + 10), (L - te, z + 10), w=20, deep=10)
+    wall_beam(W, (te, z + 10), (L - te, z + 10), w=20, deep=10, band=KNOT)
     wall_beam(W, (mid, z + 16), (mid, z + h - 20), w=18, deep=8)
     zc = z + h * 0.45; half = mid * (1 - 0.45)
     wall_beam(W, (mid - half + 10, zc), (mid + half - 10, zc), w=16, deep=10)
@@ -1052,15 +1203,62 @@ def gable_timbers(W, L, z, h, window=None):
         if glazed(f"{WHERE[0]} {kind} u{round(mid)}"): glaze(W, mid, z + sill, w, hh, kind, 2.0, "out")
         else: quad_on(W, mid - w / 2, z + sill, mid + w / 2, z + sill + hh, 2.0, key, rect, kind=kind)
 
-def pyramid(x0, y0, x1, y1, z, h, key="roof", over=30):
+def lathe(key, ax, ay, prof, sides, rot=0.0, smooth=False, uvr=(0.04, 0.06, 0.36)):
+    """a solid of revolution about (ax, ay): prof = [(z, r)] foot to top (r 0: a point). On the iron region uvr (guildhall_gen's
+    IRON: smetaldet01's dark-iron half) round it along u, up it along v. smooth: its sides shade round (their normals averaged
+    round each corner); its ends stay flat"""
+    z0_ = prof[0][0]
+    P = lambda z_, r_, k: Vector((ax + r_ * math.cos(rot + 2 * math.pi * k / sides), ay + r_ * math.sin(rot + 2 * math.pi * k / sides), z_))
+    T = lambda z_, k: (uvr[0] + k / sides * uvr[2] * 0.6, uvr[1] + (z_ - z0_) / 300 * uvr[2])
+    faces = []                                                  # (corners, uvs, (ring, index) of each corner or None: an end)
+    for j, ((za, ra), (zb, rb)) in enumerate(zip(prof, prof[1:])):
+        for k in range(sides):
+            if ra <= 0 and rb <= 0: continue
+            if ra <= 0: c = [(za, 0, k + 0.5, j, 0), (zb, rb, k + 1, j + 1, k + 1), (zb, rb, k, j + 1, k)]
+            elif rb <= 0: c = [(za, ra, k, j, k), (za, ra, k + 1, j, k + 1), (zb, 0, k + 0.5, j + 1, 0)]
+            else: c = [(za, ra, k, j, k), (za, ra, k + 1, j, k + 1), (zb, rb, k + 1, j + 1, k + 1), (zb, rb, k, j + 1, k)]
+            faces.append(([P(z_, r_, kk) for z_, r_, kk, _, _ in c], [T(z_, kk) for z_, r_, kk, _, _ in c], [(jj, ki % sides) for _, _, _, jj, ki in c]))
+    for (z_, r_), rev in ((prof[0], True), (prof[-1], False)):  # the ends: flat
+        if r_ > 0:
+            ring = [P(z_, r_, k) for k in range(sides)]
+            faces.append((ring[::-1] if rev else ring, [(uvr[0] + (q.x - ax + r_) / 300 * uvr[2], uvr[1] + (q.y - ay + r_) / 300 * uvr[2]) for q in (ring[::-1] if rev else ring)], None))
+    fn = []
+    for pts, _, _ in faces:
+        n = Vector((0, 0, 0))
+        for i in range(len(pts)): n += pts[i - 1].cross(pts[i])
+        fn.append(n.normalized())
+    acc = {}
+    for (pts, _, ids), n in zip(faces, fn):
+        if ids:
+            for id_ in ids: acc[id_] = acc.get(id_, Vector((0, 0, 0))) + n
+    for (pts, uvs, ids), n in zip(faces, fn):
+        poly_vn(key, pts, uvs, [acc[id_].normalized() for id_ in ids] if (smooth and ids) else [n] * len(pts))
+
+def iron_spire(ax, ay, top, rise, hx, hy):
+    """(2026-12-04) the tower's own iron finial, in place of the old spike: an octagonal collar over the
+    pyramid's point, its foot deep enough that its corners stay inside the roof all round (the pyramid's half-widths hx, hy at
+    rise below its point), a shaft, two rings and a ball, and a four-sided spear point; all in dark iron"""
+    d_ = 14 * math.cos(math.pi / 8) * rise / min(hx, hy) + 2
+    lathe("spire", ax, ay, [(top - d_, 14), (top + 3, 14), (top + 6, 11)], 8, rot=math.pi / 8)
+    lathe("spire", ax, ay, [(top + 4, 4.5), (top + 110, 4.5)], 8, rot=math.pi / 8)
+    lathe("spire", ax, ay, [(top + 18, 8), (top + 24, 8)], 12, smooth=True)
+    lathe("spire", ax, ay, [(top + 52 - 13 * math.cos(math.pi * k / 10), 13 * math.sin(math.pi * k / 10)) for k in range(11)], 16, smooth=True)
+    lathe("spire", ax, ay, [(top + 74, 7.5), (top + 79, 7.5)], 12, smooth=True)
+    lathe("spire", ax, ay, [(top + 106, 4.5), (top + 114, 10), (top + 122, 10), (top + 180, 0)], 4, rot=math.pi / 4)
+    print("SPIRE at", round(ax), round(ay), round(top), "collar from", round(top - d_, 1))
+
+def pyramid(x0, y0, x1, y1, z, h, key="roof", over=30, spire=False):
     xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
     c = [(x0 - over, y0 - over, z - 14), (x1 + over, y0 - over, z - 14), (x1 + over, y1 + over, z - 14), (x0 - over, y1 + over, z - 14)]
     ROOF_PLAN.append(([q[:2] for q in c], z - 14))
     ap = (xm, ym, z + h)
     for i in range(4): poly(key, [c[i], c[(i + 1) % 4], ap]); coll_tri(c[i], c[(i + 1) % 4], ap)
     poly("wood", c[::-1])
-    box("metal", (xm - 4, ym - 4, z + h - 10), (xm + 4, ym + 4, z + h + 140))  # finial
-    box("metal", (xm - 12, ym - 12, z + h + 40), (xm + 12, ym + 12, z + h + 56))
+    if spire:
+        iron_spire(xm, ym, z + h, h + 14, (x1 - x0) / 2 + over, (y1 - y0) / 2 + over)
+    else:
+        box("metal", (xm - 4, ym - 4, z + h - 10), (xm + 4, ym + 4, z + h + 140))  # finial
+        box("metal", (xm - 12, ym - 12, z + h + 40), (xm + 12, ym + 12, z + h + 56))
 
 CHIMNEYS = []        # (x, y, flue top): soot for the age pass, smoke for the kitchen's
 def chimney(x, y, z0, z1):
@@ -1232,7 +1430,7 @@ chord = lambda z: math.sqrt(max(0.0, RR * RR - (z - RZ) ** 2))   # the roundel's
 timber_storey(PX0 - J, PY0 - J, PX1 + J, PY1, T1, T2,
               {"front": [(PU, "blank", 2 * (chord(T2 - 10) - 9), 2 * RR, 20), (PU - PAX, "leaded", 90, 0, 40), (PU + PAX, "leaded", 90, 0, 40)],
                "back": [(PU + dx, "leaded", 90, 0, 40) for dx in BACK_DX]}, name="pavilion second", eaves={"left": 54, "right": 54})
-ridge = gable_roof(PX0 - J, PY0 - J, PX1 + J, PY1, T2, 54, "y", over=40, verge=40)
+ridge = gable_roof(PX0 - J, PY0 - J, PX1 + J, PY1, T2, 54, "y", over=40, verge=40, heads=("front", "back"))
 gw = walls_of(PX0 - J, PY0 - J, PX1 + J, PY1)["front"][0]; gh_ = ridge - T2
 rake_z = lambda u: T2 + gh_ * (1 - abs(u - PU) / PU)
 def roundel(W, uc, zc, rr, rf, d_face=8, d_rim=14, n=48):
@@ -1407,7 +1605,8 @@ for sgn in (-1, 1):
     notch = [(-1, ta - 1, tb + 31, abut_valleys(**cross)) if sgn > 0 else (-1, ta - 31, tb + 1, abut_valleys(**cross))]
     if sgn > 0: notch.append((1, PORCH[0], PORCH[1], abut_valleys(**PORCH_ROOF)))
     rx0, rx1 = sorted((xin, sgn * (1440 + J)))
-    gable_roof(rx0, wy_t, rx1, WY1, T1, 48, "x", over=32, verge=30, gable_ends=(outer,), notch=notch)   # its eave stays above the window heads
+    wr_ = gable_roof(rx0, wy_t, rx1, WY1, T1, 48, "x", over=32, verge=30, gable_ends=(outer,), notch=notch)   # its eave stays above the window heads
+    FINIALS.append((sgn * (1440 + J), (wy_t + WY1) / 2, wr_ + 10, sgn))
     # the cross gable: arched window below, a shuttered casement above, two small casements in the gable, all on its axis
     stone_storey(sa, gy0 + J, sb, WY0 + 200, G, S1, {"front": [(GX - sa, "arched", 120, 0, 90)]}, name=nm + " cross gable ground",
                  plinth_y1=WY0 - 12)                           # behind that, the wing's plinth (their tops would share a plane)
@@ -1415,7 +1614,7 @@ for sgn in (-1, 1):
                   sides=("front", "right") if sgn < 0 else ("front", "left"), name=nm + " cross gable upper",
                   eaves={"left": 54, "right": 54})   # (its roof's eaves on both sides; its outer side wall is the wing's end)
     jetty_joists(walls_of(sa, gy0 + J, sb, WY1)["front"][0], sb - sa, S1 + 18)
-    gr = abut_gable_roof(**cross, verge=36)
+    gr = abut_gable_roof(**cross, verge=36, head=True)
     gable_frame(walls_of(ga, gy0, gb, WY1)["front"][0], gb - ga, T1, gr - T1, pair=("small", 60, 40))
     # dormers on the front slope, over the two casements
     for x_ in WING_WIN: dormer(sgn * x_, wy_t, T1, 48)
@@ -1452,7 +1651,17 @@ timber_storey(TX0, TY0, TX1, TY1, T2, TT,
               {"front": [(look[0], "leaded", 80, 0, 258)], "back": [(look[0], "leaded", 80, 0, 258)],
                "left": look_left, "right": [(look[1], "leaded", 80, 0, 258)]},
               braces=False, name="tower lookout")
-pyramid(TX0, TY0, TX1, TY1, TT, 520)
+pyramid(TX0, TY0, TX1, TY1, TT, 520, spire=True)
+
+# (2026-12-04) the outside's Nordic touches: the Hearthfire hub roof's whole gable-end assembly (its carving, post and spine
+# boards) at 0.65 on the wing roofs' two outer gables, the post's back flat on the end wall under the ridge (the crossed heads
+# are the gables' own boards: crossed_board). In Whiterun's own carving, beam and trims, graded as our near-black timber
+# (make_materials.py: AGH2XCarving, AGH2XWRBeam, AGH2XWRTrim)
+if os.environ.get("AG_NORDIC", "1") != "0":
+    nordic_fin = [f for p_ in van_parts("_byoh/architecture/byohhouse/byohbyohwrhubroof01.nif", lambda lo, hi: hi.y <= -700, VAN_TEX) for f in p_["faces"]]
+    for xw, ym_, zt, sg in FINIALS:                            # (vanilla's gable face at y -768 faces -y, its ridge top at 961)
+        van_put(nordic_fin, Matrix.Translation((xw, ym_, zt)) @ Matrix.Rotation(math.radians(90 * sg), 4, 'Z') @ Matrix.Scale(0.65, 4) @ Matrix.Translation((0, 768, -961)))
+    print("NORDIC finials", [tuple(round(v_) for v_ in f_[:3]) for f_ in FINIALS])
 
 # Terrace and front steps: the hillside answer of the Korean reference (a stone podium with a stair up the middle)
 BRAZIERS = [(-300, -420), (300, -420)]
@@ -1945,7 +2154,7 @@ if SITE:
             box("wood", (px - 9, ry, ze - 14), (px + 9, ry + PD - 10, ze + 4))          # side plate, post to wall
         box("wood", (px0, ry + PD - 10, ze - 14), (px1, ry + PD + 10, ze + 4))           # tie beam
         box("planks", (px0 + 1, ry + 1, ze - 2), (px1 - 1, ry + PD - 10, ze + 2))       # the boarded ceiling
-        rg = abut_gable_roof(**PORCH_ROOF, verge=20)
+        rg = abut_gable_roof(**PORCH_ROOF, verge=20, head=True)
         gable_frame(walls_of(px0, ry, px1, pyf)["back"][0], PW + 24, ze + 4, rg - ze - 4)
         # (2026-11-19: the dragon door, as the front, a real load door: plans/DOORS.md) its outside half, paired with the lobby's;
         # one coming out lands 70 before it on the patio, facing away from it
@@ -3491,6 +3700,11 @@ def age_pass():
           % (sum(len(v) for v in newg.values()), ngon, time.time() - t0, sum(lumv) / len(lumv), min(lumv)),
           "| visible walls: mean %.3f, darkest tenth below %.2f" % (sum(SEEN_WALL) / max(1, len(SEEN_WALL)), sorted(SEEN_WALL)[len(SEEN_WALL) // 10] if SEEN_WALL else 0))
 age_pass()
+for k_, fl_ in NORM.items():                                    # (the vanilla pieces' own shade: with their faces, as the age's)
+    assert len(fl_) == len(GEO[k_]), f"{k_}: {len(fl_)} faces with normals, {len(GEO[k_])} drawn"
+    has_ = [c_ is not None for c_, _ in fl_]
+    assert all(has_) or not any(has_), f"{k_}: colours on some faces only"
+    if all(has_): COLS[k_] = [c_ for c_, _ in fl_]
 
 # ---------------------------------------------------------------- export: the parts as JSON in the layout frame (front +x)
 INTERIOR = False
@@ -3523,6 +3737,7 @@ if os.environ.get("AG_EXPORT"):
                     F.append(list(range(len(V), len(V) + len(pts)))); V += [L(p) for p in pts]; U.append([(u - du, v - dv) for u, v in uvs])
                 shapes[sub] = {"v": V, "f": F, "uv": U}
                 if (pt, key) in COLS: shapes[sub]["c"] = [[[round(x, 3) for x in c] for c in COLS[(pt, key)][i_]] for i_ in idx]
+                if (pt, key) in NORM: shapes[sub]["n"] = [[[round(x, 4) for x in L(n_)] for n_ in NORM[(pt, key)][i_][1]] for i_ in idx]
                 if (pt, key) in MOSS_A: shapes[sub]["a"] = [[round(x, 3) for x in MOSS_A[(pt, key)][i_]] for i_ in idx]
         assert len(COLL.get(part, [])) == len(COLL_KEY.get(part, [])), f"{part}: {len(COLL.get(part, []))} collision triangles, {len(COLL_KEY.get(part, []))} keys"
         return {"shapes": shapes, "coll": [[L(p) for p in t] for t in COLL.get(part, [])],

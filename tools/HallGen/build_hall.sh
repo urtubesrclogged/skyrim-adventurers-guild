@@ -26,6 +26,9 @@ fail() { echo "BUILD FAILED: $1"; exit 1; }
 # make_hall_textures.py's upscaled copies, the paintings, the chains, the Guild Board and the leader board): laid as they are
 [ -d "$PRIV/prebuilt" ] || fail "no $PRIV/prebuilt"
 cp -r "$PRIV/prebuilt/." "$HALL_BUILD/"
+# (2026-12-04) and a prebuilt hall texture the data root lacks (a new one, such as the Nordic touches' carving): there too, as the
+# NIF makers find every texture they name in it. Its own older copies of the rest stay as they are
+cp -n "$PRIV/prebuilt/textures/AdventurersGuild/Hall2/"*.dds "$TD/"
 
 # ---- the builder, the banner's cloth and the glass (the meshes name them)
 (cd "$HG" && dotnet build -c Release -v q > "$L/dotnet.log" 2>&1) || { grep -E " error " "$L/dotnet.log" | sort -u | head -5; fail "the plugin builder does not compile"; }
@@ -37,6 +40,13 @@ cp "$W/materials/built/"AGH2Wainscot*.dds "$TD/"
 # the basement's dressed stone (textures/make_dressed.py, the blocks a step darker): made every build, from the blocks it ships with
 python "$HG/textures/make_dressed.py" "$TX" "$W/materials/built" > "$L/dressed.log" 2>&1 || fail "the dressed stone's texture"
 cp "$W/materials/built/"AGH2Dressed*.dds "$TD/"
+# (2026-11-29) the window glass made again whenever its maker or the window cells it paints changed (a stamp of both): it was
+# made once into the work folder, so a change to make_seedy_glass.py reached no build
+GS_="$(cat "$HG/textures/make_seedy_glass.py" "$B/window_parts.py" | md5sum | cut -c1-32)"
+if [ "$(cat "$W/materials/glass/.made_by" 2>/dev/null)" != "$GS_" ]; then
+  python "$HG/textures/make_seedy_glass.py" "$W/materials/glass" > "$L/seedy_glass.log" 2>&1 || fail "the window glass"
+  echo "$GS_" > "$W/materials/glass/.made_by"
+fi
 cp "$W/materials/glass/"* "$TD/"; cp "$W/materials/glass/"* "$TX/"
 
 # ---- export
@@ -143,7 +153,13 @@ timeout 910 dotnet run -c Release --no-build -- build "$HALL_BUILD" blender/vari
 timeout 600 dotnet run -c Release --no-build -- refdiff "$W/ledger/$ESP" "$HALL_BUILD/$ESP" --all > "$L/refdiff.log" 2>&1; rd_=$?; tail -1 "$L/refdiff.log"
 [ $rd_ -eq 3 ] && { grep -E "^(RENUMBERED|KIND)" "$L/refdiff.log" | head -5; fail "IDs: pieces the last deployed hall had are renumbered (log: refdiff.log)"; }
 [ $rd_ -eq 0 ] || fail "refdiff (log: refdiff.log)"
-rm -rf "$HALL_BUILD/Sound"; bash npcs/merge_npcs.sh "$HALL_BUILD" > "$L/merge.log" 2>&1 || { tail -5 "$L/merge.log"; fail "NPC merge"; }
+# the voices only: the merge brings them back; Sound's other folders came from prebuilt/ above (the tavern chatter's FX)
+rm -rf "$HALL_BUILD/Sound/Voice"; bash npcs/merge_npcs.sh "$HALL_BUILD" > "$L/merge.log" 2>&1 || { tail -5 "$L/merge.log"; fail "NPC merge"; }
+# (2026-12-02) the adventurers' gate on the merged plugin and the voice files that ship with it (every line's take in every voice
+# that can say it, the IDs the DLL reads, the idles' pacing, the recruits' dismissal answers...). It was only ever run by hand, so
+# a build could ship a missing take or an idle pool with no chance on it
+python "$PRIV/npcs/check_adventurers.py" "$HALL_BUILD/$ESP" --sound "$HALL_BUILD/Sound" --seq "$HALL_BUILD/SEQ/${ESP%.esp}.seq"   --strength "$HG/npcs/build/rescue_strength.json" > "$L/adventurers.log" 2>&1 || { grep -E "checked|FAIL" "$L/adventurers.log" | head -8; fail "the adventurers' gate (log: adventurers.log)"; }
+tail -1 "$L/adventurers.log" | grep -q "0 failure" || grep -E "checked;" "$L/adventurers.log"
 timeout 600 dotnet run -c Release --no-build -- verify "$HALL_BUILD/$ESP" > "$L/verify.log" 2>&1 || { tail -5 "$L/verify.log"; fail "verify"; }
 python wrld_check.py "$HALL_BUILD/$ESP" > "$L/wrld_check.log" 2>&1 || { cat "$L/wrld_check.log"; fail "a worldspace record carries an offset table (log: wrld_check.log)"; }
 stamp plugin

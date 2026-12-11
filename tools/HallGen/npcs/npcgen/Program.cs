@@ -57,7 +57,15 @@ FormKey Key(uint id)
     // ... and Nessa's, 0x9A80-0x9BFF (spike 0x2280-0x23FF, 2026-11-18): her talk's own trunk, her quest and her lines after it
     // ... and Guild Secrets, 0x9C00-0x9DFF (spike 0x2400-0x25FF, 2026-11-20): the Hero quest, its global and Willem's lines
     // ... and the visiting adventurers, 0x9E00-0x9E7F (spike 0x2600-0x267F, 2026-11-20): their factions, steps and base
-    if (merge && (at < 0x8000 || at > 0x9E7F)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9E7F of the hall's plugin");
+    // ... and the adventurers expansion, 0xA000-0xAFFF (spike 0x2800-0x37FF, the hall session's grant, 2026-11-30)
+    // ... and Brynja's customers, 0x9E80-0x9EBF (spike 0x2680-0x26BF): her lines to seated visitors, and Cassius's bar,
+    // 0x9EC0-0x9EFF (spike 0x26C0-0x26FF): his to visitors on its stools (the hall's own build keeps out of 0x8000-0xAFFF:
+    // Hall2.cs Npc(), RefDiff.cs Npc())
+    // ... and the clerks' counter greetings, 0x9F00-0x9F3F (spike 0x2700-0x273F): their lines to visitors at the counter
+    // ... and the tavern chatter, 0x9F40-0x9F4F (spike 0x2740-0x274F, 2026-12-06): its sound records and the staff's working packages
+    // ... and the adventurers' interactions' switches, 0x9F50-0x9F5F (spike 0x2750-0x275F, 2026-12-10): the MCM's globals
+    // ... and the hall's stamps, 0x9F60-0x9F7F (spike 0x2760-0x277F, 2026-12-10): the clerks' stamp for a hold with no one left
+    if (merge && (at < 0x8000 || (at > 0x9F7F && at < 0xA000) || at > 0xAFFF)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9F7F and 0xA000-0xAFFF of the hall's plugin");
     if (merge && hallIds.Contains(at)) throw new Exception($"ID 0x{at:X} is already used by the hall's plugin");
     return new(mod.ModKey, at);
 }
@@ -70,6 +78,15 @@ FormKey KeyIn(uint from)
 {
     var at = idCursor.TryGetValue(from, out var c) ? c : from;
     if (at >= from + 0x40) throw new Exception($"the talk block 0x{from:X} is full");
+    idCursor[from] = at + 1;
+    return Key(at);
+}
+// a longer run of fixed IDs with a running cursor of its own (a_size IDs from a_from), for a set of records larger than a
+// talk block: each new record is appended after the last, so no earlier one moves
+FormKey KeyRun(uint from, uint size)
+{
+    var at = idCursor.TryGetValue(from, out var c) ? c : from;
+    if (at >= from + size) throw new Exception($"the run 0x{from:X} is full ({size} IDs)");
     idCursor[from] = at + 1;
     return Key(at);
 }
@@ -99,7 +116,10 @@ if (Environment.GetEnvironmentVariable("NPCGEN_PROBE_PACKAGES") is { Length: > 0
     foreach (var ed in probe.Split(','))
     {
         var pk = Ed<IPackageGetter>(ed);
-        Console.WriteLine($"{ed}: template {pk.PackageTemplate.FormKey}");
+        Console.WriteLine($"{ed}: template {pk.PackageTemplate.FormKey}, speed {pk.PreferredSpeed}, flags {pk.Flags}");
+        // the template's own names for its inputs, by the same index
+        if (pk.PackageTemplate.TryResolve(cache) is { } tmpl)
+            Console.WriteLine($"  ({tmpl.EditorID}: {string.Join(", ", tmpl.Data.OrderBy(x => x.Key).Select(x => $"{x.Key} {x.Value.Name}"))})");
         foreach (var (k, v) in pk.Data.OrderBy(x => x.Key))
             Console.WriteLine($"  {k,3}: {v switch { IPackageDataBoolGetter b => b.Data.ToString(), IPackageDataTargetGetter t => $"target {t.Target?.GetType().Name} {(t.Target as IPackageTargetSpecificReferenceGetter)?.Reference.FormKey}", IPackageDataFloatGetter f => f.Data.ToString(), IPackageDataLocationGetter l => $"location r{(l.Location as ILocationTargetRadiusGetter)?.Radius} {((l.Location as ILocationTargetRadiusGetter)?.Target)?.GetType().Name} {(((l.Location as ILocationTargetRadiusGetter)?.Target) as ILocationTargetGetter)?.Link.FormKey}{(((l.Location as ILocationTargetRadiusGetter)?.Target) as ILocationFallbackGetter)?.Type}", _ => v.GetType().Name }}");
     }
@@ -506,6 +526,18 @@ var guildFaction = HallFaction("AGHall2GuildFaction") ?? throw new Exception("th
 var gmFaction = HallFaction("AGHall2GuildMasterFaction");
 if (gmFaction is null) Console.WriteLine("WARNING AGHall2GuildMasterFaction: not in the hall plugin yet; Willem is not given his quarters' faction");
 void Join(Npc n, FormKey f, int rank = 0) => n.Factions.Add(new RankPlacement { Faction = f.ToLink<IFactionGetter>(), Rank = (sbyte)rank });
+// A creature copied from vanilla keeps creature factions only. Dawnguard's armored trolls also carry DLC1HunterFaction,
+// which is allied to itself and which the player joins with the Dawnguard: such a player was the troll's friend, and it
+// never fought. Any other faction on a copy stops the build, so a new base is looked at before it ships.
+void CreatureFactionsOnly(Npc n)
+{
+    var hunter = Ed<IFactionGetter>("DLC1HunterFaction").FormKey;
+    n.Factions.RemoveAll(f => f.Faction.FormKey == hunter);
+    var allowed = new[] { "CreatureFaction", "TrollFaction", "HagravenFaction", "MammothFaction", "DwarvenAutomatonFaction", "DragonFaction" }
+        .Select(e => Ed<IFactionGetter>(e).FormKey).ToHashSet();
+    var other = n.Factions.Where(f => !allowed.Contains(f.Faction.FormKey)).Select(f => f.Faction.FormKey.ToString()).ToList();
+    if (other.Count > 0) throw new Exception($"{n.EditorID}: a creature copy keeps a faction outside the creature list: {string.Join(", ", other)}");
+}
 foreach (var n in hallFolk)
 {
     Join(n, guildFaction.FormKey);
@@ -577,8 +609,8 @@ Hall("AGHallResidentScout").CombatStyle.SetTo(Ed<ICombatStyleGetter>("csTGStanda
         caralion.ActorEffect.Add(Ed<ISpellGetter>(sp).ToLink<ISpellRecordGetter>());
 }
 // The tavern: Cassius and Brynja sell food and drink as servers, as Saadia does at the Bannered Mare (JobMerchantFaction -1,
-// JobInnServer 0 and the inn's services faction, a vendor faction with a merchant chest and the innkeeper's list). Not
-// JobInnkeeperFaction: AG's generic innkeeper line ("You won't find one out here") would fire inside the Guild's own hall.
+// JobInnServer 0 and the inn's services faction, a vendor faction with a merchant chest and the innkeeper's list). Cassius
+// is also an innkeeper (JobInnkeeperFaction, below with his bar).
 var merchantChest = (Container)Ed<IContainerGetter>("MerchantWhiterunBannerdMareChest").Duplicate(NewKey());
 merchantChest.EditorID = "AGHallMerchantChest";
 mod.Containers.Add(merchantChest);
@@ -595,9 +627,9 @@ var services = new Faction(NewKey(), SkyrimRelease.SkyrimSE)
     Flags = Faction.FactionFlag.Vendor | Faction.FactionFlag.CanBeOwner | Faction.FactionFlag.HiddenFromPC,
     MerchantContainer = merchantChestRef.ToNullableLink(),
     VendorBuySellList = Ed<IFormListGetter>("VendorItemsInnkeeper").ToNullableLink(),
-    // open from her shift's start (breakfast from 6) until she goes to bed at 21: she stays in the
-    // tavern through her supper and evening, and a closed shop there read as broken. Cassius has his own, below
-    VendorValues = new VendorValues { StartHour = 6, EndHour = 21 },
+    // open through her shift on the tavern floor, 10 to midnight (schedules.json); her meals and free time are off the floor,
+    // in the common room. Cassius has his own, below
+    VendorValues = new VendorValues { StartHour = 10, EndHour = 24 },
     // the shop is the whole hall, as the Bannered Mare's services are: every vanilla vendor faction names a location, and
     // without one the engine never counts its vendor as offering services (no "What have you got for sale?")
     VendorLocation = new LocationTargetRadius { Target = new LocationCell { Link = new FormLink<ICellGetter>(cellCtx.Record.FormKey) } },
@@ -967,7 +999,12 @@ mod.Factions.Add(barShop);
 var cassius = Hall("AGHallBarkeeper");
 cassius.Factions.RemoveAll(f => f.Faction.FormKey == services.FormKey);
 Join(cassius, barShop.FormKey);
-Console.WriteLine("shops: Brynja (AGHallServicesFaction, 6-21), Cassius (AGHallBarFaction, at the bar, with supplies)");
+// Cassius is the tavern's innkeeper (JobInnkeeperFaction), so mods that find innkeepers by it find him. Vanilla gives an
+// innkeeper's food and room through JobMerchantFaction (-1 here) and JobRentRoomFaction (not given), so he keeps his own
+// shop and rents nothing. AG_NoGenericInnkeeperFaction (core 0xCDE) keeps AG's "no Guild counter here" line off him.
+Join(cassius, Ed<IFactionGetter>("JobInnkeeperFaction").FormKey);
+Join(cassius, new FormKey(agEsp, 0xCDE));
+Console.WriteLine("shops: Brynja (AGHallServicesFaction, 10-24), Cassius (AGHallBarFaction, at the bar, with supplies)");
 
 // The routines' packages come and go as the schedule changes, so they have a block of their own (from 0x900 in the spike,
 // 0x8100 merged): a schedule edit never moves another record's ID.
@@ -1142,6 +1179,13 @@ foreach (var n in sched.GetProperty("npcs").EnumerateObject())
                 if (pk.Data.TryGetValue(k, out var dv) && dv is PackageDataBool db) db.Data = false;
                 else throw new Exception($"{n.Name}: a '{kind}' block has no Sandbox input {k} to deny '{a}'");
             }
+        // energy (any Sandbox block): how often the NPC moves on to another spot or activity (vanilla 0-100; Saadia's work
+        // Sandbox, the work blocks' source, has 50, WITavern's server Sandbox 100)
+        if (b.TryGetProperty("energy", out var en))
+        {
+            if (pk.Data.TryGetValue(29, out var ev) && ev is PackageDataFloat ef) ef.Data = en.GetSingle();
+            else throw new Exception($"{n.Name}: a '{kind}' block has no Sandbox input 29 to set its energy");
+        }
         npc.Packages.Add(pk.ToLink<IPackageGetter>());
     }
     // all day, when no block applies: leisure at their default spot (schedule "any time": hour -1, no duration)
@@ -1214,6 +1258,7 @@ Condition NoCard()
     return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d };
 }
 var topicLines = new List<(string Key, string Clerk, uint Id, string Text, string Topic)>();
+var boxLines = new List<(string Key, string Clerk, uint Id, string Text, string Topic, int Response, string? CopyOf)>();   // the free Guild Box promotion line's two parts
 var clerkTopics = clerkDlg.GetProperty("topics");
 Condition[] At(Npc who)
 {
@@ -1289,6 +1334,33 @@ void FeeTopics(string stem, string role, FormKey fee, Condition[] state)
         var a = Say(ask, c, role + "Ask", false, state.Concat(OnShift(c)));
         a.LinkTo.Add(new FormLink<IDialogTopicGetter>(pay.FormKey));
         a.LinkTo.Add(new FormLink<IDialogTopicGetter>(later.FormKey));
+        // A promotion to D, C or B (the player E, D or C before it) unlocks a Guild Box tier whose first box is free
+        // (Guild.cpp g_freeBoxes): the pay line then says so after her usual words, as a second response of the same
+        // goodbye INFO, so the DLL's promote role (any goodbye in PromotePay) acts on it as on the plain one. Ahead of
+        // the plain line so it is picked first; its own IDs (0x1FE0 here, 0x97E0 merged), so no recorded line moves. The
+        // first response reuses her recorded promote take (copyOf).
+        if (role == "promote" && clerkTopics.GetProperty(c).TryGetProperty("promoteBox", out var boxText))
+        {
+            var i = (uint)clerkNames.IndexOf(c);
+            InIds(0x1FE0u + i, 0x1FE1u + i, "the free Guild Box promotion line", () =>
+            {
+                var first = clerkTopics.GetProperty(c).GetProperty("promote").GetString()!;
+                var info = new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE)
+                {
+                    EditorID = $"AGHallInfo_{c}_promoteBox",
+                    Flags = new DialogResponseFlags { Flags = DialogResponses.Flag.Goodbye },
+                };
+                info.Responses.Add(new DialogResponse { Text = first, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+                info.Responses.Add(new DialogResponse { Text = boxText.GetString()!, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 2 });
+                info.Conditions.AddRange(At(Hall(c)));
+                info.Conditions.AddRange(state.Append(Gold(fee, true)).Append(GlobalIs(gRank, CompareOperator.LessThanOrEqualTo, 2)));
+                if (pay.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(pay.Responses[^1].FormKey);
+                pay.Responses.Add(info);
+                boxLines.Add(($"{c}:promoteBox#1", c, info.FormKey.ID, first, pay.EditorID!, 1, $"{c}:promote"));
+                boxLines.Add(($"{c}:promoteBox#2", c, info.FormKey.ID, boxText.GetString()!, pay.EditorID!, 2, null));
+                return info;
+            });
+        }
         Say(pay, c, role, true, state.Append(Gold(fee, true)));
         Say(pay, c, role + "Nofee", false, state.Append(Gold(fee, false)));
         Say(later, c, role + "Later", false, state);
@@ -1332,11 +1404,19 @@ FeeTopics("Promote", "promote", gPromoFee, new[] { (Condition)GlobalIs(gRegister
             Say(t, c, $"cardHandIn:{name}", false, new Condition[] { GlobalIs(gRegistered, CompareOperator.EqualTo, 1),
                 GlobalIs(gCardsCarried, CompareOperator.GreaterThanOrEqualTo, 1), GlobalIs(gCardCase, CompareOperator.EqualTo, n) }.Concat(OnShift(c)));
     }
+    // a dead adventurer who led a party (AG_CardCaseGlobal 5, MemberCards.cpp): each clerk's own line, after the hall folk's
+    // in their block
+    foreach (var c in clerkNames)
+        if (clerkTopics.GetProperty(c).TryGetProperty("cardHandIn:leader", out _))
+            Say(t, c, "cardHandIn:leader", false, new Condition[] { GlobalIs(gRegistered, CompareOperator.EqualTo, 1),
+                GlobalIs(gCardsCarried, CompareOperator.GreaterThanOrEqualTo, 1), GlobalIs(gCardCase, CompareOperator.EqualTo, 5) }.Concat(OnShift(c)), KeyIn(0x1ED0u));
 }
-CheckTakes(topicLines.Select(l => (l.Key, l.Id)));
-File.WriteAllText(Path.Combine(npcsDir, "build", "clerk_topic_lines.json"), JsonSerializer.Serialize(topicLines.Select(l => new { key = l.Key, npc = l.Clerk,
-    voice = cache.Resolve<IVoiceTypeGetter>(Hall(l.Clerk).Voice.FormKey).EditorID, info = $"{l.Id:X8}", quest = clerkQuest.EditorID, topic = l.Topic, text = l.Text }),
-    new JsonSerializerOptions { WriteIndented = true }));
+CheckTakes(topicLines.Select(l => (l.Key, l.Id)).Concat(boxLines.Select(l => (l.Key, l.Id))));
+File.WriteAllText(Path.Combine(npcsDir, "build", "clerk_topic_lines.json"), JsonSerializer.Serialize(topicLines.Select(l => (object)new { key = l.Key, npc = l.Clerk,
+    voice = cache.Resolve<IVoiceTypeGetter>(Hall(l.Clerk).Voice.FormKey).EditorID, info = $"{l.Id:X8}", quest = clerkQuest.EditorID, topic = l.Topic, text = l.Text })
+    .Concat(boxLines.Select(l => (object)new { key = l.Key, npc = l.Clerk, voice = cache.Resolve<IVoiceTypeGetter>(Hall(l.Clerk).Voice.FormKey).EditorID,
+        info = $"{l.Id:X8}", response = l.Response, quest = clerkQuest.EditorID, topic = l.Topic, text = l.Text, copyOf = l.CopyOf })),
+    new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
 Console.WriteLine($"clerk topics: {topicLines.Count} lines in Register, Promote, Replace and CardHandIn; faction {clerkFaction.EditorID} on {clerkNames.Count} clerks");
 
 // The clerks' greetings become their Hello: said when the player clicks on her
@@ -2783,6 +2863,7 @@ if (File.Exists(cqPath) && Environment.GetEnvironmentVariable("AG_CARALION_BUILD
     var vohd = (Npc)Ed<INpcGetter>(cq.GetProperty("vohd").GetProperty("base").GetString()!).Duplicate(NewKey());
     vohd.EditorID = "AGHallVohd"; vohd.Name = cq.GetProperty("vohd").GetProperty("name").GetString();
     vohd.Configuration.Flags |= NpcConfiguration.Flag.Unique;
+    CreatureFactionsOnly(vohd);
     mod.Npcs.Add(vohd);
     // the sellswords: vanilla's Goldenglow mercenary, its name kept ("Mercenary"); in Caralion's party
     var merc = (Npc)Ed<INpcGetter>(cq.GetProperty("sellsword").GetProperty("base").GetString()!).Duplicate(NewKey());
@@ -2806,7 +2887,8 @@ if (File.Exists(cqPath) && Environment.GetEnvironmentVariable("AG_CARALION_BUILD
         Keywords = new() { Ed<IKeywordGetter>("VendorItemAnimalPart").ToLinkGetter() },   // the creature-part icon, as the trophies (2026-11-07)
     };
     mod.MiscItems.Add(head);
-    // where the quest's actors are made, disabled, before they are moved into the world: out of sight under the hall's floor
+    // where the quest's items (the head, the trophies) are made, disabled, out of sight under the hall's floor, before they go
+    // into a creature's inventory
     var anchor = new PlacedObject(NewKey(), SkyrimRelease.SkyrimSE)
     {
         EditorID = "AGHallQuestAnchorMarker", Base = new FormLinkNullable<IPlaceableObjectGetter>(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x3B)),   // XMarker
@@ -2825,12 +2907,30 @@ if (File.Exists(cqPath) && Environment.GetEnvironmentVariable("AG_CARALION_BUILD
     var aWillem = Ref(1, "Willem", QuestAlias.Flag.AllowReserved);
     aWillem.ForcedReference = new FormLinkNullable<IPlacedGetter>(NamedRef("AGHallGuildMaster"));
     quest.Aliases.Add(aCaralion); quest.Aliases.Add(aWillem);
-    quest.Aliases.Add(Ref(2, "Vohd", QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved));
+    var aVohd = Ref(2, "Vohd", QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved);
+    quest.Aliases.Add(aVohd);
     quest.Aliases.Add(Ref(3, "VohdHead", QuestAlias.Flag.Optional | QuestAlias.Flag.QuestObject));
     var sellswords = cq.GetProperty("sellswords").GetInt32();
     for (var i = 0; i < sellswords; i++) quest.Aliases.Add(Ref((uint)(4 + i), $"Sellsword{i + 1}", QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved));
     var spotBase = (uint)(4 + sellswords);
     quest.Aliases.Add(Ref(spotBase, "Lair"));
+    // Vohd stays about his lair: his template's DefaultSandboxEditorLocation512 keeps him about his home, and an actor made
+    // in play has its home where it was made (vanilla's WE07 gives the giants it creates at a marker
+    // DefaultSandboxEditorLocation1024). PlaceVohd made him under the hall's floor before it made him at the lair, so a Vohd
+    // a save already has walked to the hall. A copy of that package at the lair alias, on his alias; an ID of its own
+    InIds(0x1E70u, 0x1E71u, "Vohd's stay at the lair", () =>
+    {
+        var p = (Package)Ed<IPackageGetter>("DefaultSandboxEditorLocation512").Duplicate(NewKey());
+        p.EditorID = "AGHallCaralionPkgVohdLair"; p.Conditions.Clear(); p.OwnerQuest.SetTo(quest.FormKey); p.VirtualMachineAdapter = null;
+        var place = p.Data.Values.OfType<PackageDataLocation>().Single();
+        place.Location = new LocationTargetRadius
+        {
+            Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = (int)spotBase }, Radius = place.Location.Radius,
+        };
+        aVohd.PackageData.Add(p.ToLink<IPackageGetter>());
+        mod.Packages.Add(p);
+        return p;
+    });
     var ambushSpots = cq.GetProperty("spots").GetProperty("ambush").GetArrayLength();
     for (var i = 0; i < ambushSpots; i++) quest.Aliases.Add(Ref(spotBase + 1 + (uint)i, $"Ambush{i + 1}"));
     var playerAliasId = spotBase + 1 + (uint)ambushSpots;
@@ -3437,6 +3537,7 @@ if (File.Exists(banterPath))
     var banterLines = new List<(string Key, string Npc, uint Id, string Text, string Topic, string Quest)>();
     var bQuests = new List<Quest>(); var bScenes = new List<Scene>(); var bTopics = new List<DialogTopic>(); var bNodes = new List<StoryManagerQuestNode>();
     StoryManagerBranchNode? bBranch = null;
+    var bRetired = 0;
     InIds(0x1C00u, 0x1E00u, "the banter", () =>
     {
         var bd = JsonDocument.Parse(File.ReadAllText(banterPath)).RootElement;
@@ -3472,6 +3573,9 @@ if (File.Exists(banterPath))
                 n++;
                 // an exchange is its lines, or {"lines": [...], "sitting": true}
                 var sitting = ex.ValueKind == JsonValueKind.Object && ex.TryGetProperty("sitting", out var st) && st.GetBoolean();
+                // "retired": out of play, its records and IDs kept so none after it moves: never on its pair's node, so the
+                // event never starts it, and no voice files asked for its lines
+                var retired = ex.ValueKind == JsonValueKind.Object && ex.TryGetProperty("retired", out var rt) && rt.GetBoolean();
                 var exLines = ex.ValueKind == JsonValueKind.Object ? ex.GetProperty("lines") : ex;
                 var q = new Quest(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallBanter{n}", Priority = 30, Event = new RecordType("ADIA"), NextAliasID = 4 };
                 foreach (var (id, name, data) in new[] { (0u, "Actor1", 12626), (1u, "Actor2", 12882) })   // the event's R1 and R2
@@ -3529,10 +3633,11 @@ if (File.Exists(banterPath))
                     scene.Phases.Add(new ScenePhase { Name = "", Unused = new ScenePhaseUnusedData(), Unused2 = new ScenePhaseUnusedData(), EditorWidth = 200 });
                     scene.Actions.Add(new SceneAction { Type = SceneAction.TypeEnum.Dialog, Name = "", ActorID = 2 + actor, Index = (uint)(i + 1), StartPhase = (uint)i, EndPhase = (uint)i,
                         Topic = new FormLinkNullable<IDialogTopicGetter>(t.FormKey), HeadtrackActorID = -1, LoopingMax = 10, LoopingMin = 1, Emotion = Emotion.Neutral, EmotionValue = 0 });
-                    banterLines.Add(($"{npc}:banter{n}_{i + 1}", npc, info.FormKey.ID, text, t.EditorID!, q.EditorID!));
+                    if (!retired) banterLines.Add(($"{npc}:banter{n}_{i + 1}", npc, info.FormKey.ID, text, t.EditorID!, q.EditorID!));
                 }
                 scene.LastActionIndex = (uint)spoken.Count;
                 bQuests.Add(q); bScenes.Add(scene);
+                if (retired) { bRetired++; continue; }
                 node.Quests.Add(new StoryManagerQuest { Quest = new FormLinkNullable<IQuestGetter>(q.FormKey), HoursUntilReset = 24 });
             }
             bNodes.Add(node);
@@ -3559,7 +3664,7 @@ if (File.Exists(banterPath))
         foreach (var x in bScenes) mod.Scenes.Add(x);
         foreach (var x in bTopics) mod.DialogTopics.Add(x);
     }
-    Console.WriteLine($"the banter: {bQuests.Count} exchanges between {bNodes.Count} pairs, {banterLines.Count} lines");
+    Console.WriteLine($"the banter: {bQuests.Count - bRetired} exchanges between {bNodes.Count} pairs, {banterLines.Count} lines ({bRetired} retired, out of play)");
 }
 if (next > 0x1800) throw new Exception($"Marius's talk ran to 0x{next:X}, past the NPC block's end (merged 0x8FFF)");
 
@@ -3868,6 +3973,98 @@ if (File.Exists(mwPath)) InIds(0x1F50u, 0x1F70u, "Merila's welcome", () =>
     return 0;
 });
 
+// The Jarl's request (mq102_dialogue.json): in Before the Storm's council scene (Skyrim.esm MQ102DragonsreachScene2) the
+// DLL (JarlRequest.cpp) points Balgruuf's "Irileth, send a detachment to Riverwood at once." at AGHallJarlOrderTopic, so
+// he sends word to the Guild instead. The vanilla scene and topic records stay untouched. His line plays in a voice made
+// from his own lines, filed under his voice type; AGHallFlagTIF sets AGHallJarlAskedGlobal as it begins. Willem then
+// greets the player with jarlWord once, member or not: ahead of his hellos, while asked and not yet said, and his
+// AGHallFlagTIF sets AGHallJarlWordSaidGlobal. Its own block, 0x1F70-0x1F90 (merged 0x9770-); the topic is first, at a
+// fixed ID the DLL reads (0x9770 merged). Riverwood site only: the DLL swaps the line only there, and Willem's word is
+// conditioned on the site global. Held out until its recordings are in (AG_JARL_BUILD=1 builds it without them).
+var jrPath = Path.Combine(npcsDir, "mq102_dialogue.json");
+if (File.Exists(jrPath)) InIds(0x1F70u, 0x1F90u, "the Jarl's request", () =>
+{
+    var jr = JsonDocument.Parse(File.ReadAllText(jrPath)).RootElement;
+    var skyrim = ModKey.FromFileName("Skyrim.esm");
+    const string B = "BalgruuftheGreater", W = "AGHallGuildMaster";
+    // vanilla's line it stands in for: its topic (a Scene topic of MQ102's) and its one INFO, for the topic's kind and the emotion
+    var vTopic = cache.Resolve<IDialogTopicGetter>(new FormKey(skyrim, 0x0D50BD));
+    var vInfo = vTopic.Responses.FirstOrDefault(r => r.FormKey.ID == 0x0D50C8) ?? throw new Exception("the Jarl's request: Skyrim.esm 0D50BD has no INFO 0D50C8");
+    var vResp = vInfo.Responses.First();
+    var balgruuf = cache.Resolve<INpcGetter>(new FormKey(skyrim, 0x013BBD));
+    var tOrder = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)   // first: the DLL's fixed ID
+    {
+        EditorID = "AGHallJarlOrderTopic", Priority = vTopic.Priority, Category = vTopic.Category, Subtype = vTopic.Subtype,
+        SubtypeName = vTopic.SubtypeName,
+    };
+    var q = new Quest(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallJarlRequest", Flags = Quest.Flag.StartGameEnabled, Priority = 60 };
+    tOrder.Quest = q.ToNullableLink();
+    var gAsked = new GlobalShort(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallJarlAskedGlobal", Data = 0 };
+    var gSaid = new GlobalShort(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallJarlWordSaidGlobal", Data = 0 };
+    DialogResponsesAdapter SetsOnBegin(GlobalShort g) => new()
+    {
+        Scripts = { new ScriptEntry { Name = "AGHallFlagTIF", Properties = { new ScriptObjectProperty { Name = "Flag", Object = g.ToLink<ISkyrimMajorRecordGetter>(), Flags = ScriptProperty.Flag.Edited } } } },
+        ScriptFragments = new ScriptFragments { FileName = "AGHallFlagTIF", OnBegin = new ScriptFragment { ScriptName = "AGHallFlagTIF", FragmentName = "Fragment_0" } },
+    };
+    var jrLines = new List<(string Key, string Npc, string Voice, uint Id, int Part, string Text, string Topic)>();
+    DialogResponses Lines(string slot, string npc, string voice, DialogTopic topic, Emotion emo, uint emoValue)
+    {
+        var info = new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{npc}_{slot}" };
+        var part = 0;
+        foreach (var text in jr.GetProperty(slot).EnumerateArray().Select(x => x.GetString()!))
+        {
+            if (text.Length > 150) throw new Exception($"the Jarl's request: {slot} part {part + 1} is {text.Length} characters, over vanilla's 150");
+            info.Responses.Add(new DialogResponse { Text = text, Emotion = emo, EmotionValue = emoValue, ResponseNumber = (byte)++part });
+            jrLines.Add(($"{npc}:mq102:{slot}#{part}", npc, voice, info.FormKey.ID, part, text, topic.EditorID!));
+        }
+        return info;
+    }
+    // Balgruuf's order: said only by him (the scene's speaker), with vanilla's line's emotion
+    var order = Lines("jarlOrder", B, cache.Resolve<IVoiceTypeGetter>(balgruuf.Voice.FormKey).EditorID!, tOrder, vResp.Emotion, vResp.EmotionValue);
+    { var d = new GetIsIDConditionData(); d.Object.Link.SetTo(balgruuf.FormKey); order.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }); }
+    order.VirtualMachineAdapter = SetsOnBegin(gAsked);
+    tOrder.Responses.Add(order);
+    // Willem's word: his greeting, once, ahead of his hellos in the hall's hello topic (member or not)
+    var helloTopic = mod.DialogTopics.FirstOrDefault(t => t.EditorID == clerkHelloEd);
+    var word = Lines("jarlWord", W, VoiceOf(W), helloTopic ?? tOrder, Emotion.Neutral, 50);
+    foreach (var c in At(Hall(W))) word.Conditions.Add(c.DeepCopy());
+    word.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = new IsInDialogueWithPlayerConditionData() });
+    word.Conditions.Add(GlobalIs(gAsked.FormKey, CompareOperator.EqualTo, 1));
+    word.Conditions.Add(GlobalIs(gSaid.FormKey, CompareOperator.EqualTo, 0));
+    word.Conditions.Add(AtSite(1));   // the hall next to Riverwood: a save moved to another site since keeps his word unsaid
+    word.VirtualMachineAdapter = SetsOnBegin(gSaid);
+
+    CheckTakes(jrLines.Select(l => (l.Key, l.Id)));
+    uint Real(uint id) => id >= 0x8000 ? id : idBase + id;
+    string FileOf(uint fid, int part, string quest, string topic)
+    {
+        var (qq, tp) = (quest, topic);
+        if (qq.Length + tp.Length > 25) { qq = qq[..10]; tp = tp[..Math.Min(tp.Length, 25 - qq.Length)]; }
+        return $"{qq}_{tp}_{fid:X8}_{part}.fuz".ToLowerInvariant();
+    }
+    string QuestOf(string topic) => topic == clerkHelloEd ? clerkQuest.EditorID! : q.EditorID!;
+    var missing = jrLines.Count(l => !File.Exists(Path.Combine(npcsDir, "build", "Sound", "Voice", "AdventurersGuild - Guild Hall.esp", l.Voice,
+        FileOf(Real(l.Id), l.Part, QuestOf(l.Topic), l.Topic))));
+    if (merge) File.WriteAllText(Path.Combine(npcsDir, "build", "mq102_lines.json"), JsonSerializer.Serialize(jrLines.Select(l => new { key = l.Key, npc = l.Npc,
+        voice = l.Voice, info = $"{Real(l.Id):X8}", response = l.Part, quest = QuestOf(l.Topic), topic = l.Topic, text = l.Text }), new JsonSerializerOptions { WriteIndented = true }));
+    if (helloTopic == null)
+        Console.WriteLine("WARNING the Jarl's request held out: the staff lines (Willem's hellos) are not in this build");
+    else if (missing > 0 && Environment.GetEnvironmentVariable("AG_JARL_BUILD") != "1")
+        Console.WriteLine($"WARNING the Jarl's request held out of this build: {missing} of {jrLines.Count} voice files not in build/Sound yet");
+    else
+    {
+        // ahead of Willem's first hello (his helloNew group opens his lines in the topic)
+        var at = helloTopic.Responses.ToList().FindIndex(r => (r.EditorID ?? "").StartsWith($"AGHallInfo_{W}_hello"));
+        if (at < 0) throw new Exception($"the Jarl's request: {W} has no hello in {clerkHelloEd} to go ahead of");
+        word.PreviousDialog = at > 0 ? new FormLinkNullable<IDialogResponsesGetter>(helloTopic.Responses[at - 1].FormKey) : new FormLinkNullable<IDialogResponsesGetter>();
+        helloTopic.Responses[at].PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(word.FormKey);
+        helloTopic.Responses.Insert(at, word);
+        mod.Globals.Add(gAsked); mod.Globals.Add(gSaid); mod.Quests.Add(q); mod.DialogTopics.Add(tOrder);
+        Console.WriteLine($"the Jarl's request: Balgruuf's order ({order.Responses.Count} parts) and Willem's word, once{(missing > 0 ? $" ({missing} voice files missing: AG_JARL_BUILD)" : "")}");
+    }
+    return 0;
+});
+
 // The promotion trials (trial_quests.json; plans/promotion-trial.md in the hall's notes).
 // Their own ID block, 0x2000-0x21FF here (merged 0x9800-0x99FF, the hall session's grant 2026-11-05). The first
 // records sit at fixed IDs the DLL reads (GuildHall.cpp): 0x2000 the trials' global (AG's MCM toggle, kept by the DLL),
@@ -3904,6 +4101,7 @@ if (File.Exists(trPath) && Environment.GetEnvironmentVariable("AG_TRIAL_BUILD") 
             var n = (Npc)src.Duplicate(NewKey());
             n.EditorID = $"AGHallTrialCreature{t.GetProperty("rank").GetString()}";
             n.Configuration.Flags |= NpcConfiguration.Flag.Unique;
+            CreatureFactionsOnly(n);
             // a template's stats would win over ours: the copy keeps its own (Dawnguard's copies carry the same numbers)
             if (!n.Template.IsNull) n.Configuration.TemplateFlags &= ~NpcConfiguration.TemplateFlag.Stats;
             n.Configuration.HealthOffset = (short)(n.Configuration.HealthOffset + c.GetProperty("healthAdd").GetInt32());
@@ -3930,7 +4128,7 @@ if (File.Exists(trPath) && Environment.GetEnvironmentVariable("AG_TRIAL_BUILD") 
             };
         }).ToList();
         var gIntro = new GlobalShort(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallTrialIntroGlobal", Data = 0 };
-        // where the creature is made, disabled, before it moves out: Caralion's anchor under the hall's floor, else our own
+        // where the trophy is made, disabled, before it goes into the creature's inventory: Caralion's anchor under the hall's floor, else our own
         var anchorRef = cell.Persistent.OfType<PlacedObject>().FirstOrDefault(r => r.EditorID == "AGHallQuestAnchorMarker");
         PlacedObject? ownAnchor = null;
         if (anchorRef == null)
@@ -3995,6 +4193,25 @@ if (File.Exists(trPath) && Environment.GetEnvironmentVariable("AG_TRIAL_BUILD") 
                 trAdd.Add(() => mod.Packages.Add(orbit));
                 Console.WriteLine($"trials: {orbit.EditorID} circles the spot (radius {place.Location.Radius}; " +
                     string.Join(", ", orbit.Data.Values.OfType<PackageDataFloat>().Select(f => f.Data.ToString("0"))) + ")");
+            }
+            // The others stay about their spot. With no package of its own a creature keeps about its home (vanilla's
+            // DefaultMasterPackage), and an actor made in play has its home where it was made (vanilla's WE07 gives the giants
+            // it creates at a marker DefaultSandboxEditorLocation1024). PlaceCreature made the creature under the hall's floor
+            // before it made it at the spot, so one a save already has walked to the hall. A copy of
+            // DefaultSandboxEditorLocation512 at the spot alias (5) on the creature's alias; one ID per trial below the orbit's
+            else
+            {
+                var rank = t.GetProperty("rank").GetString();
+                var stay = InIds(0x21E0u + (uint)i, 0x21E1u + (uint)i, "the trial creature's stay", () => (Package)Ed<IPackageGetter>("DefaultSandboxEditorLocation512").Duplicate(NewKey()));
+                stay.EditorID = $"AGHallTrial{rank}PkgStay"; stay.Conditions.Clear(); stay.OwnerQuest.SetTo(q.FormKey); stay.VirtualMachineAdapter = null;
+                var place = stay.Data.Values.OfType<PackageDataLocation>().Single();
+                place.Location = new LocationTargetRadius
+                {
+                    Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = 5 }, Radius = place.Location.Radius,
+                };
+                q.Aliases.First(a => a.ID == 3).PackageData.Add(stay.ToLink<IPackageGetter>());
+                trAdd.Add(() => mod.Packages.Add(stay));
+                Console.WriteLine($"trials: {stay.EditorID} keeps the creature about its spot (radius {place.Location.Radius})");
             }
             var journal = t.GetProperty("journal");
             foreach (var st in new ushort[] { 10, 15, 20, 30, 40, 50, 100 })
@@ -5235,6 +5452,2485 @@ InIds(0x2600u, 0x267Fu, "the visiting adventurers", () =>
     return 0;
 });
 
+// Lines to seated visitors, said by a member of staff on shift; the visitor doesn't answer. Vanilla's own server-and-patron
+// exchange, WITavernServerPatronSceneA (left without lines in Skyrim.esm), done with lines, and started by the DLL
+// (StaffLines.cpp) with a Script Event of the set's keyword when both are free to talk: its first ref must be the staff
+// member, on shift, and the second a visitor at the set's step (AGHallVisitorStageFaction rank: 4 the counter facing the day
+// clerk, 5 facing the evening clerk, 6 the meal, 7 the tavern; Visitors.cpp's steps), as vanilla's Server and Patron. Its
+// scene: the line, looking at them, while they look back. One quest node per speaker, its lines picked at random, each once
+// in the set's hours (the node's reset). Each set is held out until every line's voice file is in build/Sound (its
+// environment variable builds it regardless). A line may say another line's words again (copyOf): its take is copied, no
+// new recording.
+//   Brynja's customers (customers.json): on her shift (her work block), turning to face them. Block 0x2680-0x26BF (merged
+//     0x9E80-0x9EBF).
+//   Cassius's bar (bar_patrons.json): while he leans at the bar (his lean block), to a visitor on one of its stools (vanilla's
+//     WoodenBarStool, used nowhere else in the hall); he stays in his lean, head turned to them. Block 0x26C0-0x26FF (merged
+//     0x9EC0-0x9EFF).
+//   The clerks' counter greetings: Margot (her lean block) to a visitor at the counter facing her, Nessa (hers) to one facing
+//     her; each says her three plain greetings to the player (clerk_dialogue.json's business and extra), their takes reused,
+//     each once in 8 game hours. Head turned only, as at her lean. Block 0x2700-0x271F Margot's, 0x2720-0x273F Nessa's
+//     (merged 0x9F00-0x9F3F).
+var patronBranches = new List<string>();   // each set's branch follows the one before
+List<(string Name, string Text, string? CopyOf)>? PatronLines(string path) => !File.Exists(path) ? null
+    : JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("lines").EnumerateObject().Select(l => (l.Name, l.Value.GetString()!, (string?)null)).ToList();
+void BuildPatrons(List<(string Name, string Text, string? CopyOf)>? source, uint idFrom, uint idTo, string set, string server, string shiftDo, string prefix,
+    string linesFile, string env, bool face, int fromStep, int toStep, int resetHours, Action<QuestAlias> patronOnly)
+{
+    if (source == null) return;
+    InIds(idFrom, idTo, set, () =>
+    {
+        var stage = mod.Factions.First(f => f.EditorID == "AGHallVisitorStageFaction");
+        var placed = cell.Persistent.OfType<PlacedNpc>().First(r => r.EditorID == server + "Ref").FormKey;
+        Condition Present(ConditionData d, float want) { d.RunOnType = Condition.RunOnType.Reference; d.Reference.SetTo(placed); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = want, Data = d }; }
+        // under the Script Event node, answering only this set's keyword (made last, below, so no ID moves): the DLL
+        // (StaffLines.cpp) sends it with the speaker and the visitor, as vanilla's Sovngarde conversations are started
+        // (SovngardeSparringNode, MQSovngardeConv2). The Actor Dialogue event it answered before is any plugin's to take:
+        // an ambient-scene mod's quests took the speakers and the visitors first, and held them in scenes that never end.
+        var branch = new StoryManagerBranchNode(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{prefix}sBranch", MaxConcurrentQuests = 1 };
+        branch.Parent.SetTo(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x01379A));   // the Script Event node
+        // first among its siblings, as the DLCs' own nodes there (and AdventurersGuild.esp's bounty node): it answers only
+        // its keyword, so the order is no matter
+        branch.PreviousSibling.SetTo(mod.StoryManagerBranchNodes.LastOrDefault(b => patronBranches.Contains(b.EditorID ?? ""))?.FormKey ?? FormKey.Null);
+        var node = new StoryManagerQuestNode(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{prefix}s", Flags = StoryManagerQuestNode.Flag.Random };
+        node.Parent.SetTo(branch.FormKey);
+        node.Conditions.Add(Present(new GetDeadConditionData(), 0));
+        var there = new GetInCellConditionData(); there.Cell.Link.SetTo(cell.FormKey);
+        node.Conditions.Add(Present(there, 1));
+        node.Conditions.Add(Present(new GetPlayerTeammateConditionData(), 0));
+        // the shift, from the speaker's block in schedules.json; one that runs past midnight is from its start OR before its end
+        var work = sched.GetProperty("npcs").GetProperty(server).GetProperty("blocks").EnumerateArray().First(b => b.GetProperty("do").GetString() == shiftDo);
+        var (from, to) = (work.GetProperty("at").GetInt32(), work.GetProperty("at").GetInt32() + work.GetProperty("hours").GetInt32());
+        ConditionFloat Rank(CompareOperator op, int v) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(stage.FormKey); return new ConditionFloat { CompareOperator = op, ComparisonValue = v, Data = d }; }
+        var quests = new List<Quest>(); var scenes = new List<Scene>(); var topics = new List<DialogTopic>();
+        var lines = new List<(string Key, uint Id, string Text, string Topic, string Quest, string? CopyOf)>();
+        var n = 0;
+        foreach (var l in source)
+        {
+            n++;
+            var q = new Quest(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{prefix}{n}", Priority = 30, Event = new RecordType("SCPT"), NextAliasID = 2 };
+            var a0 = new QuestAlias { ID = 0, Name = "Server", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.AllowReserved, FindMatchingRefFromEvent = new FindMatchingRefFromEvent { FromEvent = new RecordType("SCPT"), EventData = (GetEventDataConditionData.EventMember)12626 } };   // R1, the event's first ref
+            var isId = new GetIsIDConditionData(); isId.Object.Link.SetTo(Hall(server).FormKey);
+            a0.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = isId });
+            if (to > 24)
+            {   // isId AND (hour >= from OR hour < end): an OR binds to the condition after it
+                a0.Conditions.Add(Hour(CompareOperator.GreaterThanOrEqualTo, from, or: true));
+                a0.Conditions.Add(Hour(CompareOperator.LessThan, to - 24));
+            }
+            else
+            {
+                a0.Conditions.Add(Hour(CompareOperator.GreaterThanOrEqualTo, from));
+                if (to < 24) a0.Conditions.Add(Hour(CompareOperator.LessThan, to));
+            }
+            var a1 = new QuestAlias { ID = 1, Name = "Patron", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.AllowReserved, FindMatchingRefFromEvent = new FindMatchingRefFromEvent { FromEvent = new RecordType("SCPT"), EventData = (GetEventDataConditionData.EventMember)12882 } };   // R2, its second
+            a1.Conditions.Add(Rank(CompareOperator.GreaterThanOrEqualTo, fromStep));
+            a1.Conditions.Add(Rank(CompareOperator.LessThanOrEqualTo, toStep));
+            patronOnly(a1);
+            q.Aliases.Add(a0); q.Aliases.Add(a1);
+            var scene = new Scene(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{prefix}{n}Scene", Flags = Scene.Flag.BeginOnQuestStart | Scene.Flag.StopQuestOnEnd | Scene.Flag.ShowAllText, Quest = q.ToNullableLink() };
+            foreach (var id in new uint[] { 0, 1 })
+                scene.Actors.Add(new SceneActor { ID = id, Flags = 0, BehaviorFlags = SceneActor.BehaviorFlag.DeathEnd | SceneActor.BehaviorFlag.CombatEnd | SceneActor.BehaviorFlag.DialoguePause });
+            var t = new DialogTopic(NewKey(), SkyrimRelease.SkyrimSE)
+            {
+                EditorID = $"{prefix}{n}Line", Priority = 50, Quest = q.ToNullableLink(),
+                Category = DialogTopic.CategoryEnum.Scene, Subtype = DialogTopic.SubtypeEnum.Scene, SubtypeName = new RecordType("SCEN"),
+            };
+            var info = new DialogResponses(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"AGHallInfo_{server}_{l.Name}", Flags = new DialogResponseFlags() };
+            info.Responses.Add(new DialogResponse { Text = l.Text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+            t.Responses.Add(info);
+            topics.Add(t);
+            scene.Phases.Add(new ScenePhase { Name = "", Unused = new ScenePhaseUnusedData(), Unused2 = new ScenePhaseUnusedData(), EditorWidth = 200 });
+            // as vanilla's: the line looking at the patron (facing them, where 'face'); the patron's action has no line, looking back
+            scene.Actions.Add(new SceneAction { Type = SceneAction.TypeEnum.Dialog, Name = "", ActorID = 0, Index = 1, StartPhase = 0, EndPhase = 0, Flags = face ? SceneAction.Flag.FaceTarget : 0,
+                Topic = new FormLinkNullable<IDialogTopicGetter>(t.FormKey), HeadtrackActorID = 1, LoopingMax = 10, LoopingMin = 1, Emotion = Emotion.Neutral, EmotionValue = 0 });
+            scene.Actions.Add(new SceneAction { Type = SceneAction.TypeEnum.Dialog, Name = "", ActorID = 1, Index = 2, StartPhase = 0, EndPhase = 0,
+                HeadtrackActorID = 0, LoopingMax = 10, LoopingMin = 1, Emotion = Emotion.Neutral, EmotionValue = 0 });
+            scene.LastActionIndex = 2;
+            quests.Add(q); scenes.Add(scene);
+            node.Quests.Add(new StoryManagerQuest { Quest = new FormLinkNullable<IQuestGetter>(q.FormKey), HoursUntilReset = resetHours });
+            lines.Add(($"{server}:{l.Name}", info.FormKey.ID, l.Text, t.EditorID!, q.EditorID!, l.CopyOf));
+        }
+        CheckTakes(lines.Select(x => (x.Key, x.Id)));
+        // the set's event keyword, after its lines (the DLL finds it by ID: the record after the last line's INFO)
+        var keyword = new Keyword(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{prefix}Event" };
+        if (keyword.FormKey.ID != lines[^1].Id + 1) throw new Exception($"{set}: the event keyword is {keyword.FormKey.ID:X}, not the record after the last line's INFO");
+        branch.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = new GetEventDataConditionData
+        {
+            Function = GetEventDataConditionData.EventFunction.GetIsID,
+            Member = GetEventDataConditionData.EventMember.Keyword,
+            Record = new FormLink<ISkyrimMajorRecordGetter>(keyword.FormKey),
+        } });
+        string FileOf(string qe, string tp, uint id)
+        {
+            if (qe.Length + tp.Length > 25) { qe = qe[..10]; tp = tp[..Math.Min(tp.Length, 25 - qe.Length)]; }
+            return $"{qe}_{tp}_{id:X8}_1.fuz".ToLowerInvariant();
+        }
+        File.WriteAllText(Path.Combine(npcsDir, "build", linesFile), JsonSerializer.Serialize(lines.Select(x => new { key = x.Key, npc = server,
+            voice = VoiceOf(server), info = $"{x.Id:X8}", quest = x.Quest, topic = x.Topic, text = x.Text, copyOf = x.CopyOf }), new JsonSerializerOptions { WriteIndented = true }));
+        var missing = lines.Count(x => !File.Exists(Path.Combine(npcsDir, "build", "Sound", "Voice", hall.ModKey.FileName, VoiceOf(server), FileOf(x.Quest, x.Topic, x.Id))));
+        if (missing > 0 && Environment.GetEnvironmentVariable(env) != "1")
+            Console.WriteLine($"WARNING {set} held out of this build: {missing} of {lines.Count} voice files not in build/Sound yet");
+        else
+        {
+            mod.StoryManagerBranchNodes.Add(branch); patronBranches.Add(branch.EditorID!);
+            mod.StoryManagerQuestNodes.Add(node);
+            mod.Keywords.Add(keyword);
+            foreach (var x in quests) mod.Quests.Add(x);
+            foreach (var x in scenes) mod.Scenes.Add(x);
+            foreach (var x in topics) mod.DialogTopics.Add(x);
+        }
+        Console.WriteLine($"{set}: {lines.Count} lines, event keyword {keyword.EditorID} {keyword.FormKey.ID:X}");
+        return 0;
+    });
+}
+// how long each of the staff's lines to visitors rests before it can be said again, in game hours: 4, as the staff's idles
+// (2026-12-06, a full tavern near silent at 24 for Brynja's and Cassius's and 8 for the clerks')
+const int kVisitorLineRest = 4;
+BuildPatrons(PatronLines(Path.Combine(npcsDir, "customers.json")), 0x2680u, 0x26C0u, "Brynja's customers", "AGHallServer", "work", "AGHallCustomer",
+    "customers_lines.json", "AG_CUSTOMERS_BUILD", true, 6, 7, kVisitorLineRest, _ => { });
+BuildPatrons(PatronLines(Path.Combine(npcsDir, "bar_patrons.json")), 0x26C0u, 0x2700u, "Cassius's bar", "AGHallBarkeeper", "lean", "AGHallBarPatron",
+    "bar_patrons_lines.json", "AG_BAR_PATRONS_BUILD", false, 6, 7, kVisitorLineRest, a =>
+    {
+        var stool = new IsCurrentFurnitureObjConditionData(); stool.Furniture.Link.SetTo(Ed<IFurnitureGetter>("WoodenBarStool").FormKey);
+        a.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = stool });
+    });
+// the clerks' greetings, in the order and names of their player greetings (business_x1, business_x2, business)
+List<(string Name, string Text, string? CopyOf)> CounterLines(string clerk)
+{
+    var c = JsonDocument.Parse(File.ReadAllText(Path.Combine(npcsDir, "clerk_dialogue.json"))).RootElement.GetProperty("clerks").GetProperty(clerk);
+    var said = c.GetProperty("extra").EnumerateArray().Select((x, k) => ($"business_x{k + 1}", x.GetString()!)).Append(("business", c.GetProperty("business").GetString()!));
+    return said.Select((x, k) => ($"counter{k + 1}", x.Item2, (string?)$"{clerk}:{x.Item1}")).ToList();
+}
+BuildPatrons(CounterLines("AGHallClerkDay"), 0x2700u, 0x2720u, "Margot's counter", "AGHallClerkDay", "lean", "AGHallCounterDay",
+    "counter_day_lines.json", "AG_COUNTER_BUILD", false, 4, 4, kVisitorLineRest, _ => { });
+BuildPatrons(CounterLines("AGHallClerkEvening"), 0x2720u, 0x2740u, "Nessa's counter", "AGHallClerkEvening", "lean", "AGHallCounterEve",
+    "counter_eve_lines.json", "AG_COUNTER_BUILD", false, 5, 5, kVisitorLineRest, _ => { });
+
+// The adventurers expansion (tools/hall-private/plans/adventurers-expansion.md): the random adventurers' temperaments,
+// lines and trading. Its own block, 0x2800-0x37FF here (0xA000-0xAFFF merged, the hall session's grant, 2026-11-30), in
+// sub-blocks of 64 (KeyIn), so a record added to one part moves no other part's IDs, and no recorded line's file name.
+// The DLL finds the first records by ID (Visitors.cpp): 0xA000 the temperament faction, 0xA001 the vendor faction (rank E's).
+var advPath = Path.Combine(npcsDir, "adventurers_dialogue.json");
+if (File.Exists(advPath)) InIds(0x2800u, 0x37FFu, "the adventurers expansion", () =>
+{
+    var adv = JsonDocument.Parse(File.ReadAllText(advPath)).RootElement;
+    var groups = adv.GetProperty("groups");
+    string Line(string g, string slot) => groups.GetProperty(g).GetProperty(slot).GetString()!;
+    var visitorFaction = mod.Factions.First(f => f.EditorID == "AGHallVisitorFaction");
+    var wanderer = new FormKey(agEsp, 0xC80);   // AG_WanderingAdventurerFaction: rank = their Guild rank (Guild.cpp)
+    // the temperament: rank 0 Friendly, 1 Coin-minded, 2 Arrogant, 3 Brute, rolled by the DLL when it makes the adventurer
+    var temper = new Faction(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTemperamentFaction", Name = "Adventurer temperament", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(temper);
+    // trading, as vanilla's roadside merchants (WEServiceMiscMerchant): a copy of their vendor faction (open 0-24, its
+    // location "near self", which a vendor faction needs to count as offering services), our own buy list and chest
+    var vendor = (Faction)Ed<IFactionGetter>("WEServiceMiscMerchant").Duplicate(KeyIn(0x2800u));
+    vendor.EditorID = "AGAdvVendorFaction"; vendor.Name = "Adventurer trading";
+    var quest = new Quest(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvDialogueQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 50 };
+    mod.Quests.Add(quest);
+    // what they sell: rank E's wares (the stock by rank: below, with D's to A's chests)
+    var stock = new Container(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvMerchantChest", Name = "Adventurer's wares", Items = new() };
+    // (a piece of loot from a job, of the wares before they went by rank: kept so no record after it moves; no chest holds it)
+    var loot = new LeveledItem(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvLootPiece", Entries = new(), Flags = LeveledItem.Flag.CalculateFromAllLevelsLessThanOrEqualPlayer };
+    foreach (var l in new[] { "LItemWeaponAny1H", "LItemWeaponAny2H", "LItemArmorLightAll", "LItemArmorHeavyAll", "LItemJewelryAll", "LItemGemsSmall" })
+        loot.Entries!.Add(new LeveledItemEntry { Data = new LeveledItemEntryData { Level = 1, Count = 1, Reference = Ed<ILeveledItemGetter>(l).ToLink<IItemGetter>() } });
+    mod.LeveledItems.Add(loot);
+    mod.Containers.Add(stock);
+    var stockRef = new PlacedObject(KeyIn(0x2800u), SkyrimRelease.SkyrimSE)
+    {
+        // out of sight under the hall's floor, as the hall's own merchant chest (AGHallMerchantChestRef)
+        EditorID = "AGAdvMerchantChestRef", Base = stock.ToNullableLink(),
+        Placement = new Placement { Position = new P3Float(0, 0, -2100), Rotation = new P3Float(0, 0, 0) },
+    };
+    cell.Persistent.Add(stockRef);
+    // what they buy: potions, creature trophies, weapons and armour, gems and jewellery
+    var buys = new FormList(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvVendorBuys" };
+    foreach (var k in new[] { "VendorItemPotion", "VendorItemAnimalPart", "VendorItemAnimalHide", "VendorItemWeapon", "VendorItemArmor", "VendorItemGem", "VendorItemJewelry" })
+        buys.Items.Add(Ed<IKeywordGetter>(k).ToLink<ISkyrimMajorRecordGetter>());
+    mod.FormLists.Add(buys);
+    vendor.MerchantContainer.SetTo(stockRef.FormKey);
+    vendor.VendorBuySellList.SetTo(buys.FormKey);
+    if (vendor.VendorValues != null) vendor.VendorValues.NotSellBuy = false;   // vanilla's list is what they do NOT trade; ours is what they do
+    mod.Factions.Add(vendor);
+
+    // More of the block (0x2C80, 0xA480 merged), in a fixed order the DLL reads by ID: the fight-minded faction (rank 0
+    // not, 1 would challenge, 2 has met the player: the one roll the challenge and "beat me first" share, Challenge.cpp),
+    // the won-over faction (rank 0 rescued, 1 beaten in a lone challenge: asked, they join free, Recruit.cpp), then the
+    // vendor factions of ranks D, C, B and A (E's is the vendor faction above), their chests and the chests' references
+    FormKey X() => KeyIn(0x2C80u);
+    var fightMinded = new Faction(X(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvFightMindedFaction", Name = "Adventurer fight-minded", Flags = Faction.FactionFlag.HiddenFromPC };
+    var wonOver = new Faction(X(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvWonOverFaction", Name = "Adventurer won over", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(fightMinded); mod.Factions.Add(wonOver);
+    var rankLetters = new[] { "D", "C", "B", "A" };
+    var vendorsUp = rankLetters.Select(r => { var f = (Faction)Ed<IFactionGetter>("WEServiceMiscMerchant").Duplicate(X()); f.EditorID = $"AGAdvVendorFaction{r}"; f.Name = "Adventurer trading"; return f; }).ToList();
+    var chestsUp = rankLetters.Select(r => new Container(X(), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvMerchantChest{r}", Name = "Adventurer's wares", Items = new() }).ToList();
+    var chestRefsUp = rankLetters.Select((r, i) => new PlacedObject(X(), SkyrimRelease.SkyrimSE)
+    {
+        // beside rank E's, out of sight under the hall's floor
+        EditorID = $"AGAdvMerchantChestRef{r}", Base = chestsUp[i].ToNullableLink(),
+        Placement = new Placement { Position = new P3Float(100 * (i + 1), 0, -2100), Rotation = new P3Float(0, 0, 0) },
+    }).ToList();
+    if (fightMinded.FormKey.ID != idBase + 0x2C80u || wonOver.FormKey.ID != idBase + 0x2C81u || vendorsUp[0].FormKey.ID != idBase + 0x2C82u || vendorsUp[^1].FormKey.ID != idBase + 0x2C85u)
+        throw new Exception("the fight-minded, won-over and vendor factions moved: the DLL reads them by ID (Challenge.cpp, Recruit.cpp, Visitors.cpp)");
+    // The wares by the adventurer's Guild rank, E to A, as vanilla's merchants of different shops: a vendor faction and
+    // chest of each rank's own (the DLL puts a trading adventurer in their rank's). The stock is vanilla's own vendor lists,
+    // each with its chance of nothing (the *75 lists 1 in 4, *50 1 in 2, *25 3 in 4), so what is on offer varies; of each,
+    // a rank holds the vanilla merchant's count x (rank + 1) / 5, rounded, at least one: A a vanilla shop's, E a fifth of
+    // it. The counts: what most of vanilla's 19 general goods merchants hold (Belethor's chest: potions 15, arrows 20, soul
+    // gems 15, weapons 7, armour 15, jewellery 2, gems 2), and the ingredients what most of its 17 apothecaries hold (15).
+    // Restocked by the engine as vanilla's merchant chests are (Respawns)
+    // Their trading gold is the chest's gold, by the same rule: vanilla's general goods merchants' 750 (VendorGoldMisc), so
+    // E 150 to A 750; and, as in every vanilla shop chest, PerkMasterTraderGold (nothing, or 1000 with the Master Trader perk)
+    const int shopGold = 750;
+    var wares = new (string List, int Shop)[] { ("LItemMiscVendorPotion50", 15), ("LItemMiscVendorArrows75", 20), ("LItemApothecaryIngredientsCommon75", 15),
+        ("LItemMiscVendorSoulGem75", 15), ("LItemMiscVendorWeapon75", 7), ("LItemMiscVendorArmor75", 15), ("LItemMiscVendorJewelry25", 2), ("LItemMiscVendorGems25", 2) };
+    void StockRank(Container c, int rank)
+    {
+        c.Flags |= Container.Flag.Respawns;
+        c.Items = new();
+        foreach (var (list, shop) in wares)
+            c.Items.Add(new ContainerEntry { Item = new ContainerItem { Item = Ed<ILeveledItemGetter>(list).ToLink<IItemGetter>(),
+                Count = Math.Max(1, (int)Math.Round(shop * (rank + 1) / 5.0, MidpointRounding.AwayFromZero)) } });
+        c.Items.Add(new ContainerEntry { Item = new ContainerItem { Item = Ed<IMiscItemGetter>("Gold001").ToLink<IItemGetter>(), Count = shopGold * (rank + 1) / 5 } });
+        c.Items.Add(new ContainerEntry { Item = new ContainerItem { Item = Ed<ILeveledItemGetter>("PerkMasterTraderGold").ToLink<IItemGetter>(), Count = 1 } });
+    }
+    StockRank(stock, 0);
+    var vendorsByRank = new List<Faction> { vendor };
+    for (var i = 0; i < rankLetters.Length; i++)
+    {
+        StockRank(chestsUp[i], i + 1);
+        mod.Containers.Add(chestsUp[i]);
+        cell.Persistent.Add(chestRefsUp[i]);
+        var f = vendorsUp[i];
+        f.MerchantContainer.SetTo(chestRefsUp[i].FormKey);
+        f.VendorBuySellList.SetTo(buys.FormKey);
+        if (f.VendorValues != null) f.VendorValues.NotSellBuy = false;
+        mod.Factions.Add(f);
+        vendorsByRank.Add(f);
+    }
+    Console.WriteLine($"adventurers' wares by rank E-A: {string.Join("; ", wares.Select(w => $"{w.List} {string.Join("/", Enumerable.Range(0, 5).Select(r => Math.Max(1, (int)Math.Round(w.Shop * (r + 1) / 5.0, MidpointRounding.AwayFromZero))))}"))}");
+    // a registered player (AG_PlayerRankGlobal 0-5); -1 is one the Guild has not registered
+    ConditionFloat Registered() => GlobalIs(gRank, CompareOperator.GreaterThanOrEqualTo, 0);
+
+    // the voice types each group is recorded in (adventurers_dialogue.json "voices"): a line tests exactly those, since a
+    // voice type with no file would say it in silence
+    var voiceList = new Dictionary<string, FormList>();
+    foreach (var g in adv.GetProperty("voices").EnumerateObject())
+    {
+        if (g.Name is "Class" or "Player" or "Voice") continue;   // (the flavour lines' lists: their own block, below)
+        var fl = new FormList(KeyIn(0x2800u), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvVoices{g.Name}" };
+        foreach (var v in g.Value.EnumerateArray()) fl.Items.Add(Ed<IVoiceTypeGetter>(v.GetString()!).ToLink<ISkyrimMajorRecordGetter>());
+        mod.FormLists.Add(fl);
+        voiceList[g.Name] = fl;
+    }
+    ConditionFloat InFaction(FormKey f) { var d = new GetInFactionConditionData(); d.Faction.Link.SetTo(f); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    ConditionFloat Temper(CompareOperator op, int r) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(temper.FormKey); return new ConditionFloat { CompareOperator = op, ComparisonValue = r, Data = d }; }
+    ConditionFloat Voices(string g) { var d = new GetIsVoiceTypeConditionData(); d.VoiceTypeOrList.Link.SetTo(voiceList[g].FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    ConditionGlobal RankVsPlayer(CompareOperator op) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(wanderer); return new ConditionGlobal { CompareOperator = op, ComparisonValue = gRank.ToLink<IGlobalGetter>(), Data = d }; }
+    // in the vendor faction of any rank (ORed)
+    Condition[] Trades() => vendorsByRank.Select((f, i) => { var c = InFaction(f.FormKey); if (i < vendorsByRank.Count - 1) c.Flags |= Condition.Flag.OR; return (Condition)c; }).ToArray();
+    // who speaks a group's lines: a random adventurer (the visitor faction, which the road's share) of that temperament in
+    // one of its recorded voices; the Khajiit set whatever the Khajiit's temperament (Friendly or Coin-minded)
+    Condition[] Who(string g) => g switch
+    {
+        "Friendly" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.EqualTo, 0), Voices(g) },
+        "Coin" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.EqualTo, 1), Voices(g) },
+        "Arrogant" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.EqualTo, 2), Voices(g) },
+        "Brute" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.EqualTo, 3), Voices(g) },
+        "FriendlyKhajiit" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.GreaterThanOrEqualTo, 0), Temper(CompareOperator.LessThanOrEqualTo, 1), Voices(g) },
+        // a party in trouble's lines: the same for every temperament, in every recorded voice but the Khajiit's
+        "Rescue" => new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.GreaterThanOrEqualTo, 0), Voices(g) },
+        _ => throw new Exception($"adventurers: no speaker rule for group {g}"),
+    };
+    var advLines = new List<(string Key, string Group, uint Id, string Text, string Topic, string Quest)>();
+    // who: a speaker rule of its own in place of the group's (Who); edSuffix: a second record of the same line in another
+    // topic (its EditorID AGAdvInfo_<group>_<slot>_<suffix>; the same take, packed under each record's own name)
+    DialogResponses Info(DialogTopic t, string g, string slot, FormKey key, IEnumerable<Condition> extra, DialogResponses.Flag flags = 0, float resetHours = 0,
+        Condition[]? who = null, string? edSuffix = null)
+    {
+        var text = Line(g, slot);
+        var info = new DialogResponses(key, SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvInfo_{g}_{slot}{(edSuffix == null ? "" : "_" + edSuffix)}", Flags = new DialogResponseFlags { Flags = flags, ResetHours = resetHours } };
+        info.Responses.Add(new DialogResponse { Text = text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        info.Conditions.AddRange(who ?? Who(g));
+        info.Conditions.AddRange(extra);
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+        advLines.Add(($"{g}:{slot}", g, info.FormKey.ID, text, t.EditorID!, mod.Quests.First(q => q.FormKey == t.Quest.FormKey).EditorID!));
+        return info;
+    }
+
+    // Greetings: on talking to them, or in passing, as the guards' world greetings: 20 in a hundred. The temperaments' own
+    // lines have no rest; the flavour lines added to them below have the idles' guard (after the idles). Each group's lines are a random set; the Arrogant ones by the
+    // adventurer's Guild rank against the player's (above / the same / below)
+    var hello = new DialogTopic(KeyIn(0x2800u), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGAdvTopicHello", Priority = 50, Quest = quest.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Misc, Subtype = DialogTopic.SubtypeEnum.Hello, SubtypeName = new RecordType("HELO"),
+    };
+    Condition[] Passing() => new Condition[]
+    {
+        new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = new IsInDialogueWithPlayerConditionData(), Flags = Condition.Flag.OR },
+        new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 20, Data = new GetRandomPercentConditionData() },
+    };
+    void Greets(string g, string[] slots)
+    {
+        for (var i = 0; i < slots.Length; i++)
+            Info(hello, g, slots[i], KeyIn(0x2840u), Passing(), DialogResponses.Flag.Random | (i == slots.Length - 1 ? DialogResponses.Flag.RandomEnd : 0));
+    }
+    Greets("Friendly", new[] { "greet1", "greet2", "greet3" });
+    Greets("FriendlyKhajiit", new[] { "greet1", "greet2", "greet3" });
+    Greets("Coin", new[] { "greet1", "greet2" });
+    Info(hello, "Arrogant", "greetAbove", KeyIn(0x2840u), Passing().Append(RankVsPlayer(CompareOperator.GreaterThan)));
+    Info(hello, "Arrogant", "greetSame", KeyIn(0x2840u), Passing().Append(RankVsPlayer(CompareOperator.EqualTo)));
+    Info(hello, "Arrogant", "greetBelow", KeyIn(0x2840u), Passing().Append(RankVsPlayer(CompareOperator.LessThan)));
+    Greets("Brute", new[] { "greet1", "greet2" });
+    // a random party's members (the DLL keeps every adventurer in a party in AGAdvInPartyFaction, Recruit.cpp) have one
+    // more greeting, "greetParty", as one more line of their group's set: first in the topic, at the odds of one line of a
+    // set one longer (a quarter for a set of three, a third for two, a half for the Arrogant's one greeting by rank).
+    // Its own block, 0x2D40 (0xA540 merged): the faction, the greetings, then the party members' refusals (below)
+    FormKey PB() => KeyIn(0x2D40u);
+    var inParty = new Faction(PB(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvInPartyFaction", Name = "Adventurer in a party", Flags = Faction.FactionFlag.HiddenFromPC };
+    if (inParty.FormKey.ID != idBase + 0x2D40u) throw new Exception("AGAdvInPartyFaction moved: the DLL reads it by ID (Recruit.cpp)");
+    mod.Factions.Add(inParty);
+    var partyGreets = new List<DialogResponses>();
+    foreach (var (g, set) in new[] { ("Friendly", 3), ("FriendlyKhajiit", 3), ("Coin", 2), ("Arrogant", 1), ("Brute", 2) })
+        partyGreets.Add(Info(hello, g, "greetParty", PB(), Passing().Concat(new Condition[]
+        {
+            InFaction(inParty.FormKey),
+            new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 100f / (set + 1), Data = new GetRandomPercentConditionData() },
+        })));
+    hello.Responses.RemoveAll(r => partyGreets.Contains(r));
+    hello.Responses.InsertRange(0, partyGreets);
+    for (var i = 0; i < hello.Responses.Count; i++)
+        hello.Responses[i].PreviousDialog = i == 0 ? new FormLinkNullable<IDialogResponsesGetter>() : new FormLinkNullable<IDialogResponsesGetter>(hello.Responses[i - 1].FormKey);
+    // a player the Guild has not registered (AG_PlayerRankGlobal -1) has greetings of their own, one per group
+    // ("greetUnregistered", in 0x28C0); until every group has its line none is built and the greetings above stay for
+    // everyone, so a non-member is never left with no greeting; once they are, the greetings above are for members only
+    var greetGroups = new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant", "Brute" };
+    var unregMissing = greetGroups.Where(g => !groups.GetProperty(g).TryGetProperty("greetUnregistered", out _)).ToList();
+    if (unregMissing.Count == 0)
+    {
+        foreach (var i in hello.Responses) i.Conditions.Add(Registered());
+        foreach (var g in greetGroups) Info(hello, g, "greetUnregistered", KeyIn(0x28C0u), Passing().Append(GlobalIs(gRank, CompareOperator.EqualTo, -1)));
+    }
+    else
+        Console.WriteLine($"WARNING greetings: no \"greetUnregistered\" line for {string.Join(", ", unregMissing)} in adventurers_dialogue.json; a player not registered is greeted as a member until they are approved");
+    mod.DialogTopics.Add(hello);
+
+    // Trading: vanilla's roadside hunters' own question (WE05OrcBranchTopic, "Have anything to trade?"), a top-level choice
+    // on any random adventurer, for a registered player. Their answer opens their wares when it ends (AGHallBarterTIF,
+    // attached as well as named, as the tavern's shop); a Brute's answer is a refusal, and a party's other members trade.
+    var tradeBranch = new DialogBranch(KeyIn(0x2800u), SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchTrade", Quest = quest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+    mod.DialogBranches.Add(tradeBranch);
+    var trade = new DialogTopic(KeyIn(0x2800u), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGAdvTopicTrade", Name = Ed<IDialogTopicGetter>("WE05OrcBranchTopic").Name?.String ?? "Have anything to trade?", Priority = 50,
+        Branch = tradeBranch.ToNullableLink(), Quest = quest.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    tradeBranch.StartingTopic.SetTo(trade.FormKey);
+    DialogResponsesAdapter Barter() => new()
+    {
+        Scripts = { new ScriptEntry { Name = "AGHallBarterTIF" } },
+        ScriptFragments = new ScriptFragments { FileName = "AGHallBarterTIF", OnEnd = new ScriptFragment { ScriptName = "AGHallBarterTIF", FragmentName = "Fragment_0" } },
+    };
+    foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
+    {
+        var info = Info(trade, g, "trade", KeyIn(0x2880u), Trades().Append(Registered()), DialogResponses.Flag.Goodbye);
+        info.VirtualMachineAdapter = Barter();
+    }
+    Info(trade, "Brute", "trade", KeyIn(0x2880u), new Condition[] { Registered() });
+    mod.DialogTopics.Add(trade);
+
+    // The challenge (plans: "Challenge or duel", "The party fight"): an Arrogant or Brute adventurer walks up to the player
+    // (a force-greet, from AGAdvChallengeQuest's Challenger alias) and challenges them; the DLL (Challenge.cpp) picks who,
+    // fills the aliases and runs the fight. Its own block, 0x2900 (0xA100 merged), in a fixed order the DLL reads by ID: the
+    // quest, the fight's Special Combat faction, the challenger's faction (rank 0 a lone challenger, 1 a party's leader), the
+    // state global (0 none, 1 the talk in the wilds, 2 the talk in the Guild Hall, 3 stepping outside, 4 the fight, 5 the
+    // end), the challenge's branch and topic, the three replies, the branch and four topics said outside a talk (win, lose,
+    // the broken brawl, the draw), the force-greet and the hold at the end. Its lines in 0x2940 (0xA140).
+    FormKey C() => KeyIn(0x2900u);
+    var (kcQuest, kcFight, kcWho, kcState) = (C(), C(), C(), C());
+    var (kcBranch, kcChallenge, kcBrawl, kcFightT, kcWalk) = (C(), C(), C(), C(), C());
+    var (kcSaid, kcWin, kcLose, kcCheat, kcDraw) = (C(), C(), C(), C(), C());
+    var (kcGreet, kcHold) = (C(), C());
+    if (kcQuest.ID != idBase + 0x2900u || kcDraw.ID != idBase + 0x290Du) throw new Exception("the challenge's records moved: the DLL reads them by ID (Challenge.cpp)");
+    // aliases: 0 the challenger (force-greet; still at the end), 1 the player, 2-10 the player's party members, 11-14 the
+    // challenger and crew; Essential but the challenger's (vanilla's brawl: a knock-down is a bleedout, the yield)
+    var cq = new Quest(kcQuest, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvChallengeQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 70, NextAliasID = 15 };
+    QuestAlias CAlias(uint id, string name, bool essential) => new() { ID = id, Name = name, Type = QuestAlias.TypeEnum.Reference,
+        Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved | (essential ? QuestAlias.Flag.Essential : 0) };
+    var aChallenger = CAlias(0, "Challenger", false);
+    cq.Aliases.Add(aChallenger);
+    cq.Aliases.Add(CAlias(1, "Player", true));
+    for (uint i = 0; i < 9; i++) cq.Aliases.Add(CAlias(2 + i, $"PartyMember{i + 1}", true));
+    for (uint i = 0; i < 4; i++) cq.Aliases.Add(CAlias(11 + i, i == 0 ? "Opponent" : $"OpponentCrew{i}", true));
+    mod.Quests.Add(cq);
+    // the fight's faction: a copy of vanilla's brawl faction (DGIntimidateFaction, Special Combat: its members fight without
+    // a combat alarm, and no one else joins in), our own so vanilla's brawl and its fixes are never touched
+    var fightFaction = (Faction)Ed<IFactionGetter>("DGIntimidateFaction").Duplicate(kcFight);
+    fightFaction.EditorID = "AGAdvFightFaction";
+    if (!fightFaction.Flags.HasFlag(Faction.FactionFlag.SpecialCombat)) throw new Exception("DGIntimidateFaction is not Special Combat: the challenge's fight would raise an alarm");
+    mod.Factions.Add(fightFaction);
+    var whoFaction = new Faction(kcWho, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvChallengerFaction", Name = "Adventurer challenger", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(whoFaction);
+    var gState = new GlobalShort(kcState, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvChallengeState", Data = 0 };
+    mod.Globals.Add(gState);
+    ConditionFloat StateIs(CompareOperator op, int v) => GlobalIs(gState.FormKey, op, v);
+    ConditionFloat Challenging(CompareOperator op = CompareOperator.GreaterThanOrEqualTo, int rank = 0) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(whoFaction.FormKey); return new ConditionFloat { CompareOperator = op, ComparisonValue = rank, Data = d }; }
+    // trading is not offered while a challenge is under way
+    foreach (var i in trade.Responses) i.Conditions.Add(StateIs(CompareOperator.EqualTo, 0));
+    // the challenge's talk: a blocking branch, as Caralion's force-greet talks (its replies linked from the challenge,
+    // never on the menu by themselves)
+    var cBranch = new DialogBranch(kcBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchChallenge", Quest = cq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.Blocking };
+    mod.DialogBranches.Add(cBranch);
+    DialogTopic CTopic(FormKey k, string ed, string? words, DialogBranch b) => new(k, SkyrimRelease.SkyrimSE)
+    {
+        EditorID = ed, Name = words, Priority = 50, Branch = b.ToNullableLink(), Quest = cq.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    var tChallenge = CTopic(kcChallenge, "AGAdvTopicChallenge", null, cBranch);
+    var tBrawl = CTopic(kcBrawl, "AGAdvTopicBrawl", Line("Choices", "AGAdvBrawl"), cBranch);
+    var tFight = CTopic(kcFightT, "AGAdvTopicFight", Line("Choices", "AGAdvFight"), cBranch);
+    var tWalk = CTopic(kcWalk, "AGAdvTopicWalk", Line("Choices", "AGAdvWalk"), cBranch);
+    cBranch.StartingTopic.SetTo(tChallenge.FormKey);
+    // what the challenger says outside a talk (Challenge.cpp, through ObjectReference.Say): a plain branch, as Caralion's
+    // shout (no topic in Skyrim.esm is without one)
+    var sBranch = new DialogBranch(kcSaid, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchSaid", Quest = cq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    mod.DialogBranches.Add(sBranch);
+    var tWin = CTopic(kcWin, "AGAdvTopicWin", null, sBranch);
+    var tLose = CTopic(kcLose, "AGAdvTopicLose", null, sBranch);
+    var tCheat = CTopic(kcCheat, "AGAdvTopicCheat", null, sBranch);
+    var tDraw = CTopic(kcDraw, "AGAdvTopicDraw", null, sBranch);
+    sBranch.StartingTopic.SetTo(tWin.FormKey);
+    // the replies' fragment (AGAdvChallengeTIF, attached as well as named): the player's choice to the DLL when the
+    // challenger's answer ends
+    DialogResponsesAdapter Reply(string fragment) => new()
+    {
+        Scripts = { new ScriptEntry { Name = "AGAdvChallengeTIF" } },
+        ScriptFragments = new ScriptFragments { FileName = "AGAdvChallengeTIF", OnEnd = new ScriptFragment { ScriptName = "AGAdvChallengeTIF", FragmentName = fragment } },
+    };
+    FormKey L() => KeyIn(0x2940u);
+    // the challenge, during the talk (state 1 or 2): an Arrogant one looks down on a player they outrank and wants a name
+    // off one who outranks them or shares their rank; a Brute just challenges. Each links the two replies: the fight
+    // (always party against party, a lone challenger a party of one) or walking away. The brawl's reply (tBrawl) is kept,
+    // linked from nothing, so no record after it moves
+    var talking = new Condition[] { Challenging(), StateIs(CompareOperator.GreaterThanOrEqualTo, 1), StateIs(CompareOperator.LessThanOrEqualTo, 2) };
+    var challenges = new[]
+    {
+        Info(tChallenge, "Arrogant", "challengeDown", L(), talking.Append(RankVsPlayer(CompareOperator.GreaterThan))),
+        Info(tChallenge, "Arrogant", "challengeName", L(), talking.Append(RankVsPlayer(CompareOperator.LessThanOrEqualTo))),
+        Info(tChallenge, "Brute", "challenge", L(), talking),
+    };
+    foreach (var c in challenges)
+    {
+        c.Conditions.Add(Registered());   // (the DLL challenges only a registered player)
+        foreach (var t in new[] { tFight, tWalk }) c.LinkTo.Add(new FormLink<IDialogTopicGetter>(t.FormKey));
+    }
+    // the replies' answers. The Arrogant takes are recorded in every Brute voice too (the Arrogant voices hold the Brute's),
+    // so where the Brute has no line of its own (accepting, the step outside) an Arrogant or Brute challenger says the
+    // Arrogant one. The brawl: offered by a lone challenger, or an Arrogant party leader (ORed: lone OR Arrogant); the real
+    // fight by a party's leader; in the Guild Hall (state 2) the answer to either is the step outside instead
+    var eitherWho = new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.GreaterThanOrEqualTo, 2), Voices("Arrogant") };
+    Condition Or(ConditionFloat c) { c.Flags |= Condition.Flag.OR; return c; }
+    Condition[] Brawls(int state) => new Condition[] { Challenging(), Or(Challenging(CompareOperator.EqualTo, 0)), Temper(CompareOperator.EqualTo, 2), StateIs(CompareOperator.EqualTo, state) };
+    Condition[] Fights(int state) => new Condition[] { Challenging(), StateIs(CompareOperator.EqualTo, state) };
+    var replies = new[]
+    {
+        (Info(tBrawl, "Arrogant", "acceptBrawl", L(), Brawls(1), DialogResponses.Flag.Goodbye, 0, eitherWho), "Fragment_Brawl"),
+        (Info(tBrawl, "Arrogant", "outside", L(), Brawls(2), DialogResponses.Flag.Goodbye, 0, eitherWho), "Fragment_Brawl"),
+        (Info(tFight, "Arrogant", "acceptFight", L(), Fights(1), DialogResponses.Flag.Goodbye, 0, eitherWho), "Fragment_Fight"),
+        (Info(tFight, "Arrogant", "outside", L(), Fights(2), DialogResponses.Flag.Goodbye, 0, eitherWho, "Fight"), "Fragment_Fight"),
+        (Info(tWalk, "Arrogant", "jeer", L(), talking, DialogResponses.Flag.Goodbye), "Fragment_Walk"),
+        (Info(tWalk, "Brute", "jeer", L(), talking, DialogResponses.Flag.Goodbye), "Fragment_Walk"),
+    };
+    foreach (var (info, frag) in replies) info.VirtualMachineAdapter = Reply(frag);
+    // said at the end, once all are up: the challenger's side won, lost, or (the player's side won a brawl the player broke)
+    // the draw; and when the player breaks the brawl. The Brute has no line for those two, and says nothing
+    var mine = new Condition[] { Challenging() };
+    Info(tWin, "Arrogant", "win", L(), mine);
+    Info(tWin, "Brute", "win", L(), mine);
+    Info(tLose, "Arrogant", "lose", L(), mine);
+    Info(tLose, "Brute", "lose", L(), mine);
+    Info(tCheat, "Arrogant", "cheat", L(), mine);
+    Info(tDraw, "Arrogant", "draw", L(), mine);
+    foreach (var t in new[] { tChallenge, tBrawl, tFight, tWalk, tWin, tLose, tCheat, tDraw }) mod.DialogTopics.Add(t);
+    // the walk up: a copy of vanilla's bounty collector's force-greet, from arm's length (200, as Caralion's), while the
+    // talk is due (state 1 or 2); then, at the end (5), they hold where they stand while the others get up
+    var greet = (Package)Ed<IPackageGetter>("WEBountyCollectorForcegreet").Duplicate(kcGreet);
+    greet.EditorID = "AGAdvChallengePkgForceGreet"; greet.Conditions.Clear(); greet.OwnerQuest.SetTo(cq.FormKey); greet.VirtualMachineAdapter = null;
+    ((PackageDataLocation)greet.Data[0x4B]).Location.Radius = 200;
+    greet.PreferredSpeed = Package.Speed.Walk;
+    greet.Conditions.Add(StateIs(CompareOperator.GreaterThanOrEqualTo, 1)); greet.Conditions.Add(StateIs(CompareOperator.LessThanOrEqualTo, 2));
+    var greetTopics = greet.Data.Values.OfType<PackageDataTopic>().FirstOrDefault() ?? throw new Exception("WEBountyCollectorForcegreet: no topic input");
+    greetTopics.Topics.Clear();
+    greetTopics.Topics.Add(new TopicReference { Reference = new FormLink<IDialogTopicGetter>(tChallenge.FormKey) });
+    var hold = (Package)Ed<IPackageGetter>("dunMarkarthWizard_StayAtCurrentLocationAicantarScene").Duplicate(kcHold);
+    hold.EditorID = "AGAdvChallengePkgHold"; hold.Conditions.Clear(); hold.OwnerQuest.SetTo(cq.FormKey); hold.VirtualMachineAdapter = null;
+    hold.Conditions.Add(StateIs(CompareOperator.EqualTo, 5));
+    mod.Packages.Add(greet); mod.Packages.Add(hold);
+    aChallenger.PackageData.Add(greet.ToLink<IPackageGetter>());
+    aChallenger.PackageData.Add(hold.ToLink<IPackageGetter>());
+    Console.WriteLine($"adventurers' challenge: quest {cq.FormKey.ID:X}, factions {fightFaction.FormKey.ID:X} ({fightFaction.Flags}, {fightFaction.Relations.Count} relations) {whoFaction.FormKey.ID:X}, state {gState.FormKey.ID:X}, topics {tChallenge.FormKey.ID:X}-{tDraw.FormKey.ID:X}, packages {greet.FormKey.ID:X} {hold.FormKey.ID:X}");
+
+    // Tag along (plans: "Tag along (not a follower)"): a road party led by a Friendly or Coin-minded adventurer, on its way
+    // to a dungeon nearby, invites the player along; they lead to the dungeon's edge marker (WERoad06's walk), wait there,
+    // then follow the player inside (the Companions' questgiver's Follow package, CR13QuestgiverFollowPlayer) until the
+    // Boss is dead, say their piece and move on. The DLL (TagAlong.cpp) picks the dungeon, fills the aliases and moves the
+    // state. Its own block, 0x2A00 (0xA200 merged), in a fixed order the DLL reads by ID: the quest, the party's faction
+    // (rank 1 the leader, 0 the others; an ally of the player's, as vanilla's DA16ErandurFaction), the state global, the
+    // dungeons never picked, the invitation's branch and topics, the branch of the lines said outside a talk (the door,
+    // the parting), the end's branch and topic, then the packages. The lines in 0x2A40 (0xA240); the answers to the
+    // invitation's accept in 0x2A80 (0xA280), built once adventurers_dialogue.json has them.
+    // The state (AGAdvTagState): 0 none, 1 on their way (not met yet), 2 the invitation, 3 the walk with the player, 4
+    // declined (on their way alone), 5 at the door waiting for the player, 6 inside (they follow the player), 7 the player
+    // left before the Boss was dead (they go on without them), 8 the end (the force-greet), 9 parting (on to an inn), 10 the
+    // end's line said in a talk (the player's farewell open; no force-greet).
+    FormKey T() => KeyIn(0x2A00u);
+    var (ktQuest, ktFaction, ktState, ktExclude) = (T(), T(), T(), T());
+    var (ktInviteBranch, ktInvite, ktAccept, ktDecline) = (T(), T(), T(), T());
+    var (ktSaid, ktDoor, ktParting, ktDoneBranch, ktDone) = (T(), T(), T(), T(), T());
+    var (ktGreetInvite, ktGreetDone, ktTravelEdge, ktSandbox, ktFollowPlayer, ktTravelBoss, ktTravelOnward, ktFollowLeader) = (T(), T(), T(), T(), T(), T(), T(), T());
+    // (2026-12-02) the change of mind's branch and topic, its global (1 while a declined party is still on the road), and the
+    // job's journal quest ("<Leader>'s Job"), after the rest
+    var (ktRejoinBranch, ktRejoin, ktMayRejoin, ktJob) = (T(), T(), T(), T());
+    // (2026-12-02) what the leader says now and then on the way and inside (the DLL's Say, on its own timers)
+    var (ktOnWay, ktInside) = (T(), T());
+    // (2026-12-02) the player's choice to abandon the job: its branch and topic
+    var (ktAbandonBranch, ktAbandon) = (T(), T());
+    if (ktQuest.ID != idBase + 0x2A00u || ktParting.ID != idBase + 0x2A0Au || ktFollowLeader.ID != idBase + 0x2A14u || ktJob.ID != idBase + 0x2A18u || ktInside.ID != idBase + 0x2A1Au || ktAbandon.ID != idBase + 0x2A1Cu)
+        throw new Exception("the tag-along's records moved: the DLL reads them by ID (TagAlong.cpp)");
+    // aliases: 0 the leader, 1-3 the others, 4 the dungeon's edge marker, 5 its Boss, 6 where they go when they part (the
+    // edge marker, then an inn), 7 the Boss's container. Filled and emptied by the DLL; no alias makes anyone Essential
+    var tq = new Quest(ktQuest, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 60, NextAliasID = 8 };
+    QuestAlias TAlias(uint id, string name) => new() { ID = id, Name = name, Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved };
+    var aLeader = TAlias(0, "Leader");
+    tq.Aliases.Add(aLeader);
+    var aCrew = new[] { TAlias(1, "Crew1"), TAlias(2, "Crew2"), TAlias(3, "Crew3") };
+    tq.Aliases.AddRange(aCrew);
+    tq.Aliases.Add(TAlias(4, "EdgeMarker"));
+    tq.Aliases.Add(TAlias(5, "Boss"));
+    tq.Aliases.Add(TAlias(6, "Onward"));
+    tq.Aliases.Add(TAlias(7, "BossContainer"));
+    // 8 the dungeon (the DLL fills it as the party sets out): the choices name it, <Alias=Dungeon>
+    // (Stores Text: an alias named in text, <Alias=...>, shows "[...]" without it, as vanilla's BQ01 Hold and Jarl have it)
+    tq.Aliases.Add(new QuestAlias { ID = 8, Name = "Dungeon", Type = QuestAlias.TypeEnum.Location, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.StoresText });
+    tq.NextAliasID = 9;
+    mod.Quests.Add(tq);
+    var tagFaction = new Faction(ktFaction, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagFaction", Name = "Adventurer tagging along", Flags = Faction.FactionFlag.HiddenFromPC };
+    tagFaction.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(Ed<IFactionGetter>("PlayerFaction").FormKey), Reaction = CombatReaction.Ally });
+    mod.Factions.Add(tagFaction);
+    var gTag = new GlobalShort(ktState, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagState", Data = 0 };
+    mod.Globals.Add(gTag);
+    // never picked: Broken Oar Grotto (its traps hold NPCs) and Shroud Hearth Barrow (its door loops followers)
+    var exclude = new FormList(ktExclude, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagExclude" };
+    // never picked (2026-12-02: every dungeon that cannot be cleared outside a vanilla quest; a survey of the game's
+    // data, hall-private/plans/dungeon_survey_2026-12-02.md): quest-gated (Broken Oar Grotto, Shroud Hearth Barrow), quest-locked doors,
+    // rubble or walls (Highpoint Tower's Boss Essential, Kolbjorn Barrow, Nchardak, Folgunthur, Dustman's Cairn, Ashfallow
+    // Citadel), quest NPCs or keys (Frostmoon Crag, Redwater Den), Bosses only a quest brings (The Katariah, Dead Men's
+    // Respite, Temple of Miraak, Ragnvald, Hob's Fall Cave), and two a party's clear would spoil a quest of (Geirmund's Hall,
+    // Halldir's Cairn)
+    foreach (var l in new[] { "BrokenOarGrottoLocation", "ShroudHearthBarrowLocation", "DLC2HighpointTowerLocation", "DLC2KolbjornBarrowLocation", "DLC2NchardakLocation", "FolgunthurLocation", "DustmansCairnLocation", "DLC2AshfallowLocation", "DLC2FrostmoonCragLocation", "DLC1RedwaterDenLocation", "KatariahLocation", "DeadMensRespiteLocation", "DLC2TempleOfMiraakLocation", "RagnvaldLocation", "HobsFallCaveLocation", "GeirmundsHallLocation", "HalldirsCairnLocation" }) exclude.Items.Add(Ed<ILocationGetter>(l).ToLink<ISkyrimMajorRecordGetter>());
+    mod.FormLists.Add(exclude);
+    ConditionFloat TagIs(int v, bool or = false) { var c = GlobalIs(gTag.FormKey, CompareOperator.EqualTo, v); if (or) c.Flags |= Condition.Flag.OR; return c; }
+    Condition[] TagIn(params int[] vs) => vs.Select((v, i) => (Condition)TagIs(v, i < vs.Length - 1)).ToArray();
+    ConditionFloat Leading() { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(tagFaction.FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    // the invitation: a blocking branch (its choices reached only by the invitation's Link To), as the challenge's
+    var tiBranch = new DialogBranch(ktInviteBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchTagInvite", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.Blocking };
+    mod.DialogBranches.Add(tiBranch);
+    DialogTopic TTopic(FormKey k, string ed, string? words, DialogBranch b) => new(k, SkyrimRelease.SkyrimSE)
+    {
+        EditorID = ed, Name = words, Priority = 50, Branch = b.ToNullableLink(), Quest = tq.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    var tInvite = TTopic(ktInvite, "AGAdvTopicTagInvite", null, tiBranch);
+    var tAccept = TTopic(ktAccept, "AGAdvTopicTagAccept", Line("Choices", "AGAdvTagAccept"), tiBranch);
+    var tDecline = TTopic(ktDecline, "AGAdvTopicTagDecline", Line("Choices", "AGAdvTagDecline"), tiBranch);
+    tiBranch.StartingTopic.SetTo(tInvite.FormKey);
+    // what the leader says outside a talk (TagAlong.cpp, through ObjectReference.Say): a plain branch, as the challenge's
+    var tsBranch = new DialogBranch(ktSaid, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchTagSaid", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    mod.DialogBranches.Add(tsBranch);
+    var tDoor = TTopic(ktDoor, "AGAdvTopicTagDoor", null, tsBranch);
+    var tParting = TTopic(ktParting, "AGAdvTopicTagParting", null, tsBranch);
+    tsBranch.StartingTopic.SetTo(tDoor.FormKey);
+    // the end: the leader's force-greet once the Boss is dead
+    var tdBranch = new DialogBranch(ktDoneBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchTagDone", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.Blocking };
+    mod.DialogBranches.Add(tdBranch);
+    var tDone = TTopic(ktDone, "AGAdvTopicTagDone", null, tdBranch);
+    tdBranch.StartingTopic.SetTo(tDone.FormKey);
+    // the fragments (AGAdvTagTIF, attached as well as named): the player's answer, and the end said, to the DLL
+    DialogResponsesAdapter TagReply(string fragment) => new()
+    {
+        Scripts = { new ScriptEntry { Name = "AGAdvTagTIF" } },
+        ScriptFragments = new ScriptFragments { FileName = "AGAdvTagTIF", OnEnd = new ScriptFragment { ScriptName = "AGAdvTagTIF", FragmentName = fragment } },
+    };
+    // the leader's lines: Friendly, Coin-minded, and the one Khajiit set (a Khajiit is Friendly or Coin-minded); only the
+    // party's leader (the faction's rank 1) says them
+    FormKey TL() => KeyIn(0x2A40u);
+    var tagGroups = new[] { "Friendly", "FriendlyKhajiit", "Coin" };
+    var inviting = new Condition[] { Leading(), TagIs(2) };
+    var invites = new List<DialogResponses>();
+    foreach (var g in tagGroups)
+    {
+        invites.Add(Info(tInvite, g, "invite1", TL(), inviting.Append(Registered()), DialogResponses.Flag.Random));
+        invites.Add(Info(tInvite, g, "invite2", TL(), inviting.Append(Registered()), DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd));
+    }
+    foreach (var g in tagGroups)
+        Info(tDecline, g, "decline", TL(), inviting, DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_Decline");
+    foreach (var g in tagGroups) Info(tDoor, g, "door", TL(), new Condition[] { Leading() });
+    var ending = new Condition[] { Leading(), TagIs(8) };
+    foreach (var g in tagGroups)
+    {
+        // (2026-12-02) no Goodbye: a force-greet opening on a Goodbye line is said as a passing remark, with no talk window (the
+        // author's test, twice; Willem's word and the invitation, which open on lines without it, open the window). The
+        // player closes the talk, and they part then (TagAlong.cpp)
+        Info(tDone, g, "done1", TL(), ending, DialogResponses.Flag.Random).VirtualMachineAdapter = TagReply("Fragment_Done");
+        Info(tDone, g, "done2", TL(), ending, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd).VirtualMachineAdapter = TagReply("Fragment_Done");
+    }
+    foreach (var g in tagGroups) Info(tParting, g, "parting", TL(), new Condition[] { Leading() });
+    // (2026-12-02) a change of mind: declined, the player may still catch the leader on the road and join after
+    // all ("Changed my mind."), until they reach the dungeon's door (the DLL keeps AGAdvTagMayRejoin at 1 only while they
+    // are on their way, declined). A top-level choice of the leader's, the answer a random pair; then the walk with them
+    var gRejoin = new GlobalShort(ktMayRejoin, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagMayRejoin", Data = 0 };
+    mod.Globals.Add(gRejoin);
+    var trBranch = new DialogBranch(ktRejoinBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchTagRejoin", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+    mod.DialogBranches.Add(trBranch);
+    var tRejoin = TTopic(ktRejoin, "AGAdvTopicTagRejoin", Line("Choices", "AGAdvTagChangeMind"), trBranch);
+    trBranch.StartingTopic.SetTo(tRejoin.FormKey);
+    var rejoining = new Condition[] { Leading(), TagIs(4), GlobalIs(gRejoin.FormKey, CompareOperator.EqualTo, 1), Registered() };
+    foreach (var g in tagGroups)
+    {
+        Info(tRejoin, g, "tagChangeMind1", TL(), rejoining, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_Rejoin");
+        Info(tRejoin, g, "tagChangeMind2", TL(), rejoining, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_Rejoin");
+    }
+    mod.DialogTopics.Add(tRejoin);
+    // (2026-12-02) the leader now and then: on the way ("keep following, not there yet") and inside ("we follow,
+    // keep moving"), said by the DLL (TagAlong.cpp's Chatter) outside a talk, out of combat; a random pair each. Built once
+    // every leader group has both lines of a kind
+    var tOnWay = TTopic(ktOnWay, "AGAdvTopicTagOnWay", null, tsBranch);
+    var tInside = TTopic(ktInside, "AGAdvTopicTagInside", null, tsBranch);
+    foreach (var (topic, kind, state) in new[] { (tOnWay, "onWay", 3), (tInside, "inside", 6) })
+    {
+        var missing = tagGroups.Where(g => !groups.GetProperty(g).TryGetProperty(kind + "1", out _) || !groups.GetProperty(g).TryGetProperty(kind + "2", out _)).ToList();
+        if (missing.Count > 0) { Console.WriteLine($"WARNING tag along: no {kind}1/{kind}2 lines for {string.Join(", ", missing)}; the leader says nothing {kind}"); continue; }
+        foreach (var g in tagGroups)
+        {
+            Info(topic, g, kind + "1", TL(), new Condition[] { Leading(), TagIs(state) }, DialogResponses.Flag.Random);
+            Info(topic, g, kind + "2", TL(), new Condition[] { Leading(), TagIs(state) }, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd);
+        }
+    }
+    mod.DialogTopics.Add(tOnWay);
+    mod.DialogTopics.Add(tInside);
+    // (2026-12-02) abandoning the job: a top-level choice of the leader's while the player walks with them (led or
+    // leading), at the door or inside ("Change of plans. (Abandon job)"); the answer is the leader's own decline line (the same take, under
+    // these records' names: _Abandon), and the job is failed (the DLL: the player left)
+    if (groups.GetProperty("Choices").TryGetProperty("AGAdvTagAbandon", out var abandonWords))
+    {
+        var taBranch = new DialogBranch(ktAbandonBranch, SkyrimRelease.SkyrimSE)
+            { EditorID = "AGAdvBranchTagAbandon", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+        mod.DialogBranches.Add(taBranch);
+        var tAbandon = TTopic(ktAbandon, "AGAdvTopicTagAbandon", abandonWords.GetString(), taBranch);
+        taBranch.StartingTopic.SetTo(tAbandon.FormKey);
+        foreach (var g in tagGroups)
+            Info(tAbandon, g, "decline", TL(), new Condition[] { Leading() }.Concat(TagIn(3, 5, 6, 11)).Append(Registered()), DialogResponses.Flag.Goodbye, 0, null, "Abandon")
+                .VirtualMachineAdapter = TagReply("Fragment_Abandon");
+        mod.DialogTopics.Add(tAbandon);
+    }
+    else Console.WriteLine("WARNING tag along: no AGAdvTagAbandon choice in adventurers_dialogue.json; the job cannot be abandoned by talk");
+    // the job's journal quest ("<Leader>'s Job"): started by the DLL (AGAdvTag.JobStart) when the player joins,
+    // stopped after it ends; the DLL sets its name from the leader's ($AG_TagJobName). Aliases 0 the leader, 1 the dungeon,
+    // 2 its edge marker, 3 its Boss, 4 the name's marker. Stages 10 on the way, 20 at the door, 100 done (complete), 200 left (failed); objectives
+    // 10 travel (the door), 20 clear (the Boss)
+    var tagJournal = adv.GetProperty("journal");
+    string JText(string k) => tagJournal.GetProperty(k).GetString()!;
+    var job = new Quest(ktJob, SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGAdvTagJob", Name = JText("tagJobName").Replace("{0}", "<Alias=Leader>"), Priority = 60, Type = Quest.TypeEnum.SideQuest, NextAliasID = 5,
+    };
+    job.Aliases.Add(new QuestAlias { ID = 0, Name = "Leader", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved | QuestAlias.Flag.StoresText });
+    job.Aliases.Add(new QuestAlias { ID = 1, Name = "Dungeon", Type = QuestAlias.TypeEnum.Location, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.StoresText });
+    job.Aliases.Add(new QuestAlias { ID = 2, Name = "Door", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    job.Aliases.Add(new QuestAlias { ID = 3, Name = "Boss", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    // 4 a marker carrying the leader's name (its display name), so the DLL can name the quest again after a load once the
+    // party has gone (the journal's own <Alias=Leader> is the leader, Stores Text)
+    job.Aliases.Add(new QuestAlias { ID = 4, Name = "NameHolder", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    foreach (var (st, key, flag) in new (ushort, string, QuestLogEntry.Flag)[] { (10, "tagJobJ10", 0), (20, "tagJobJ20", 0), (100, "tagJobJ100", QuestLogEntry.Flag.CompleteQuest),
+                                                                              (200, "tagJobJ200", QuestLogEntry.Flag.FailQuest) })
+        job.Stages.Add(new QuestStage { Index = st, LogEntries = { new QuestLogEntry { Flags = flag, Entry = JText(key) } } });
+    job.Objectives.Add(new QuestObjective { Index = 10, DisplayText = JText("tagJobO10"), Targets = { new QuestObjectiveTarget { AliasID = 2 } } });
+    job.Objectives.Add(new QuestObjective { Index = 20, DisplayText = JText("tagJobO20"), Targets = { new QuestObjectiveTarget { AliasID = 3 } } });
+    mod.Quests.Add(job);
+    // the answer to "Lead the way.": the approved lines have none yet, and the game drops a reply whose answer has no words;
+    // so the accept is linked and answered only once every group has its "accept" line
+    var acceptMissing = tagGroups.Where(g => !groups.GetProperty(g).TryGetProperty("accept", out _)).ToList();
+    if (acceptMissing.Count == 0)
+        foreach (var g in tagGroups)
+            Info(tAccept, g, "accept", KeyIn(0x2A80u), inviting, DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_Accept");
+    else
+        Console.WriteLine($"WARNING tag along: no \"accept\" line for {string.Join(", ", acceptMissing)} in adventurers_dialogue.json; the invitation offers only the decline until they are approved");
+    foreach (var i in invites)
+    {
+        if (acceptMissing.Count == 0) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tAccept.FormKey));
+        i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tDecline.FormKey));
+    }
+    foreach (var t in new[] { tInvite, tAccept, tDecline, tDoor, tParting, tDone }) mod.DialogTopics.Add(t);
+    // the packages, on the aliases by the state. Every copy: our quest's, no script, any time of day, weapon away
+    Package TagPkg(string src, FormKey k, string ed, IEnumerable<Condition> when)
+    {
+        var pk = (Package)Ed<IPackageGetter>(src).Duplicate(k);
+        pk.EditorID = ed; pk.Conditions.Clear(); pk.OwnerQuest.SetTo(tq.FormKey); pk.VirtualMachineAdapter = null;
+        pk.ScheduleHour = -1; pk.ScheduleMinute = -1; pk.ScheduleDurationInMinutes = 0; pk.ScheduleDayOfWeek = Package.DayOfWeek.Any;
+        pk.Flags &= ~Package.Flag.WeaponDrawn;
+        pk.Conditions.AddRange(when);
+        mod.Packages.Add(pk);
+        return pk;
+    }
+    // out of a fight, the leader and the player both (a force-greet in a dungeon waits for the last foe)
+    Condition[] Calm()
+    {
+        var pcRef = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x14);
+        var player = new IsInCombatConditionData { RunOnType = Condition.RunOnType.Reference }; player.Reference.SetTo(pcRef);
+        return new Condition[] { new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new IsInCombatConditionData() },
+            new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = player } };
+    }
+    Package TagGreet(FormKey k, string ed, DialogTopic topic, int state, Package.Speed speed)
+    {
+        // the challenge's walk up: vanilla's bounty collector's force-greet, from arm's length (200)
+        var pk = TagPkg("WEBountyCollectorForcegreet", k, ed, Calm().Prepend(TagIs(state)));
+        ((PackageDataLocation)pk.Data[0x4B]).Location.Radius = 200;
+        pk.PreferredSpeed = speed;
+        var tps = pk.Data.Values.OfType<PackageDataTopic>().FirstOrDefault() ?? throw new Exception("WEBountyCollectorForcegreet: no topic input");
+        tps.Topics.Clear();
+        tps.Topics.Add(new TopicReference { Reference = new FormLink<IDialogTopicGetter>(topic.FormKey) });
+        return pk;
+    }
+    LocationTargetRadius ToAlias(uint alias, uint radius) => new() { Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = (int)alias }, Radius = radius };
+    // the invitation at a walk; the end at the template's run, as Nessa's talk at the end of Steady Hands (the same
+    // force-greet, which opens on time there, 2026-12-03)
+    var pGreetInvite = TagGreet(ktGreetInvite, "AGAdvTagPkgInvite", tInvite, 2, Package.Speed.Walk);
+    var pGreetDone = TagGreet(ktGreetDone, "AGAdvTagPkgDone", tDone, 8, Package.Speed.Run);
+    // WERoad06's walk: its Travel to the dungeon's edge marker (on their way, or declined); the walk with the player is the
+    // escort below (AGAdvTagPkgEscort)
+    var pTravelEdge = TagPkg("WERoad06Travel", ktTravelEdge, "AGAdvTagPkgTravelEdge", TagIn(1, 4));
+    ((PackageDataLocation)pTravelEdge.Data[0]).Location = ToAlias(4, 32);
+    // WERoad06's wait: its sandbox, about the edge marker (there before the player, there after a decline, waiting for him)
+    var pSandbox = TagPkg("DefaultSandboxCurrentLocation1024", ktSandbox, "AGAdvTagPkgWait", TagIn(1, 4, 5));
+    ((PackageDataLocation)pSandbox.Data[0]).Location = ToAlias(4, 1024);
+    // inside: they follow the player, and stay with him while the leader talks. Nessa's follow in Steady Hands (the
+    // Companions' CR14 questgiver's package at vanilla's follower distances, 128 and 256): with CR13's 300 and 500 the leader
+    // trailed the player by 1,200 to 2,000 in Embershard (in a test, 2026-12-03)
+    var pFollowPlayer = TagPkg("CR14QuestgiverFollowPlayer", ktFollowPlayer, "AGAdvTagPkgFollowPlayer", TagIn(6, 8, 10, 11));
+    ((PackageDataFloat)pFollowPlayer.Data[1]).Data = 128; ((PackageDataFloat)pFollowPlayer.Data[2]).Data = 256;
+    // the player left before the Boss was dead: they go on to the Boss without him
+    var pTravelBoss = TagPkg("WERoad06Travel", ktTravelBoss, "AGAdvTagPkgTravelBoss", new[] { TagIs(7) });
+    ((PackageDataLocation)pTravelBoss.Data[0]).Location = ToAlias(5, 256);
+    // parting: out to the edge marker, then on to an inn (the DLL moves the Onward alias)
+    var pTravelOnward = TagPkg("WERoad06Travel", ktTravelOnward, "AGAdvTagPkgTravelOnward", new[] { TagIs(9) });
+    ((PackageDataLocation)pTravelOnward.Data[0]).Location = ToAlias(6, 256);
+    // the others follow the leader (as the road's: MS11's guard following Jorleif)
+    var pFollowLeader = TagPkg("MS11GuardFollowJorleif", ktFollowLeader, "AGAdvTagPkgFollowLeader", TagIn(1, 2, 3, 4, 7, 9));
+    pFollowLeader.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetAlias { Alias = 0 };
+    foreach (var p in new[] { pGreetInvite, pGreetDone, pTravelEdge, pSandbox, pFollowPlayer, pTravelBoss, pTravelOnward }) aLeader.PackageData.Add(p.ToLink<IPackageGetter>());
+    foreach (var a in aCrew)
+        foreach (var p in new[] { pFollowPlayer, pFollowLeader, pSandbox }) a.PackageData.Add(p.ToLink<IPackageGetter>());
+    Console.WriteLine($"adventurers' tag along: quest {tq.FormKey.ID:X}, faction {tagFaction.FormKey.ID:X}, state {gTag.FormKey.ID:X}, never {exclude.FormKey.ID:X} ({exclude.Items.Count}), topics {tInvite.FormKey.ID:X}-{tDone.FormKey.ID:X}, packages {pGreetInvite.FormKey.ID:X}-{pFollowLeader.FormKey.ID:X}; accept {(acceptMissing.Count == 0 ? "answered" : "held")}");
+
+    // Recruiting (plans: "Recruit (conditional)"): the player asks a lone random adventurer to join; the DLL (Recruit.cpp)
+    // rolls once whether they would (by their Guild rank against the player's), and the answer is by temperament: a
+    // Friendly one joins free, a Coin-minded one wants a fee first (the pay choice shows only with the gold), an Arrogant
+    // one who wants to fight says "beat me first" (the challenge's lone brawl, Challenge.cpp; won, they join free), the
+    // rest refuse, and a refusal is final. On joining, the DLL puts one of AG's own recruit records (below) where the
+    // adventurer stands, with their level, name and temperament, and makes it a follower through vanilla's DialogueFollower.
+    // Its own block, 0x2B00 (0xA300 merged), in a fixed order the DLL reads by ID: the quest, the roll's faction (rank 0
+    // refuses, 1 agrees, 2 wants a fight first, 3 beaten and joining, 4 asked and answered: the ask shows no more), the
+    // recruits' faction (on AG's recruit records), the fee and the place globals, the ask's branch and topic, the choices'
+    // branch and its four topics (pay, not now, the brawl, walk away), the branch and topic of the line said after the
+    // brawl, and the package of a dismissed recruit. Its lines in 0x2B40 (0xA340); the answers to the pay and "not now"
+    // choices in 0x2B80 (0xA380), built once adventurers_dialogue.json has them. The recruit records from 0x3000 (0xA800).
+    FormKey R() => KeyIn(0x2B00u);
+    var (krQuest, krRoll, krRecruits, krFee, krPlace) = (R(), R(), R(), R(), R());
+    var (krAskBranch, krAsk, krChoiceBranch, krPay, krNo, krBrawl, krWalk) = (R(), R(), R(), R(), R(), R(), R());
+    var (krSaid, krBeaten, krHall) = (R(), R(), R());
+    if (krQuest.ID != idBase + 0x2B00u || krPlace.ID != idBase + 0x2B04u || krBeaten.ID != idBase + 0x2B0Du || krHall.ID != idBase + 0x2B0Eu)
+        throw new Exception("the recruiting's records moved: the DLL reads them by ID (Recruit.cpp)");
+    var rq = new Quest(krQuest, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 50 };
+    mod.Quests.Add(rq);
+    var rollFaction = new Faction(krRoll, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitFaction", Name = "Adventurer asked to join", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(rollFaction);
+    // AG's recruits: friendly to the Guild's own faction (as the hall's visitors), so the hall they stay in between jobs
+    // is no stranger's
+    var recruitsFaction = new Faction(krRecruits, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitsFaction", Name = "Adventurer recruits", Flags = Faction.FactionFlag.HiddenFromPC };
+    recruitsFaction.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(guildFaction.FormKey), Reaction = CombatReaction.Friend });
+    mod.Factions.Add(recruitsFaction);
+    // the fee of the one being talked to (the DLL sets it as the talk opens), shown in the pay choice as vanilla's hireling
+    // price is ("<Global=HirelingGold>", HirelingQuest's Text Display Globals); the place: 0 no brawl here, 1 the wilds, 2
+    // the Guild Hall (both step outside), set as the talk opens by the challenge's own rule
+    var gFee = new GlobalShort(krFee, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitFee", Data = 0 };
+    var gPlace = new GlobalShort(krPlace, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitPlace", Data = 0 };
+    mod.Globals.Add(gFee); mod.Globals.Add(gPlace);
+    rq.TextDisplayGlobals.Add(new FormLink<IGlobalGetter>(gFee.FormKey));
+    ConditionFloat Asked(CompareOperator op, int v) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(rollFaction.FormKey); return new ConditionFloat { CompareOperator = op, ComparisonValue = v, Data = d }; }
+    ConditionFloat NotIn(FormKey f) { var d = new GetInFactionConditionData(); d.Faction.Link.SetTo(f); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = d }; }
+    // the player's follower place free, as vanilla's own recruit lines test it (PlayerFollowerCount 0; a follower framework
+    // keeps it 0 while it has room): every answer that leads to joining waits for it, so nobody joins over a follower
+    var followerCount = Ed<IGlobalGetter>("PlayerFollowerCount").FormKey;
+    ConditionFloat SlotFree() => GlobalIs(followerCount, CompareOperator.EqualTo, 0);
+    // who answers: a random adventurer of that group (Who), not one challenging the player or in a tag-along; or one of
+    // AG's recruits (a Coin-minded one dismissed more than a day ago: a new hire, as vanilla's hirelings)
+    Condition[] Lone(string g) => Who(g).Concat(new Condition[] { NotIn(whoFaction.FormKey), NotIn(tagFaction.FormKey), NotIn(wonOver.FormKey) }).ToArray();
+    Condition[] Recruited(string g, int t) => new Condition[] { InFaction(recruitsFaction.FormKey), Temper(CompareOperator.EqualTo, t), Voices(g) };
+    var raBranch = new DialogBranch(krAskBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchRecruitAsk", Quest = rq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+    var rcBranch = new DialogBranch(krChoiceBranch, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchRecruitChoice", Quest = rq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    var rsBranch = new DialogBranch(krSaid, SkyrimRelease.SkyrimSE)
+        { EditorID = "AGAdvBranchRecruitSaid", Quest = rq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    mod.DialogBranches.Add(raBranch); mod.DialogBranches.Add(rcBranch); mod.DialogBranches.Add(rsBranch);
+    DialogTopic RTopic(FormKey k, string ed, string? words, DialogBranch b) => new(k, SkyrimRelease.SkyrimSE)
+    {
+        EditorID = ed, Name = words, Priority = 50, Branch = b.ToNullableLink(), Quest = rq.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    var payWords = Line("Choices", "AGAdvRecruitPay");
+    if (!payWords.Contains("<fee>")) throw new Exception("AGAdvRecruitPay has no <fee> for the fee to be shown in");
+    var tAsk = RTopic(krAsk, "AGAdvTopicRecruitAsk", Line("Choices", "AGAdvRecruitAsk"), raBranch);
+    var tPay = RTopic(krPay, "AGAdvTopicRecruitPay", payWords.Replace("<fee>", "<Global=AGAdvRecruitFee>"), rcBranch);
+    var tNo = RTopic(krNo, "AGAdvTopicRecruitNo", Line("Choices", "AGAdvRecruitNo"), rcBranch);
+    var tRBrawl = RTopic(krBrawl, "AGAdvTopicRecruitBrawl", Line("Choices", "AGAdvFight"), rcBranch);
+    var tRWalk = RTopic(krWalk, "AGAdvTopicRecruitWalk", Line("Choices", "AGAdvWalk"), rcBranch);
+    var tBeaten = RTopic(krBeaten, "AGAdvTopicRecruitBeaten", null, rsBranch);
+    raBranch.StartingTopic.SetTo(tAsk.FormKey); rcBranch.StartingTopic.SetTo(tPay.FormKey); rsBranch.StartingTopic.SetTo(tBeaten.FormKey);
+    // the fragments (AGAdvRecruitTIF, attached as well as named): the answer said, to the DLL
+    DialogResponsesAdapter RecruitReply(string fragment) => new()
+    {
+        Scripts = { new ScriptEntry { Name = "AGAdvRecruitTIF" } },
+        ScriptFragments = new ScriptFragments { FileName = "AGAdvRecruitTIF", OnEnd = new ScriptFragment { ScriptName = "AGAdvRecruitTIF", FragmentName = fragment } },
+    };
+    FormKey RL() => KeyIn(0x2B40u);
+    // the answers to "Want to join me?": yes (free), the fee, "beat me first", and the refusals; each only to the roll's own
+    // rank, so a refusal is final (the DLL sets rank 4 once it is said and the ask shows no more)
+    Info(tAsk, "Friendly", "joinYes", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 1), SlotFree() }, DialogResponses.Flag.Goodbye, 0, Lone("Friendly"))
+        .VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    Info(tAsk, "FriendlyKhajiit", "joinYes", RL(), new Condition[] { Temper(CompareOperator.EqualTo, 0), Asked(CompareOperator.EqualTo, 1), SlotFree() }, DialogResponses.Flag.Goodbye,
+        0, Lone("FriendlyKhajiit")).VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    var fees = new List<DialogResponses>
+    {
+        Info(tAsk, "Coin", "joinFee", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 1), SlotFree() }, 0, 0, Lone("Coin")),
+        Info(tAsk, "FriendlyKhajiit", "joinFee", RL(), new Condition[] { Temper(CompareOperator.EqualTo, 1), Asked(CompareOperator.EqualTo, 1), SlotFree() }, 0, 0, Lone("FriendlyKhajiit")),
+        Info(tAsk, "Coin", "joinFee", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 1), SlotFree() }, 0, 0, Recruited("Coin", 1), "Rehire"),
+        Info(tAsk, "FriendlyKhajiit", "joinFee", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 1), SlotFree() }, 0, 0, Recruited("FriendlyKhajiit", 1), "Rehire"),
+    };
+    var beatMe = Info(tAsk, "Arrogant", "joinBeatMe", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 2), SlotFree() }, 0, 0, Lone("Arrogant"));
+    foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
+    {
+        var no = new Condition[] { Asked(CompareOperator.EqualTo, 0) };
+        Info(tAsk, g, "joinNo1", RL(), no, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+        Info(tAsk, g, "joinNo2", RL(), no, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+    }
+    // a random party's member (the roll's rank 5, Recruit.cpp: never Brutes) is asked too and refuses, staying with their
+    // party: a refusal as final as the others. In the party block (0x2D40, after the greetings)
+    foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
+    {
+        var inP = new Condition[] { Asked(CompareOperator.EqualTo, 5) };
+        Info(tAsk, g, "joinParty1", PB(), inP, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+        Info(tAsk, g, "joinParty2", PB(), inP, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+    }
+    // a party's leader (rank 6, a random party's or a named party's) always refuses: it is their own party. After the
+    // members' refusals in the party block
+    foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
+    {
+        var lead = new Condition[] { Asked(CompareOperator.EqualTo, 6) };
+        Info(tAsk, g, "joinLead1", PB(), lead, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+        Info(tAsk, g, "joinLead2", PB(), lead, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+    }
+    // a party's member who would leave their party for the player (rank 7, Recruit.cpp: half a lone one's odds, never an
+    // Arrogant one): a Friendly one joins free, a Coin-minded one wants a fee first (the DLL doubles it), with the same pay
+    // and "not now" choices as a lone one's fee
+    Info(tAsk, "Friendly", "joinPartyYes", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 7), SlotFree() }, DialogResponses.Flag.Goodbye, 0, Lone("Friendly"))
+        .VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    Info(tAsk, "FriendlyKhajiit", "joinPartyYes", PB(), new Condition[] { Temper(CompareOperator.EqualTo, 0), Asked(CompareOperator.EqualTo, 7), SlotFree() }, DialogResponses.Flag.Goodbye,
+        0, Lone("FriendlyKhajiit")).VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    fees.Add(Info(tAsk, "Coin", "joinPartyFee", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 7), SlotFree() }, 0, 0, Lone("Coin")));
+    fees.Add(Info(tAsk, "FriendlyKhajiit", "joinPartyFee", PB(), new Condition[] { Temper(CompareOperator.EqualTo, 1), Asked(CompareOperator.EqualTo, 7), SlotFree() }, 0, 0,
+        Lone("FriendlyKhajiit")));
+    // a Brute the player's side beat in a challenge (any but a party's leader; Recruit.cpp's BruteBeaten, rolled once at a party
+    // member's odds): rank 8 joins free, rank 9 refuses, final. The last of the party block
+    Info(tAsk, "Brute", "joinBeatenYes", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 8), SlotFree() }, DialogResponses.Flag.Goodbye, 0, Lone("Brute"))
+        .VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    Info(tAsk, "Brute", "joinBeatenNo", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 9) }, DialogResponses.Flag.Goodbye, 0, Lone("Brute"))
+        .VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+    // "beat me first": the challenge's fight, offered where it may happen (the place global 1 the wilds, 2 the Guild Hall,
+    // where the answer is the step outside) and while no challenge is under way; walking away gets the jeer. The same
+    // Arrogant takes as the challenge's, under these records' own names (tRBrawl keeps its name: its ID never moves)
+    var beatMeWho = Lone("Arrogant");
+    ConditionFloat PlaceIs(int v) => GlobalIs(gPlace.FormKey, CompareOperator.EqualTo, v);
+    Info(tRBrawl, "Arrogant", "acceptFight", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 2), PlaceIs(1), StateIs(CompareOperator.EqualTo, 0), SlotFree() }, DialogResponses.Flag.Goodbye, 0, beatMeWho, "Recruit")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Brawl");
+    Info(tRBrawl, "Arrogant", "outside", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 2), PlaceIs(2), StateIs(CompareOperator.EqualTo, 0), SlotFree() }, DialogResponses.Flag.Goodbye, 0, beatMeWho, "Recruit")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Brawl");
+    Info(tRWalk, "Arrogant", "jeer", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 2) }, DialogResponses.Flag.Goodbye, 0, beatMeWho, "Recruit")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Walk");
+    beatMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRBrawl.FormKey));
+    beatMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRWalk.FormKey));
+    // a lone fight-minded Brute not yet beaten (the roll's rank 2, Recruit.cpp: the challenge's own roll) answers "Want to
+    // join me?" with the challenge: its own line and the same two replies, the fight (won, the beaten Brute's roll, Recruit.cpp's
+    // BruteBeaten) or walking away (the jeer; the ask stays open). Accepting is the Arrogant take, as in the challenge (the
+    // Arrogant voices hold the Brute's). After the beaten Brute's answers in the party block
+    var bruteMe = Info(tAsk, "Brute", "challenge", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 2), SlotFree() }, 0, 0, Lone("Brute"), "Recruit");
+    Info(tRBrawl, "Arrogant", "acceptFight", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 2), PlaceIs(1), StateIs(CompareOperator.EqualTo, 0), SlotFree() }, DialogResponses.Flag.Goodbye, 0, Lone("Brute"), "RecruitBrute")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Brawl");
+    Info(tRBrawl, "Arrogant", "outside", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 2), PlaceIs(2), StateIs(CompareOperator.EqualTo, 0), SlotFree() }, DialogResponses.Flag.Goodbye, 0, Lone("Brute"), "RecruitBrute")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Brawl");
+    Info(tRWalk, "Brute", "jeer", PB(), new Condition[] { Asked(CompareOperator.EqualTo, 2) }, DialogResponses.Flag.Goodbye, 0, Lone("Brute"), "Recruit")
+        .VirtualMachineAdapter = RecruitReply("Fragment_Walk");
+    bruteMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRBrawl.FormKey));
+    bruteMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRWalk.FormKey));
+    // won: the line said after the fight (Recruit.cpp, through ObjectReference.Say), then they join
+    Info(tBeaten, "Arrogant", "joinBeaten", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 3) });
+    // the answers to "Here's your fee." and "Not right now.": the approved lines have none yet, and the game drops a reply
+    // whose answer has no words; so each choice is linked and answered only once every group that asks a fee has its line
+    // (joinPaid, said only while the player carries the fee; joinNotNow)
+    var feeGroups = new[] { "Coin", "FriendlyKhajiit" };
+    var paidMissing = feeGroups.Where(g => !groups.GetProperty(g).TryGetProperty("joinPaid", out _)).ToList();
+    var notNowMissing = feeGroups.Where(g => !groups.GetProperty(g).TryGetProperty("joinNotNow", out _)).ToList();
+    void Answers(DialogTopic t, string slot, string fragment, Condition[] extra)
+    {
+        foreach (var g in feeGroups)
+        {
+            Info(t, g, slot, KeyIn(0x2B80u), extra.Concat(new Condition[] { Temper(CompareOperator.EqualTo, 1), Or(Asked(CompareOperator.EqualTo, 1)), Asked(CompareOperator.EqualTo, 7) }),
+                DialogResponses.Flag.Goodbye, 0, Lone(g))
+                .VirtualMachineAdapter = RecruitReply(fragment);
+            Info(t, g, slot, KeyIn(0x2B80u), extra.Append(Asked(CompareOperator.EqualTo, 1)), DialogResponses.Flag.Goodbye, 0, Recruited(g, 1), "Rehire")
+                .VirtualMachineAdapter = RecruitReply(fragment);
+        }
+    }
+    if (paidMissing.Count == 0) Answers(tPay, "joinPaid", "Fragment_Pay", new[] { Gold(gFee.FormKey, true), SlotFree() });
+    else Console.WriteLine($"WARNING recruiting: no \"joinPaid\" line (the answer to \"{payWords}\") for {string.Join(", ", paidMissing)} in adventurers_dialogue.json; the fee is asked with no way to pay until they are approved");
+    if (notNowMissing.Count == 0) Answers(tNo, "joinNotNow", "Fragment_NotNow", Array.Empty<Condition>());
+    else Console.WriteLine($"WARNING recruiting: no \"joinNotNow\" line (the answer to \"{Line("Choices", "AGAdvRecruitNo")}\") for {string.Join(", ", notNowMissing)} in adventurers_dialogue.json; held until they are approved");
+    foreach (var f in fees)
+    {
+        if (paidMissing.Count == 0) f.LinkTo.Add(new FormLink<IDialogTopicGetter>(tPay.FormKey));
+        if (notNowMissing.Count == 0) f.LinkTo.Add(new FormLink<IDialogTopicGetter>(tNo.FormKey));
+    }
+    foreach (var t in new[] { tAsk, tPay, tNo, tRBrawl, tRWalk, tBeaten }) mod.DialogTopics.Add(t);
+    // recruiting needs a registered player: "Want to join me?" shows for no one else
+    foreach (var i in tAsk.Responses) i.Conditions.Add(Registered());
+    // a dismissed recruit (no longer the player's teammate) goes to the Guild Hall and stays about its tavern as a regular
+    // between jobs: the hall visitors' own tavern package, on every recruit's alias
+    var hallPkg = (Package)(mod.Packages.FirstOrDefault(p => p.EditorID == "AGHallVisitorPkgTavern") ?? throw new Exception("no AGHallVisitorPkgTavern for the recruits' hall package")).Duplicate(krHall);
+    hallPkg.EditorID = "AGAdvRecruitPkgHall"; hallPkg.Conditions.Clear(); hallPkg.OwnerQuest.SetTo(rq.FormKey); hallPkg.VirtualMachineAdapter = null;
+    hallPkg.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new GetPlayerTeammateConditionData() });
+    mod.Packages.Add(hallPkg);
+    // a recruit's answer to "It's time for us to part ways." (vanilla's DialogueFollower dismissal topic), in place of vanilla's
+    // "I'm heading home if you need me.": they wait at the Guild Hall a week, then leave for good (Recruit.cpp, kStayDays).
+    // Their voices are vanilla's, so vanilla's own answers match them and the choice is vanilla's: these INFOs go into that
+    // topic (an override holding only them, no vanilla INFO copied), first in it, each group a random pair. Each takes the
+    // conditions and flags of vanilla's answer for the Neutral follower voices, its voice test swapped for the recruit's,
+    // and dismisses as vanilla's does (AGHallFollowerTIF.Fragment_Dismiss, through vanilla's follower quest). Block 0x2DC0
+    // (0xA5C0 merged); built once every group has both lines
+    var dismissGroups = new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant", "Brute" };
+    var dismissMissing = dismissGroups.Where(g => !groups.GetProperty(g).TryGetProperty("dismiss1", out _) || !groups.GetProperty(g).TryGetProperty("dismiss2", out _)).ToList();
+    if (dismissMissing.Count == 0)
+    {
+        var skyrimEsm = ModKey.FromFileName("Skyrim.esm");
+        var dTopicKey = new FormKey(skyrimEsm, 0x05C80C);
+        var neutralList = new FormKey(skyrimEsm, 0x0D23AC);   // VoicesFollowerNeutral
+        var vKeys = vanilla[0].DialogTopics.First(x => x.FormKey == dTopicKey).Responses
+            .Where(r => r.Conditions.Any(c => c.Data is GetIsVoiceTypeConditionData v && v.VoiceTypeOrList.Link.FormKey == neutralList)).Select(r => r.FormKey).ToList();
+        if (vKeys.Count != 1) throw new Exception($"recruits' dismissal: {vKeys.Count} vanilla answers for the Neutral follower voices in the dismissal topic, expected one");
+        var vInfo = cache.Resolve<IDialogResponsesGetter>(vKeys[0]);   // the winning version
+        var vConds = vInfo.Conditions.ToList();
+        for (var k = 0; k < vConds.Count; k++)
+            if (vConds[k].Data is GetIsVoiceTypeConditionData && (vConds[k].Flags.HasFlag(Condition.Flag.OR) || (k > 0 && vConds[k - 1].Flags.HasFlag(Condition.Flag.OR))))
+                throw new Exception("recruits' dismissal: vanilla's answer tests a voice inside an OR group");
+        var vFrag = vInfo.VirtualMachineAdapter?.ScriptFragments ?? throw new Exception("recruits' dismissal: vanilla's answer has no fragment");
+        var dTopic = (DialogTopic)cache.ResolveContext<IDialogTopic, IDialogTopicGetter>(dTopicKey).GetOrAddAsOverride(mod);
+        dTopic.Responses.Clear();
+        var dismissedFaction = Ed<IFactionGetter>("DismissedFollowerFaction").FormKey;
+        var tempers = new Dictionary<string, int> { ["Friendly"] = 0, ["Coin"] = 1, ["Arrogant"] = 2, ["Brute"] = 3 };
+        foreach (var g in dismissGroups)
+            for (var i = 1; i <= 2; i++)
+            {
+                var slot = $"dismiss{i}";
+                var text = Line(g, slot);
+                var flags = ((vInfo.Flags?.Flags ?? 0) & ~(DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd)) | DialogResponses.Flag.Random | (i == 2 ? DialogResponses.Flag.RandomEnd : 0);
+                var info = new DialogResponses(KeyIn(0x2DC0u), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvInfo_{g}_{slot}", Flags = new DialogResponseFlags { Flags = flags, ResetHours = 0 } };
+                info.Responses.Add(new DialogResponse { Text = text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+                info.Conditions.AddRange(g == "FriendlyKhajiit"
+                    ? new Condition[] { InFaction(recruitsFaction.FormKey), Temper(CompareOperator.GreaterThanOrEqualTo, 0), Temper(CompareOperator.LessThanOrEqualTo, 1), Voices(g) }
+                    : Recruited(g, tempers[g]));
+                foreach (var c in vConds) if (c.Data is not GetIsVoiceTypeConditionData) info.Conditions.Add(c.DeepCopy());
+                var piece = new ScriptFragment { ScriptName = "AGHallFollowerTIF", FragmentName = "Fragment_Dismiss" };
+                var sf = new ScriptFragments { FileName = "AGHallFollowerTIF" };
+                if (vFrag.OnEnd != null) sf.OnEnd = piece; else sf.OnBegin = piece;
+                info.VirtualMachineAdapter = new DialogResponsesAdapter
+                {
+                    Scripts = { new ScriptEntry { Name = "AGHallFollowerTIF", Properties = {
+                        new ScriptObjectProperty { Name = "pDialogueFollower", Object = new FormLink<ISkyrimMajorRecordGetter>(new FormKey(skyrimEsm, 0x0750BA)), Flags = ScriptProperty.Flag.Edited },
+                        new ScriptObjectProperty { Name = "DismissedFollowerFaction", Object = new FormLink<ISkyrimMajorRecordGetter>(dismissedFaction), Flags = ScriptProperty.Flag.Edited } } } },
+                    ScriptFragments = sf,
+                };
+                if (dTopic.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(dTopic.Responses[^1].FormKey);
+                dTopic.Responses.Add(info);
+                advLines.Add(($"{g}:{slot}", g, info.FormKey.ID, text, dTopic.EditorID!, cache.Resolve<IQuestGetter>(dTopic.Quest.FormKey).EditorID!));
+            }
+        Console.WriteLine($"recruits' dismissal: {dTopic.Responses.Count} answers in {dTopic.EditorID} (vanilla's {vInfo.FormKey.ID:X6} for the rest)");
+    }
+    else Console.WriteLine($"WARNING recruiting: no dismissal lines (dismiss1, dismiss2) for {string.Join(", ", dismissMissing)} in adventurers_dialogue.json; recruits answer with vanilla's until they are approved");
+    // AG's recruit records: four unique NPCs per vanilla adventurer kind (LvlWEAdventurer's leaves), each templated on its
+    // kind for looks and voice (Traits), gear (Inventory), spells, attacks, AI and keywords, so the recruit looks and
+    // fights as the adventurer did; a plain NPC record (no leveled list, so no temporary base): its own name, a fixed level
+    // the DLL sets, the kind's class (auto-calculated stats), and the follower factions (PotentialFollowerFaction, so vanilla's
+    // follower dialogue and follower frameworks take them). Unique and Protected, as vanilla's hirelings. In the kinds'
+    // FormID order from 0x3000, appended, so no record moves; the quest's alias i holds record i. Copies 1 and 2 of every
+    // kind first, then (2026-12-01) copies 3 and 4 of every kind after them, so the first 86 keep their IDs and aliases
+    var kinds = new List<INpcGetter>();
+    void Leaves(FormKey k)
+    {
+        if (cache.TryResolve<ILeveledNpcGetter>(k, out var l)) { foreach (var e in l.Entries ?? new List<ILeveledNpcEntryGetter>()) if (e.Data != null) Leaves(e.Data.Reference.FormKey); }
+        else if (cache.TryResolve<INpcGetter>(k, out var n) && kinds.All(x => x.FormKey != n.FormKey)) kinds.Add(n);
+    }
+    Leaves(Ed<INpcGetter>("LvlWEAdventurer").Template.FormKey);
+    kinds.Sort((a, b) => a.FormKey.ID.CompareTo(b.FormKey.ID));
+    INpcGetter Effective(INpcGetter n, NpcConfiguration.TemplateFlag flag)
+    {
+        for (var i = 0; i < 8 && n.Configuration.TemplateFlags.HasFlag(flag) && cache.TryResolve<INpcGetter>(n.Template.FormKey, out var t); i++) n = t;
+        return n;
+    }
+    var potential = Ed<IFactionGetter>("PotentialFollowerFaction").FormKey;
+    var current = Ed<IFactionGetter>("CurrentFollowerFaction").FormKey;
+    var recruitNpcs = new List<Npc>();
+    foreach (var (lo, hi) in new[] { (1, 2), (3, 4) })
+    foreach (var kind in kinds)
+        for (var n = lo; n <= hi; n++)
+        {
+            var r = kind.Duplicate(KeyRun(0x3000u, 0x780u));   // (to 0x377F: 0x3780 is the rescued's answers, 0x37C0 the class idles' guard block)
+            r.EditorID = $"AGAdvRecruit{(kind.EditorID ?? $"{kind.FormKey.ID:X6}").Replace("WEAdventurer", "")}{n}";
+            r.Name = "Adventurer";
+            r.Template.SetTo(kind.FormKey);
+            r.Configuration.TemplateFlags = NpcConfiguration.TemplateFlag.Traits | NpcConfiguration.TemplateFlag.Inventory | NpcConfiguration.TemplateFlag.SpellList |
+                NpcConfiguration.TemplateFlag.AttackData | NpcConfiguration.TemplateFlag.AIData | NpcConfiguration.TemplateFlag.DefPackList |
+                NpcConfiguration.TemplateFlag.Keywords | NpcConfiguration.TemplateFlag.ModelAnimation;
+            r.Configuration.Flags = (kind.Configuration.Flags & NpcConfiguration.Flag.Female) | NpcConfiguration.Flag.Unique | NpcConfiguration.Flag.Protected | NpcConfiguration.Flag.AutoCalcStats;
+            r.Configuration.Level = new NpcLevel { Level = 1 };
+            r.Class.SetTo(Effective(kind, NpcConfiguration.TemplateFlag.Stats).Class.FormKey);
+            r.Factions.Clear();
+            Join(r, potential);
+            Join(r, current, -1);
+            Join(r, recruitsFaction.FormKey);
+            r.Packages.Clear(); r.VirtualMachineAdapter = null; r.CrimeFaction.Clear();
+            r.Items = null; r.ActorEffect = null; r.Keywords = null;
+            mod.Npcs.Add(r);
+            recruitNpcs.Add(r);
+        }
+    for (var i = 0; i < recruitNpcs.Count; i++)
+    {
+        var a = new QuestAlias { ID = (uint)i, Name = $"Recruit{i:00}", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved };
+        a.PackageData.Add(hallPkg.ToLink<IPackageGetter>());
+        rq.Aliases.Add(a);
+    }
+    rq.NextAliasID = (uint)recruitNpcs.Count;
+    // (2026-12-04: a recruit came out in other clothes) the recruit record's gear is its kind's (Inventory above),
+    // rolled again for the reference put in the adventurer's place; the DLL (Recruit.cpp, KeepGear) gives the recruit this bare
+    // outfit (as Papyrus SetOutfit: kept in the save) and the adventurer's own gear, worn as they wore it. In the recruiting
+    // block, after its last
+    var bareOutfit = new Outfit(R(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRecruitOutfitBare" };
+    if (bareOutfit.FormKey.ID != idBase + 0x2B0Fu) throw new Exception("the recruits' bare outfit moved: the DLL reads it by ID (Recruit.cpp)");
+    mod.Outfits.Add(bareOutfit);
+    Console.WriteLine($"adventurers' recruiting: quest {rq.FormKey.ID:X} ({rq.Aliases.Count} aliases), factions {rollFaction.FormKey.ID:X} {recruitsFaction.FormKey.ID:X}, globals {gFee.FormKey.ID:X} {gPlace.FormKey.ID:X}, topics {tAsk.FormKey.ID:X}-{tBeaten.FormKey.ID:X}, package {hallPkg.FormKey.ID:X}; {recruitNpcs.Count} recruit records for {kinds.Count} kinds, {recruitNpcs[0].FormKey.ID:X}-{recruitNpcs[^1].FormKey.ID:X}; pay {(paidMissing.Count == 0 ? "answered" : "held")}, not now {(notNowMissing.Count == 0 ? "answered" : "held")}");
+
+    // A party in trouble (plans: "4. Other ideas", "A party in trouble"): of the road's groups the DLL (Rescue.cpp, from
+    // Roads.cpp) puts some in trouble: the group and its attackers placed ahead out of sight, facing each other, both
+    // unaggressive (vanilla's WEScript.pacifyAlias) until the player comes within hearing; then the fight (aggression up and
+    // StartCombat, WEScript.makeAliasAggressiveAndAttackPlayer) and one of them calls for help. The player helped and they
+    // won: a survivor comes up (a force-greet) and thanks the player as the DLL hands over the gift; a lone adventurer
+    // rescued or a sole survivor, never a Brute, may be asked "Why don't you join me?" and joins free (Recruit.cpp). Then
+    // the survivors walk on to an inn. The two sides' factions are copies of vanilla's WEEnemiesFactionA and B (its world
+    // encounters' two sides, each the other's enemy); the attackers are the actors vanilla's world encounters create, by
+    // kind. Its own block, 0x2C00 (0xA400 merged), in a fixed order the DLL reads by ID: the quest, the adventurers'
+    // faction (rank 0 one of them, 1 the one who thanks, 2 the one who thanks and may be asked to join), the attackers'
+    // faction, the state global, the branch and topic said outside a talk (the call), the thanks' branch and topic, the
+    // ask's branch and topic, the five packages, then the attackers' lists: outlaws, the Reach's outlaws, undead and
+    // vampires, mages and witches, the holds, each hold's beasts (a list of lists in the holds' order), and the holds'
+    // own lists. Its lines in 0x2C40 (0xA440).
+    // The state (AGAdvRescueState): 0 none, 1 the standoff, 2 the fight, 3 the thanks (the force-greet), 4 on to an inn,
+    // 5 there (or, with no inn, about where they are).
+    FormKey SR() => KeyIn(0x2C00u);
+    var (ksQuest, ksFaction, ksFoes, ksState) = (SR(), SR(), SR(), SR());
+    var (ksSaid, ksCall, ksThanksBranch, ksThanks, ksAskBranch, ksAsk) = (SR(), SR(), SR(), SR(), SR(), SR());
+    var (ksHold, ksGreet, ksOnward, ksFollow, ksStay) = (SR(), SR(), SR(), SR(), SR());
+    var (ksOutlaws, ksOutlawsReach, ksUndead, ksMages, ksHolds, ksBeasts) = (SR(), SR(), SR(), SR(), SR(), SR());
+    if (ksQuest.ID != idBase + 0x2C00u || ksCall.ID != idBase + 0x2C05u || ksOutlaws.ID != idBase + 0x2C0Fu || ksBeasts.ID != idBase + 0x2C14u)
+        throw new Exception("the rescue's records moved: the DLL reads them by ID (Rescue.cpp)");
+    // aliases: 0 the leader (after the fight, the one who thanks), 1-3 the others, 4-9 and 11-14 the attackers, 10 where
+    // they walk on to. Filled and emptied by the DLL (the attackers by AGAdvRescue.PlaceFoe); no alias makes anyone Essential
+    var sq = new Quest(ksQuest, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRescueQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 60, NextAliasID = 15 };
+    QuestAlias SAlias(uint id, string name) => new() { ID = id, Name = name, Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved };
+    var sAdv = new[] { SAlias(0, "Leader"), SAlias(1, "Adventurer1"), SAlias(2, "Adventurer2"), SAlias(3, "Adventurer3") };
+    // (attackers 7-10, for the strength budget's at most ten, appended after "Onward" as aliases 11-14: no alias ID moves)
+    var sFoes = Enumerable.Range(1, 10).Select(i => SAlias((uint)(i <= 6 ? 3 + i : 4 + i), $"Foe{i}")).ToArray();
+    sq.Aliases.AddRange(sAdv); sq.Aliases.AddRange(sFoes.Take(6)); sq.Aliases.Add(SAlias(10, "Onward")); sq.Aliases.AddRange(sFoes.Skip(6));
+    mod.Quests.Add(sq);
+    var weA = Ed<IFactionGetter>("WEEnemiesFactionA"); var weB = Ed<IFactionGetter>("WEEnemiesFactionB");
+    if (!weA.Relations.Any(r => r.Target.FormKey == weB.FormKey && r.Reaction == CombatReaction.Enemy) || !weB.Relations.Any(r => r.Target.FormKey == weA.FormKey && r.Reaction == CombatReaction.Enemy))
+        throw new Exception("WEEnemiesFactionA and B are not each other's enemies: the rescue's two sides would not fight");
+    var rescueFaction = (Faction)weB.Duplicate(ksFaction);
+    rescueFaction.EditorID = "AGAdvRescueFaction"; rescueFaction.Name = "Adventurer in trouble"; rescueFaction.Flags |= Faction.FactionFlag.HiddenFromPC;
+    var foeFaction = (Faction)weA.Duplicate(ksFoes);
+    foeFaction.EditorID = "AGAdvRescueFoeFaction"; foeFaction.Name = "Adventurers' attackers"; foeFaction.Flags |= Faction.FactionFlag.HiddenFromPC;
+    rescueFaction.Relations.Clear(); foeFaction.Relations.Clear();
+    rescueFaction.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(foeFaction.FormKey), Reaction = CombatReaction.Enemy });
+    foeFaction.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(rescueFaction.FormKey), Reaction = CombatReaction.Enemy });
+    mod.Factions.Add(rescueFaction); mod.Factions.Add(foeFaction);
+    var gRescue = new GlobalShort(ksState, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRescueState", Data = 0 };
+    mod.Globals.Add(gRescue);
+    ConditionFloat RescueIs(CompareOperator op, int v) => GlobalIs(gRescue.FormKey, op, v);
+    ConditionFloat InTrouble(CompareOperator op, int rank) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(rescueFaction.FormKey); return new ConditionFloat { CompareOperator = op, ComparisonValue = rank, Data = d }; }
+    // the call, said outside a talk (Rescue.cpp, through ObjectReference.Say): a plain branch, as the challenge's; the
+    // thanks: the force-greet's blocking branch; the ask: a top-level choice
+    var ssBranch = new DialogBranch(ksSaid, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvBranchRescueSaid", Quest = sq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = 0 };
+    var stBranch = new DialogBranch(ksThanksBranch, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvBranchRescueThanks", Quest = sq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.Blocking };
+    var saBranch = new DialogBranch(ksAskBranch, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvBranchRescueAsk", Quest = sq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+    mod.DialogBranches.Add(ssBranch); mod.DialogBranches.Add(stBranch); mod.DialogBranches.Add(saBranch);
+    DialogTopic STopic(FormKey k, string ed, string? words, DialogBranch b) => new(k, SkyrimRelease.SkyrimSE)
+    {
+        EditorID = ed, Name = words, Priority = 50, Branch = b.ToNullableLink(), Quest = sq.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    var tCall = STopic(ksCall, "AGAdvTopicRescueCall", null, ssBranch);
+    var tThanks = STopic(ksThanks, "AGAdvTopicRescueThanks", null, stBranch);
+    var tRescueAsk = STopic(ksAsk, "AGAdvTopicRescueAsk", Line("Choices", "rescueAsk"), saBranch);
+    ssBranch.StartingTopic.SetTo(tCall.FormKey); stBranch.StartingTopic.SetTo(tThanks.FormKey); saBranch.StartingTopic.SetTo(tRescueAsk.FormKey);
+    // the fragments (AGAdvRescueTIF, attached as well as named): the gift as the thanks begin, the join as the yes ends
+    DialogResponsesAdapter RescueReply(string fragment, bool begin)
+    {
+        var frag = new ScriptFragment { ScriptName = "AGAdvRescueTIF", FragmentName = fragment };
+        return new()
+        {
+            Scripts = { new ScriptEntry { Name = "AGAdvRescueTIF" } },
+            ScriptFragments = begin ? new ScriptFragments { FileName = "AGAdvRescueTIF", OnBegin = frag } : new ScriptFragments { FileName = "AGAdvRescueTIF", OnEnd = frag },
+        };
+    }
+    // the lines: the same texts for every voice (Rescue), the Khajiit's own (FriendlyKhajiit); two versions of each, a
+    // random pair. The call: any of the group, as the fight starts. The thanks: the one who thanks (rank 1 or 2), during
+    // the thanks. The yes: the one who may be asked (rank 2, set by the DLL only for a lone adventurer or a sole survivor
+    // who is not a Brute), never a Brute by temperament too, from the thanks on, with the player's follower place free (as
+    // recruiting's joining answers). Rank 3, the rescued as they move on (Rescue.cpp), says none of these
+    FormKey SL() => KeyIn(0x2C40u);
+    var rescueGroups = new[] { "Rescue", "FriendlyKhajiit" };
+    var calling = new Condition[] { InTrouble(CompareOperator.GreaterThanOrEqualTo, 0), InTrouble(CompareOperator.LessThanOrEqualTo, 2), RescueIs(CompareOperator.EqualTo, 2) };
+    var thanking = new Condition[] { InTrouble(CompareOperator.GreaterThanOrEqualTo, 1), InTrouble(CompareOperator.LessThanOrEqualTo, 2), RescueIs(CompareOperator.EqualTo, 3) };
+    // (and won over, as the DLL keeps them: every recruit record of their kind taken since the thanks, it lets them go and
+    // they refuse as anyone does, Recruit.cpp; the rescue's own ask goes with it, never a yes that joins no one)
+    var joining = new Condition[] { InTrouble(CompareOperator.EqualTo, 2), InFaction(wonOver.FormKey), Temper(CompareOperator.LessThanOrEqualTo, 2), RescueIs(CompareOperator.GreaterThanOrEqualTo, 3), SlotFree() };
+    foreach (var g in rescueGroups)
+    {
+        Info(tCall, g, "callHelp1", SL(), calling, DialogResponses.Flag.Random);
+        Info(tCall, g, "callHelp2", SL(), calling, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd);
+    }
+    foreach (var g in rescueGroups)
+    {
+        // (Goodbye: the thanks' topic has no words of its own, and while the thanks last the menu offered it back as "...",
+        // the thanks again and again; "Why don't you join me?" is asked in the next talk)
+        Info(tThanks, g, "thanks1", SL(), thanking, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = RescueReply("Fragment_Thanks", true);
+        Info(tThanks, g, "thanks2", SL(), thanking, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = RescueReply("Fragment_Thanks", true);
+    }
+    foreach (var g in rescueGroups)
+    {
+        Info(tRescueAsk, g, "joinYes1", SL(), joining, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = RescueReply("Fragment_Join", false);
+        Info(tRescueAsk, g, "joinYes2", SL(), joining, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = RescueReply("Fragment_Join", false);
+    }
+    foreach (var i in tRescueAsk.Responses) i.Conditions.Add(Registered());   // (recruiting needs a registered player)
+    foreach (var t in new[] { tCall, tThanks, tRescueAsk }) mod.DialogTopics.Add(t);
+    // Won over (AGAdvWonOverFaction, kept on the adventurer by the DLL for as long as they exist): a lone adventurer or a
+    // sole survivor rescued (rank 0), or a lone challenger the player beat (rank 1), never a Brute, answers "Want to join
+    // me?" yes, with no roll and no fee (the plain answers keep out of their way: Lone). The DLL holds the roll's rank at
+    // 1 while a recruit record of their kind is free, else 4 (the ask does not show). The rescued say the rescue's own yes
+    // (the Rescue lines, the Khajiit's), except while the rescue's own ask is open to them (the one who may join, the
+    // thanks on); the beaten say the line after "beat me first". In 0x2BC0 (0xA3C0)
+    ConditionFloat WonOverAs(int r) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(wonOver.FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = r, Data = d }; }
+    FormKey RR() => KeyIn(0x2BC0u);
+    Condition[] Respect(int how) => new Condition[] { WonOverAs(how), Asked(CompareOperator.EqualTo, 1), SlotFree(), NotIn(whoFaction.FormKey), NotIn(tagFaction.FormKey), Registered() };
+    Condition[] RescueAskClosed() => new Condition[] { Or(RescueIs(CompareOperator.LessThan, 3)), InTrouble(CompareOperator.NotEqualTo, 2) };
+    foreach (var g in rescueGroups)
+    {
+        var rescued = Respect(0).Concat(RescueAskClosed()).Append(Temper(CompareOperator.LessThanOrEqualTo, 2)).ToArray();
+        Info(tAsk, g, "joinYes1", RR(), rescued, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye, 0, null, "Respect").VirtualMachineAdapter = RecruitReply("Fragment_Join");
+        Info(tAsk, g, "joinYes2", RR(), rescued, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye, 0, null, "Respect").VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    }
+    Info(tAsk, "Arrogant", "joinBeaten", RR(), Respect(1), DialogResponses.Flag.Goodbye, 0, null, "Respect").VirtualMachineAdapter = RecruitReply("Fragment_Join");
+    // "You already have someone": with the player's follower place taken, the answers that lead to joining (the yes, the
+    // fee, "beat me first", the won-over and the rescued yes) are hidden; in their place, vanilla's own answer to its recruit
+    // topic (DialogueFavorGenericFollowBranchTopic 0B0EE6), said as vanilla says it (PlayerFollowerCount == 1, Goodbye) and
+    // played from vanilla's own recording (each INFO shares the vanilla INFO's response, its DNAM, as the hall's move
+    // reply does). Each in the adventurer voices that have its recording: Skyrim - Voices_en0.bsa's
+    // sound\voice\skyrim.esm\<voice>\dialoguefa_dialoguefavorge_<info>_1.fuz, and for FemaleCommoner, MaleCommoner,
+    // MaleCondescending and MaleSoldier the takes of vanilla's follower lines shipped with the hall under vanilla's own file
+    // names (follower_lines_adv.json). Nothing changes on either answer: the roll stays as it was. Its own block, 0x2CC0
+    // (0xA4C0 merged): per vanilla INFO in this order, its voice list, then the recruit topic's answer and the rescue's
+    FormKey AL() => KeyIn(0x2CC0u);
+    var alreadyLines = new (uint Info, string[] Voices)[]
+    {
+        (0x05C829, new[] { "MaleEvenToned", "FemaleEvenToned", "FemaleCommoner", "MaleCommoner", "MaleCondescending", "FemaleElfHaughty", "MaleElfHaughty" }),   // VoicesFollowerNeutral's (the elf voices' takes ship with the hall)
+        (0x0D8DE6, new[] { "MaleNord", "FemaleDarkElf", "MaleDarkElf", "MaleSoldier" }),                                   // VoicesFollowerRough's
+        (0x0D8DE3, new[] { "MaleKhajiit" }),
+        (0x0D8DE4, new[] { "MaleArgonian" }),
+        (0x0D8DE5, new[] { "FemaleOrc", "MaleOrc" }),                                                                       // VoicesFollowerOrc's
+        (0x0FE6F7, new[] { "FemaleNord" }),                                                                                 // (vanilla's for one FemaleNord NPC)
+    };
+    var advVoices = adv.GetProperty("voices").EnumerateObject().SelectMany(g => g.Value.EnumerateArray().Select(v => v.GetString()!)).Distinct().ToList();
+    var unvoiced = advVoices.Where(v => !alreadyLines.Any(a => a.Voices.Contains(v))).ToList();
+    if (unvoiced.Count > 0) Console.WriteLine($"WARNING recruiting: no vanilla \"already have someone\" recording in {string.Join(", ", unvoiced)}; those adventurers still hide the ask with a follower");
+    ConditionFloat FollowerTaken() => GlobalIs(followerCount, CompareOperator.EqualTo, 1);
+    DialogResponses Already(DialogTopic t, uint vanilla, string where, FormList voices, IEnumerable<Condition> conds)
+    {
+        var info = new DialogResponses(AL(), SkyrimRelease.SkyrimSE)
+        {
+            EditorID = $"AGAdvInfoAlready_{vanilla:X6}_{where}", Flags = new DialogResponseFlags { Flags = DialogResponses.Flag.Goodbye },
+            ResponseData = new FormLinkNullable<IDialogResponsesGetter>(new FormKey(ModKey.FromFileName("Skyrim.esm"), vanilla)),
+        };
+        var vt = new GetIsVoiceTypeConditionData(); vt.VoiceTypeOrList.Link.SetTo(voices.FormKey);
+        info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = vt });
+        info.Conditions.AddRange(conds);
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+        return info;
+    }
+    foreach (var (vanillaInfo, voices) in alreadyLines)
+    {
+        var fl = new FormList(AL(), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvVoicesAlready{vanillaInfo:X6}" };
+        foreach (var v in voices.Where(advVoices.Contains)) fl.Items.Add(Ed<IVoiceTypeGetter>(v).ToLink<ISkyrimMajorRecordGetter>());
+        mod.FormLists.Add(fl);
+        // "Want to join me?": a random adventurer or one of AG's recruits whose roll agrees or wants a fight first (the won-over
+        // included: the DLL holds theirs at 1), never a Brute, not challenging or tagging along
+        Already(tAsk, vanillaInfo, "Recruit", fl, new Condition[]
+        {
+            Or(InFaction(visitorFaction.FormKey)), InFaction(recruitsFaction.FormKey), Temper(CompareOperator.LessThanOrEqualTo, 2),
+            Or(Asked(CompareOperator.EqualTo, 1)), Or(Asked(CompareOperator.EqualTo, 2)), Asked(CompareOperator.EqualTo, 7), NotIn(whoFaction.FormKey), NotIn(tagFaction.FormKey),
+            FollowerTaken(), Registered(),
+        });
+        // "Why don't you join me?": the one the rescue's yes is for (rank 2, from the thanks on), never a Brute
+        Already(tRescueAsk, vanillaInfo, "Rescue", fl, new Condition[]
+        {
+            InFaction(visitorFaction.FormKey), InTrouble(CompareOperator.EqualTo, 2), InFaction(wonOver.FormKey), Temper(CompareOperator.LessThanOrEqualTo, 2),
+            RescueIs(CompareOperator.GreaterThanOrEqualTo, 3), FollowerTaken(), Registered(),
+        });
+    }
+    Console.WriteLine($"adventurers' \"already have someone\": {alreadyLines.Length} vanilla answers in {alreadyLines.Sum(a => a.Voices.Length)} voices, both asks");
+    // the packages, on the aliases by the state. Every copy: our quest's, no script, any time of day
+    Package RescuePkg(string src, FormKey k, string ed, IEnumerable<Condition> when)
+    {
+        var pk = (Package)Ed<IPackageGetter>(src).Duplicate(k);
+        pk.EditorID = ed; pk.Conditions.Clear(); pk.OwnerQuest.SetTo(sq.FormKey); pk.VirtualMachineAdapter = null;
+        pk.ScheduleHour = -1; pk.ScheduleMinute = -1; pk.ScheduleDurationInMinutes = 0; pk.ScheduleDayOfWeek = Package.DayOfWeek.Any;
+        pk.Conditions.AddRange(when);
+        mod.Packages.Add(pk);
+        return pk;
+    }
+    // the standoff (1), and the others while the one who thanks talks (3): where they stand (the challenge's hold)
+    var pRescueHold = RescuePkg("dunMarkarthWizard_StayAtCurrentLocationAicantarScene", ksHold, "AGAdvRescuePkgHold",
+        new Condition[] { Or(RescueIs(CompareOperator.EqualTo, 1)), RescueIs(CompareOperator.EqualTo, 3) });
+    // the thanks: the challenge's walk up (vanilla's bounty collector's force-greet, from arm's length), out of a fight
+    var pRescueGreet = RescuePkg("WEBountyCollectorForcegreet", ksGreet, "AGAdvRescuePkgThanks", Calm().Prepend(RescueIs(CompareOperator.EqualTo, 3)));
+    ((PackageDataLocation)pRescueGreet.Data[0x4B]).Location.Radius = 200;
+    pRescueGreet.PreferredSpeed = Package.Speed.Walk;
+    pRescueGreet.Flags &= ~Package.Flag.WeaponDrawn;
+    var rgTopics = pRescueGreet.Data.Values.OfType<PackageDataTopic>().FirstOrDefault() ?? throw new Exception("WEBountyCollectorForcegreet: no topic input");
+    rgTopics.Topics.Clear();
+    rgTopics.Topics.Add(new TopicReference { Reference = new FormLink<IDialogTopicGetter>(tThanks.FormKey) });
+    // on to the inn (4): WERoad06's Travel to the Onward alias; the others follow the leader (the road's: MS11's guard
+    // following Jorleif); there (5): about the place (the tag-along's wait, vanilla's sandbox)
+    var pRescueOnward = RescuePkg("WERoad06Travel", ksOnward, "AGAdvRescuePkgOnward", new[] { RescueIs(CompareOperator.EqualTo, 4) });
+    ((PackageDataLocation)pRescueOnward.Data[0]).Location = ToAlias(10, 256);
+    pRescueOnward.Flags &= ~Package.Flag.WeaponDrawn;
+    var pRescueFollow = RescuePkg("MS11GuardFollowJorleif", ksFollow, "AGAdvRescuePkgFollow", new[] { RescueIs(CompareOperator.EqualTo, 4) });
+    pRescueFollow.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetAlias { Alias = 0 };
+    pRescueFollow.Flags &= ~Package.Flag.WeaponDrawn;
+    var pRescueStay = RescuePkg("DefaultSandboxCurrentLocation1024", ksStay, "AGAdvRescuePkgStay", new[] { RescueIs(CompareOperator.EqualTo, 5) });
+    ((PackageDataLocation)pRescueStay.Data[0]).Location = ToAlias(10, 1024);
+    pRescueStay.Flags &= ~Package.Flag.WeaponDrawn;
+    foreach (var p in new[] { pRescueGreet, pRescueHold, pRescueOnward, pRescueStay }) sAdv[0].PackageData.Add(p.ToLink<IPackageGetter>());
+    foreach (var a in sAdv.Skip(1))
+        foreach (var p in new[] { pRescueHold, pRescueFollow, pRescueStay }) a.PackageData.Add(p.ToLink<IPackageGetter>());
+    foreach (var a in sFoes) a.PackageData.Add(pRescueHold.ToLink<IPackageGetter>());
+    // the attackers as first built: the actors vanilla's world encounters create (each list names them). The DLL no longer
+    // reads these (the strength budget's ladders below replaced them); kept so no later record's ID moves
+    FormList NpcList(FormKey k, string ed, params string[] npcs)
+    {
+        var fl = new FormList(k, SkyrimRelease.SkyrimSE) { EditorID = ed };
+        foreach (var n in npcs) fl.Items.Add(Ed<INpcGetter>(n).ToLink<ISkyrimMajorRecordGetter>());
+        mod.FormLists.Add(fl);
+        return fl;
+    }
+    // bandits: WEJS09 (a merchant set on by bandits), WEJS22; in the Reach Forsworn as well: WE05, WEJS03 (Forsworn attacking
+    // a merchant, the Reach only)
+    NpcList(ksOutlaws, "AGAdvRescueOutlaws", "LvlBanditMelee1H", "LvlBanditMissile");
+    NpcList(ksOutlawsReach, "AGAdvRescueOutlawsReach", "LvlBanditMelee1H", "LvlBanditMissile", "LvlForswornMelee", "LvlForswornMeleeFemale", "LvlForswornMissile");
+    // undead and vampires: the Vigilants' fights, WEDLVigilOfStendarr02 (a vampire) and 03 (skeletons)
+    NpcList(ksUndead, "AGAdvRescueUndead", "LvlVampire", "LvlSkeletonMeleeMixed");
+    // mages and witches: WE20 (a conjurer), WEJS12 (necromancers), WE18 (a witch)
+    NpcList(ksMages, "AGAdvRescueMages", "LvlWarlockConjurer", "LvlWarlockNecromancer", "LvlWitchAny");
+    // beasts by region: the predators vanilla places in each hold's wilds (its regional LvlAnimal*Predator lists, wolves,
+    // bears, sabre cats, spriggans), each as often as vanilla places it there: one entry per 5% of that hold's. A place is in
+    // the hold of the nearest place with a world marker, as the road reads it (Roads.cpp)
+    var beastRe = new System.Text.RegularExpressions.Regex("^Lvl(Animal[A-Za-z]*Predator|Wolf|BearAll|SabreCatAll|Spriggan)$");
+    var beastNpcs = cache.WinningOverrides<INpcGetter>().Where(n => n.EditorID != null && beastRe.IsMatch(n.EditorID)).ToDictionary(n => n.FormKey, n => n);
+    var holdKw = Ed<IKeywordGetter>("LocTypeHold").FormKey;
+    ILocationGetter? HoldOfLoc(ILocationGetter? l)
+    {
+        for (var i = 0; l != null && i < 12; i++)
+        {
+            if (l.Keywords?.Any(k => k.FormKey == holdKw) == true) return l;
+            if (l.ParentLocation.IsNull || !cache.TryResolve<ILocationGetter>(l.ParentLocation.FormKey, out var p)) return null;
+            l = p;
+        }
+        return null;
+    }
+    var tamriel = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x3C);
+    var holdMarks = new List<(float X, float Y, ILocationGetter Hold)>();
+    foreach (var l in cache.WinningOverrides<ILocationGetter>())
+        if (HoldOfLoc(l) is { } h && !l.WorldLocationMarkerRef.IsNull && cache.TryResolve<IPlacedGetter>(l.WorldLocationMarkerRef.FormKey, out var wm) && wm.Placement != null)
+            holdMarks.Add((wm.Placement.Position.X, wm.Placement.Position.Y, h));
+    var placed = new Dictionary<FormKey, Dictionary<FormKey, int>>();
+    foreach (var vm in vanilla)
+        foreach (var ws in vm.Worldspaces.Where(w => w.FormKey == tamriel))
+            foreach (var blk in ws.SubCells)
+                foreach (var sb in blk.Items)
+                    foreach (var c in sb.Items)
+                        foreach (var r in c.Temporary.Concat(c.Persistent).OfType<IPlacedNpcGetter>())
+                        {
+                            if (!beastNpcs.ContainsKey(r.Base.FormKey) || r.Placement == null || holdMarks.Count == 0) continue;
+                            var p = r.Placement.Position;
+                            var inHold = holdMarks.MinBy(m => (m.X - p.X) * (m.X - p.X) + (m.Y - p.Y) * (m.Y - p.Y)).Hold.FormKey;
+                            if (!placed.TryGetValue(inHold, out var byNpc)) placed[inHold] = byNpc = new();
+                            byNpc[r.Base.FormKey] = byNpc.GetValueOrDefault(r.Base.FormKey) + 1;
+                        }
+    var holdsList = new FormList(ksHolds, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRescueBeastHolds" };
+    var beastsList = new FormList(ksBeasts, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvRescueBeasts" };
+    var beastSummary = new List<string>();
+    var holdBeasts = new List<(FormKey Hold, string HoldEd, List<FormKey> Npcs)>();   // (each hold's list, for its strength ladder below)
+    foreach (var (beastHold, byNpc) in placed.OrderBy(x => cache.Resolve<ILocationGetter>(x.Key).EditorID, StringComparer.Ordinal))
+    {
+        var holdEd = cache.Resolve<ILocationGetter>(beastHold).EditorID!;
+        var total = byNpc.Values.Sum();
+        var fl = new FormList(SR(), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvRescueBeasts{holdEd.Replace("HoldLocation", "")}" };
+        foreach (var (npc, n) in byNpc.OrderByDescending(x => x.Value).ThenBy(x => x.Key.ID))
+            for (var i = 0; i < (int)Math.Round(n * 20.0 / total); i++) fl.Items.Add(new FormLink<ISkyrimMajorRecordGetter>(npc));
+        if (fl.Items.Count == 0) throw new Exception($"rescue: no beasts for {holdEd}");
+        mod.FormLists.Add(fl);
+        holdBeasts.Add((beastHold, holdEd, fl.Items.Select(x => x.FormKey).Distinct().ToList()));
+        holdsList.Items.Add(new FormLink<ISkyrimMajorRecordGetter>(beastHold));
+        beastsList.Items.Add(fl.ToLink<ISkyrimMajorRecordGetter>());
+        beastSummary.Add($"{holdEd.Replace("HoldLocation", "")} {string.Join("/", fl.Items.GroupBy(x => x.FormKey).Select(gr => $"{beastNpcs[gr.Key].EditorID!.Replace("LvlAnimal", "")} {gr.Count()}"))}");
+    }
+    if (holdsList.Items.Count != 9) throw new Exception($"rescue: beasts found for {holdsList.Items.Count} holds, not Skyrim's nine");
+    mod.FormLists.Add(holdsList); mod.FormLists.Add(beastsList);
+    // The attackers by strength (plans/adventurers-rescue-scenarios.md, 6b). The DLL asks the engine's own leveled-list
+    // routine at the group LEADER's level: a chief from the ladder's chief list (left out when he alone is more than the
+    // budget's chiefOver), then the rank and file from its main list, alternating the highest tier at or under that level
+    // and the one under it (the lower first, two in three, for vampires), every altMod-th from its second list (a bowman, a
+    // necromancer, a Thalmor mage), until their strength reaches k x the group's (guild.json rescue.budget). Every list here
+    // is a "highest tier at or under" list (no all-levels flag): vanilla's own where it is one (the bandit chiefs, the
+    // Briarhearts, the werewolves), else ours, holding vanilla's per-tier lists or records at vanilla's own entry levels, or
+    // at the record's level for a tier vanilla's lists leave out (Forsworn tier 06, the warlocks' tier 07 chiefs, the
+    // predators' ladder). Appended in 0x2D00 (0xA500 merged), so no earlier record moves; the DLL finds them through
+    // rescue_strength.json, which names them, with every attacker's strength and every adventurer kind's by level.
+    // Strength (Lanchester's square law, the plan's section 2 and its scratch model sim.py/budget.py): per actor, effective
+    // health x damage per second, health = health / (1 - armour's cut); a group's = (sum of the square roots)^2, a summon
+    // counted as one more. Each actor's numbers come from its record at its own level as the model read them: health and
+    // skills by the class formula, the expected weapon and armour of its leveled gear, its spell from the model's table.
+    FormKey RB() => KeyIn(0x2D00u);
+    var rsInv = System.Globalization.CultureInfo.InvariantCulture;
+    float RsRound(double x, string f) => float.Parse(x.ToString(f, rsInv), rsInv);
+    float RsGmst(string n, float dflt)
+    {
+        var g = cache.WinningOverrides<IGameSettingGetter>().FirstOrDefault(x => x.EditorID == n);
+        return g is IGameSettingFloatGetter f ? f.Data ?? dflt : g is IGameSettingIntGetter i ? i.Data ?? dflt : dflt;
+    }
+    var rsHpBonus = RsGmst("fNPCHealthLevelBonus", float.NaN); var rsHms = RsGmst("iAVDhmsLevelUp", float.NaN);
+    var rsSkillUp = RsGmst("iAVDSkillsLevelUp", float.NaN); var rsSkillStart = RsGmst("iAVDSkillStart", 15f);   // (not in Skyrim.esm: the engine's 15)
+    if (float.IsNaN(rsHpBonus) || float.IsNaN(rsHms) || float.IsNaN(rsSkillUp)) throw new Exception("rescue: a level-up game setting is missing from the masters");
+    INpcGetter RsVia(INpcGetter n, NpcConfiguration.TemplateFlag f)
+    {
+        var t = n;
+        for (var i = 0; i < 12 && t.Configuration.TemplateFlags.HasFlag(f) && !t.Template.IsNull; i++)
+            if (cache.TryResolve<INpcGetter>(t.Template.FormKey, out var tt)) t = tt; else break;
+        return t;
+    }
+    // the record's fixed level; -1 when it is levelled with the player
+    int RsLevel(INpcGetter n) => RsVia(n, NpcConfiguration.TemplateFlag.Stats).Configuration.Level is INpcLevelGetter l ? l.Level : -1;
+    (float hp, float mp, Dictionary<Skill, float> sk) RsStats(INpcGetter n, int L)
+    {
+        var st = RsVia(n, NpcConfiguration.TemplateFlag.Stats); var tr = RsVia(n, NpcConfiguration.TemplateFlag.Traits);
+        var race = cache.Resolve<IRaceGetter>(tr.Race.FormKey); var cls = cache.Resolve<IClassGetter>(st.Class.FormKey);
+        var c = st.Configuration; float hp = race.Starting[BasicStat.Health] + c.HealthOffset, mp = race.Starting[BasicStat.Magicka] + c.MagickaOffset;
+        var sk = new Dictionary<Skill, float>();
+        if (c.Flags.HasFlag(NpcConfiguration.Flag.AutoCalcStats))
+        {
+            float wH = cls.StatWeights[BasicStat.Health], wM = cls.StatWeights[BasicStat.Magicka], wS = cls.StatWeights[BasicStat.Stamina], tot = wH + wM + wS;
+            var pts = rsHms * (L - 1);
+            if (tot > 0) { hp += pts * wH / tot; mp += pts * wM / tot; }
+            hp += rsHpBonus * (L - 1);
+            var sw = cls.SkillWeights.Values.Sum(x => (float)x);
+            foreach (var (s, w) in cls.SkillWeights)
+            {
+                var boost = new[] { race.SkillBoost0, race.SkillBoost1, race.SkillBoost2, race.SkillBoost3, race.SkillBoost4, race.SkillBoost5, race.SkillBoost6 }
+                    .Where(b => b != null).Where(b => (int)b.Skill == (int)s).Sum(b => (float)b.Boost);
+                sk[s] = rsSkillStart + boost + (sw > 0 ? rsSkillUp * (L - 1) * w / sw : 0);
+            }
+        }
+        else if (st.PlayerSkills != null)
+        {
+            hp = race.Starting[BasicStat.Health] + st.PlayerSkills.Health + c.HealthOffset; mp = race.Starting[BasicStat.Magicka] + st.PlayerSkills.Magicka + c.MagickaOffset;
+            foreach (var (s, v) in st.PlayerSkills.SkillValues) sk[s] = v + st.PlayerSkills.SkillOffsets[s];
+        }
+        return (hp, mp, sk);
+    }
+    // a leveled item list at level L: the expected items (weight, item), as the engine's flags pick them
+    List<(double w, T it)> RsItems<T>(FormKey k, int L, int depth = 0) where T : class, ISkyrimMajorRecordGetter
+    {
+        var res = new List<(double, T)>();
+        if (depth > 10) return res;
+        if (cache.TryResolve<T>(k, out var it)) { res.Add((1, it)); return res; }
+        if (!cache.TryResolve<ILeveledItemGetter>(k, out var li)) return res;
+        var ents = (li.Entries ?? new List<ILeveledItemEntryGetter>()).Where(e => e.Data != null && e.Data.Level <= L).ToList();
+        if (ents.Count == 0) return res;
+        if (li.Flags.HasFlag(LeveledItem.Flag.UseAll)) { foreach (var e in ents) res.AddRange(RsItems<T>(e.Data!.Reference.FormKey, L, depth + 1)); return res; }
+        if (!li.Flags.HasFlag(LeveledItem.Flag.CalculateFromAllLevelsLessThanOrEqualPlayer)) { var top = ents.Max(e => e.Data!.Level); ents = ents.Where(e => e.Data!.Level == top).ToList(); }
+        double none = li.ChanceNone / 100.0; if (none > 1) none /= 100.0;
+        foreach (var e in ents) foreach (var (ww, x) in RsItems<T>(e.Data!.Reference.FormKey, L, depth + 1)) res.Add((ww * (1 - none) / ents.Count, x));
+        return res;
+    }
+    List<(double w, T it)> RsGear<T>(INpcGetter n, int L) where T : class, ISkyrimMajorRecordGetter
+    {
+        var inv = RsVia(n, NpcConfiguration.TemplateFlag.Inventory);
+        var res = new List<(double, T)>();
+        foreach (var it in inv.Items ?? new List<IContainerEntryGetter>()) res.AddRange(RsItems<T>(it.Item.Item.FormKey, L));
+        if (!inv.DefaultOutfit.IsNull && cache.TryResolve<IOutfitGetter>(inv.DefaultOutfit.FormKey, out var o))
+            foreach (var it in o.Items ?? new List<IFormLinkGetter<IOutfitTargetGetter>>()) res.AddRange(RsItems<T>(it.FormKey, L));
+        return res;
+    }
+    // the record's numbers at level L, rounded as the model's tables hold them (health, magicka, weapon, skill, armour)
+    (float hp, float mp, string wtype, float wd, float wsp, float wsk, float ar, float arsk, float unarmed, bool armed, bool playable) RsRow(INpcGetter n, int L)
+    {
+        var (hp, mp, sk) = RsStats(n, L);
+        var tr = RsVia(n, NpcConfiguration.TemplateFlag.Traits); var race = cache.Resolve<IRaceGetter>(tr.Race.FormKey);
+        var ws = RsGear<IWeaponGetter>(n, L);
+        string wtype = "none"; double wd = 0, wsp = 0, wsk = 0;
+        if (ws.Count > 0)
+        {
+            var bows = ws.Where(x => x.it.Data?.AnimationType == WeaponAnimationType.Bow).ToList();
+            var melee = ws.Where(x => x.it.Data?.AnimationType != WeaponAnimationType.Bow && x.it.Data?.AnimationType != WeaponAnimationType.Staff && (x.it.BasicStats?.Damage ?? 0) > 0).ToList();
+            var pick = bows.Sum(x => x.w) > melee.Sum(x => x.w) ? bows : melee;
+            if (pick.Count > 0)
+            {
+                var tot = pick.Sum(x => x.w);
+                wd = pick.Sum(x => x.w * (x.it.BasicStats?.Damage ?? 0)) / tot; wsp = pick.Sum(x => x.w * (x.it.Data?.Speed ?? 1)) / tot;
+                var an = pick.GroupBy(x => x.it.Data!.AnimationType).OrderByDescending(g => g.Sum(x => x.w)).First().Key;
+                wtype = an.ToString();
+                var skill = an == WeaponAnimationType.Bow ? Skill.Archery : an is WeaponAnimationType.TwoHandAxe or WeaponAnimationType.TwoHandSword ? Skill.TwoHanded : Skill.OneHanded;
+                wsk = sk.TryGetValue(skill, out var v) ? v : rsSkillStart;
+            }
+        }
+        var arms = RsGear<IArmorGetter>(n, L);
+        var ar = arms.Sum(x => x.w * x.it.ArmorRating);
+        var heavy = arms.Where(x => x.it.BodyTemplate?.ArmorType == ArmorType.HeavyArmor).Sum(x => x.w * x.it.ArmorRating);
+        var light = arms.Where(x => x.it.BodyTemplate?.ArmorType == ArmorType.LightArmor).Sum(x => x.w * x.it.ArmorRating);
+        var arType = heavy > light ? "Heavy" : light > 0 ? "Light" : "none";
+        double arsk = arType == "Heavy" ? (sk.TryGetValue(Skill.HeavyArmor, out var h) ? h : rsSkillStart) : arType == "Light" ? (sk.TryGetValue(Skill.LightArmor, out var l2) ? l2 : rsSkillStart) : 0;
+        return (RsRound(hp, "F0"), RsRound(mp, "F0"), wtype, RsRound(wd, "F1"), RsRound(wsp, "F2"), RsRound(wsk, "F0"), RsRound(ar, "F0"), RsRound(arsk, "F0"),
+            race.UnarmedDamage, ws.Count > 0, race.Flags.HasFlag(Race.Flag.Playable));
+    }
+    // the model's spells (magnitude, kind, cost): fire-and-forget, concentration, a vampire's Drain Life (it heals the vampire)
+    var rsSpells = new Dictionary<string, (float Mag, string Kind, float Cost)>
+    {
+        ["Flames"] = (8, "conc", 14), ["Frostbite"] = (8, "conc", 19), ["Sparks"] = (8, "conc", 16), ["Firebolt"] = (25, "ff", 41), ["IceSpike"] = (25, "ff", 51),
+        ["LightningBolt"] = (25, "ff", 60), ["Fireball"] = (40, "ff", 86), ["IceStorm"] = (40, "ff", 95), ["ChainLightning"] = (40, "ff", 124), ["Incinerate"] = (60, "ff", 171),
+        ["Thunderbolt"] = (60, "ff", 198),
+        ["Drain02"] = (8, "drain", 4), ["Drain03"] = (10, "drain", 5), ["Drain04"] = (12, "drain", 6), ["Drain05"] = (13, "drain", 7), ["Drain06"] = (14, "drain", 8), ["Drain07"] = (15, "drain", 9),
+    };
+    const double rsDrain = 2.5;   // the model's weight on Drain Life's healing (budget.py DRAIN)
+    float RsDr(float ar, float arsk) => Math.Min(0.8f, ar * (1 + 1.5f * Math.Min(100f, arsk) / 100) * 0.0012f);
+    RescueUnit RsHumanoid(INpcGetter n, int L, bool dual = false, string? spell = null, RescueUnit? summon = null)
+    {
+        var r = RsRow(n, L);
+        var sk = Math.Min(100f, r.wsk);
+        float hit, interval, chance;
+        if (r.wtype == "Bow") { hit = (r.wd + 10) * (1 + 2 * sk / 100); interval = 2.5f; chance = 0.6f; }
+        else if (r.wtype == "none" || r.wd == 0) { hit = 4 * (1 + 2 * sk / 100); interval = 1.5f; chance = 0.7f; }
+        else { hit = r.wd * (1 + 2 * sk / 100); interval = 1.5f / Math.Max(0.5f, r.wsp); chance = 0.7f; if (dual) interval /= 1.6f; }
+        return new RescueUnit { Ed = n.EditorID ?? "", Key = n.FormKey, Level = L, Hp = r.hp, Mp = r.mp, Dr = RsDr(r.ar, r.arsk), Hit = hit, Interval = interval, Chance = chance, Spell = spell, Summon = summon };
+    }
+    RescueUnit RsCreature(INpcGetter n, float bonus = 0)
+    {
+        var L = RsLevel(n);
+        var r = RsRow(n, L);
+        return new RescueUnit { Ed = n.EditorID ?? "", Key = n.FormKey, Level = L, Hp = r.hp, Mp = r.mp, Dr = RsDr(r.ar, r.arsk), Hit = r.unarmed + bonus, Interval = 1.5f, Chance = 0.7f };
+    }
+    double RsPower(RescueUnit u)
+    {
+        double dps = u.Hit * u.Chance / u.Interval;
+        if (u.Spell != null)
+        {
+            var (mag, kind, _) = rsSpells[u.Spell];
+            var sdps = kind == "ff" ? mag * 0.75 / 2.5 : mag * 1.5 * 0.8 / 1.5 * (kind == "drain" ? 2 : 1);
+            dps = Math.Max(dps, sdps);
+        }
+        var p = u.Hp / (1 - u.Dr) * dps;
+        return u.Spell != null && rsSpells[u.Spell].Kind == "drain" ? p * rsDrain : p;
+    }
+    double RsRoot(RescueUnit u) => Math.Sqrt(RsPower(u)) + (u.Summon != null ? Math.Sqrt(RsPower(u.Summon)) : 0);
+    // a record's strongest damage spell of the model's table, by name (its own spells and its leveled spell lists at its level)
+    string? RsBestSpell(INpcGetter n, int L)
+    {
+        var names = new List<string>();
+        void Walk(FormKey k, int depth)
+        {
+            if (depth > 8) return;
+            if (cache.TryResolve<ISpellGetter>(k, out var s)) { if (s.EditorID != null) names.Add(s.EditorID.Replace("RightHand", "").Replace("LeftHand", "")); return; }
+            if (!cache.TryResolve<ILeveledSpellGetter>(k, out var ls)) return;
+            var ents = (ls.Entries ?? new List<ILeveledSpellEntryGetter>()).Where(e => e.Data != null && e.Data.Level <= L).ToList();
+            if (ents.Count == 0) return;
+            if (!ls.Flags.HasFlag(LeveledSpell.Flag.CalculateFromAllLevelsLessThanOrEqualPlayer)) { var top = ents.Max(e => e.Data!.Level); ents = ents.Where(e => e.Data!.Level == top).ToList(); }
+            foreach (var e in ents) Walk(e.Data!.Reference.FormKey, depth + 1);
+        }
+        foreach (var x in RsVia(n, NpcConfiguration.TemplateFlag.SpellList).ActorEffect ?? new List<IFormLinkGetter<ISpellRecordGetter>>()) Walk(x.FormKey, 0);
+        return names.Where(x => rsSpells.TryGetValue(x, out var sp) && sp.Kind != "drain").OrderByDescending(x => rsSpells[x].Mag).ThenByDescending(x => rsSpells[x].Cost).FirstOrDefault();
+    }
+    RescueUnit RsNamed(string ed) => RsCreature(Ed<INpcGetter>(ed));
+    // an attacker as the model reads it: vampires drain by tier, the warlocks' spells and atronachs by tier, werewolves' claws
+    // by tier, the ice wolf's frost bite, a Thalmor wizard's strongest spell; a creature (no weapon, not a playable race) by
+    // its race's unarmed damage; anyone else by their weapon
+    RescueUnit RsAttacker(INpcGetter n)
+    {
+        var ed = n.EditorID ?? "";
+        var L = RsLevel(n);
+        System.Text.RegularExpressions.Match M(string re) => System.Text.RegularExpressions.Regex.Match(ed, re);
+        int T(System.Text.RegularExpressions.Match m) => int.Parse(m.Groups[1].Value);
+        System.Text.RegularExpressions.Match m;
+        if ((m = M(@"^(?:DLC1)?EncVampire0(\d)")).Success) return RsHumanoid(n, L, spell: T(m) >= 2 ? $"Drain0{T(m)}" : null);
+        if ((m = M(@"^EncWarlockAtro0(\d)Boss")).Success) return RsHumanoid(n, L, spell: T(m) >= 6 ? "ChainLightning" : "IceSpike", summon: RsNamed("SummonAtronachStorm"));
+        if ((m = M(@"^EncWarlockAtro0(\d)")).Success)
+            return RsHumanoid(n, L, spell: T(m) switch { <= 2 => "Flames", 3 => "Firebolt", 4 or 5 => "IceSpike", _ => "ChainLightning" },
+                summon: RsNamed(T(m) switch { 1 => "EncSummonFamiliar", 2 or 3 => "SummonAtronachFlame", 4 => "SummonAtronachFrost", _ => "SummonAtronachStorm" }));
+        if ((m = M(@"^EncWarlockNecro0(\d)")).Success) return RsHumanoid(n, L, spell: T(m) >= 5 ? "IceStorm" : T(m) >= 2 ? "IceSpike" : "Frostbite");
+        if ((m = M(@"^EncWarlockFire0(\d)Boss")).Success) return RsHumanoid(n, L, spell: T(m) >= 6 ? "Incinerate" : T(m) >= 4 ? "Fireball" : "Firebolt");
+        if ((m = M(@"^EncWerewolf0(\d)")).Success) return RsCreature(n, T(m) switch { 1 => 0, 2 => 5, 3 => 10, 4 => 15, 5 => 20, _ => 25 });
+        if (ed == "EncWolfIce") return RsCreature(n, 15);
+        if (M(@"^EncThalmor\d\dMagic").Success) return RsHumanoid(n, L, spell: RsBestSpell(n, L));
+        var r = RsRow(n, L);
+        return !r.armed && !r.playable ? RsCreature(n) : RsHumanoid(n, L);
+    }
+    // the lists
+    LeveledNpc RsList(string ed, IEnumerable<(short Level, FormKey Ref)> entries)
+    {
+        var l = new LeveledNpc(RB(), SkyrimRelease.SkyrimSE) { EditorID = ed, Flags = 0, Entries = new() };
+        foreach (var (lv, r) in entries.OrderBy(e => e.Level))
+            l.Entries.Add(new LeveledNpcEntry { Data = new LeveledNpcEntryData { Level = lv, Count = 1, Reference = new FormLink<INpcSpawnGetter>(r) } });
+        mod.LeveledNpcs.Add(l);
+        return l;
+    }
+    List<(short Level, FormKey Ref)> RsEntries(string vanillaEd) =>
+        Ed<ILeveledNpcGetter>(vanillaEd).Entries!.Where(e => e.Data != null).Select(e => (e.Data!.Level, e.Data.Reference.FormKey)).ToList();
+    // every NPC record a list can give, at any level
+    IEnumerable<INpcGetter> RsLeaves(FormKey k, int depth = 0)
+    {
+        if (depth > 10) yield break;
+        // (ours are not in the link cache: the plugin being built)
+        if ((cache.TryResolve<ILeveledNpcGetter>(k, out var vl) ? vl : mod.LeveledNpcs.FirstOrDefault(x => x.FormKey == k)) is { } l) { foreach (var e in l.Entries ?? new List<ILeveledNpcEntryGetter>()) if (e.Data != null) foreach (var x in RsLeaves(e.Data.Reference.FormKey, depth + 1)) yield return x; }
+        else if (cache.TryResolve<INpcGetter>(k, out var n)) yield return n;
+    }
+    short RsTopLevel(FormKey k) => (short)RsLeaves(k).Select(RsLevel).Max();
+    // a tier vanilla's lists leave out: the next tier's per-tier lists (05 -> 06) at their record's level, as many as the
+    // list holds at its top
+    IEnumerable<(short, FormKey)> RsNextTier(List<(short Level, FormKey Ref)> list, string from, string to)
+    {
+        var top = list.Max(e => e.Level);
+        foreach (var e in list.Where(e => e.Level == top))
+        {
+            var next = Ed<ILeveledNpcGetter>(cache.Resolve<ILeveledNpcGetter>(e.Ref).EditorID!.Replace(from, to)).FormKey;
+            yield return (RsTopLevel(next), next);
+        }
+    }
+    var lBanditMelee = RsList("AGAdvRescueBanditMelee", RsEntries("LCharBanditMelee1H"));
+    var lBanditBow = RsList("AGAdvRescueBanditMissile", RsEntries("LCharBanditMissile"));
+    var fMelee = RsEntries("LCharForswornMelee1H"); var fBow = RsEntries("LCharForswornMissile");
+    var lForswornMelee = RsList("AGAdvRescueForswornMelee", fMelee.Concat(RsNextTier(fMelee, "05", "06")));
+    var lForswornBow = RsList("AGAdvRescueForswornMissile", fBow.Concat(RsNextTier(fBow, "05", "06")));
+    // the warlocks' chiefs, as the model leads them: a fire chief to tier 04, from tier 05 a fire or a conjurer chief (two
+    // entries at one level: the engine picks either); tier 07's chiefs at their level
+    var wFire = RsEntries("LCharWarlockBossFire");
+    var wConj = RsEntries("LCharWarlockBossConjurer").Where(e => int.Parse(System.Text.RegularExpressions.Regex.Match(cache.Resolve<ILeveledNpcGetter>(e.Ref).EditorID!, @"Warlock0(\d)Boss").Groups[1].Value) >= 5);
+    var w7 = new[] { "LCharWarlock07BossFire", "LCharWarlock07BossConjurer" }.Select(x => Ed<ILeveledNpcGetter>(x).FormKey).Select(k => (RsTopLevel(k), k));
+    var lWarlockChief = RsList("AGAdvRescueWarlockChief", wFire.Concat(wConj).Concat(w7));
+    var lWarlock = RsList("AGAdvRescueWarlockConjurer", RsEntries("LCharWarlockConjurer"));
+    var lNecro = RsList("AGAdvRescueWarlockNecromancer", RsEntries("LCharWarlockNecromancer"));
+    var lVampireChief = RsList("AGAdvRescueVampireChief", RsEntries("LCharVampireBoss"));
+    var lVampire = RsList("AGAdvRescueVampire", RsEntries("LCharVampire"));
+    var lGargoyle = RsList("AGAdvRescueGargoyle", RsEntries("LCharGargoyle"));
+    var lThalmorChief = RsList("AGAdvRescueThalmorChief", RsEntries("LCharThalmorMagicBoss"));
+    var lThalmor = RsList("AGAdvRescueThalmorMelee", RsEntries("LCharThalmorMelee1H"));
+    var lThalmorMage = RsList("AGAdvRescueThalmorMagic", RsEntries("LCharThalmorMagic"));
+    // the beasts' chief: the biggest predator at or under the level, then the giants (LCharGiant); their pack: wolves (at
+    // LCharWolf's level 1), ice wolves, snowy sabre cats, cave bears, frost trolls. Each at its record's level
+    FormKey Npc(string ed) => Ed<INpcGetter>(ed).FormKey;
+    (short, FormKey) AtOwn(string ed) => ((short)RsLevel(Ed<INpcGetter>(ed)), Npc(ed));
+    var lPredatorChief = RsList("AGAdvRescuePredatorChief", new[] { AtOwn("EncSabreCat"), AtOwn("EncBear"), AtOwn("EncTroll"), AtOwn("EncBearCave"), AtOwn("EncBearSnow"),
+        AtOwn("EncTrollFrost"), (RsTopLevel(Ed<ILeveledNpcGetter>("LCharGiant").FormKey), Ed<ILeveledNpcGetter>("LCharGiant").FormKey) });
+    var lPack = RsList("AGAdvRescuePack", new[] { (RsEntries("LCharWolf").Where(e => e.Ref == Npc("EncWolf")).Min(e => e.Level), Npc("EncWolf")), AtOwn("EncWolfIce"),
+        AtOwn("EncSabreCatSnow"), AtOwn("EncBearCave"), AtOwn("EncTrollFrost") });
+    // (AGAdvRescuePredatorChief and AGAdvRescuePack, one ladder for every hold, gave way to each hold's own below; kept so
+    // no later record's ID moves)
+    // Each hold's beasts: the predators its own list holds (AGAdvRescueBeasts<hold>, above), every record those leveled
+    // actors can give, each at the lowest entry level vanilla's own lists give it at, so the leader's level picks the
+    // hold's biggest beast at or under it; the chief's list adds the giants (LCharGiant, at their level) where the hold
+    // has a giant camp (a LocTypeGiantCamp location in it)
+    var campKw = Ed<IKeywordGetter>("LocTypeGiantCamp").FormKey;
+    var campHolds = cache.WinningOverrides<ILocationGetter>().Where(l => l.Keywords?.Any(k => k.FormKey == campKw) == true)
+        .Select(l => HoldOfLoc(l)?.FormKey).OfType<FormKey>().ToHashSet();
+    var giants = Ed<ILeveledNpcGetter>("LCharGiant").FormKey;
+    var holdLadders = new List<(FormKey Hold, string Short, FormKey Chief, FormKey Pack)>();
+    foreach (var (bHold, holdEd, npcs) in holdBeasts)
+    {
+        var at = new Dictionary<FormKey, short>();
+        foreach (var npc in npcs)
+        {
+            var n = cache.Resolve<INpcGetter>(npc);
+            if (cache.TryResolve<ILeveledNpcGetter>(n.Template.FormKey, out var top))
+            {
+                foreach (var e in (top.Entries ?? new List<ILeveledNpcEntryGetter>()).Where(e => e.Data != null))
+                    foreach (var leaf in RsLeaves(e.Data!.Reference.FormKey))
+                        at[leaf.FormKey] = at.TryGetValue(leaf.FormKey, out var lv) ? Math.Min(lv, e.Data.Level) : e.Data.Level;
+            }
+            else at[n.FormKey] = (short)RsLevel(n);
+        }
+        var shortName = holdEd.Replace("HoldLocation", "");
+        var pack = RsList($"AGAdvRescuePack{shortName}", at.Select(x => (x.Value, x.Key)));
+        var chief = campHolds.Contains(bHold) ? RsList($"AGAdvRescueChief{shortName}", at.Select(x => (x.Value, x.Key)).Append((RsTopLevel(giants), giants))).FormKey : pack.FormKey;
+        holdLadders.Add((bHold, shortName, chief, pack.FormKey));
+    }
+    // the ladders: kind 0 outlaws (bandits; in the Reach bandits or Forsworn), 1 beasts (the hold's own; from rank B
+    // werewolves too), 2 undead and vampires (vampires with gargoyles, their creatures, beside them: one in two of the rank
+    // and file), 3 mages, 4 Thalmor. A ladder with a hold is had only there. A kind's fight is one of its ladders that has
+    // attackers at the leader's level, picked evenly
+    var vanillaTop = new Func<string, FormKey>(x => { var l = Ed<ILeveledNpcGetter>(x); if (l.Flags.HasFlag(LeveledNpc.Flag.CalculateFromAllLevelsLessThanOrEqualPlayer)) throw new Exception($"rescue: {x} is an all-levels list, not a highest-tier one"); return l.FormKey; });
+    var reachHold = Ed<ILocationGetter>("ReachHoldLocation").FormKey;
+    var ladders = new List<(string Name, int Kind, FormKey[] Chiefs, FormKey Main, FormKey? Alt, int AltMod, int AltAt, bool LowFirst, FormKey? Hold, int FromRank)>
+    {
+        ("bandits", 0, new[] { vanillaTop("LCharBanditBoss") }, lBanditMelee.FormKey, lBanditBow.FormKey, 3, 2, false, null, 0),
+        ("forsworn", 0, new[] { vanillaTop("LCharForswornBossMelee1H") }, lForswornMelee.FormKey, lForswornBow.FormKey, 3, 2, false, reachHold, 0),
+        ("werewolves", 1, new[] { vanillaTop("LCharWerewolfBoss") }, vanillaTop("LCharWerewolf"), null, 0, 0, false, null, 3),
+        ("vampires", 2, new[] { lVampireChief.FormKey }, lVampire.FormKey, lGargoyle.FormKey, 2, 1, true, null, 0),
+        ("warlocks", 3, new[] { lWarlockChief.FormKey }, lWarlock.FormKey, lNecro.FormKey, 2, 1, false, null, 0),
+        ("thalmor", 4, new[] { lThalmorChief.FormKey }, lThalmor.FormKey, lThalmorMage.FormKey, 3, 2, false, null, 0),
+    };
+    foreach (var h in holdLadders) ladders.Add(("predators", 1, new[] { h.Chief }, h.Pack, null, 0, 0, false, h.Hold, 0));
+    string Fk(FormKey k) => $"{k.ModKey.FileName}:{k.ID:X6}";
+    // every attacker the ladders can give, at its own (fixed) level
+    var rsUnits = new Dictionary<FormKey, RescueUnit>();
+    foreach (var ld in ladders)
+        foreach (var lk in ld.Chiefs.Append(ld.Main).Concat(ld.Alt is { } a ? new[] { a } : Array.Empty<FormKey>()))
+            foreach (var n in RsLeaves(lk))
+            {
+                if (rsUnits.ContainsKey(n.FormKey)) continue;
+                if (RsLevel(n) < 1) throw new Exception($"rescue: {n.EditorID} is levelled with the player; the ladders hold fixed-level tiers only");
+                rsUnits[n.FormKey] = RsAttacker(n);
+            }
+    // every leveled list the ladders reach, ours and vanilla's, for re-running the model on the lists themselves
+    var rsAllLists = new List<ILeveledNpcGetter>();
+    void RsListsOf(FormKey k, int depth)
+    {
+        if (depth > 10 || rsAllLists.Any(x => x.FormKey == k)) return;
+        ILeveledNpcGetter? l = cache.TryResolve<ILeveledNpcGetter>(k, out var vl) ? vl : mod.LeveledNpcs.FirstOrDefault(x => x.FormKey == k);
+        if (l == null) return;
+        rsAllLists.Add(l);
+        foreach (var e in l.Entries ?? new List<ILeveledNpcEntryGetter>()) if (e.Data != null) RsListsOf(e.Data.Reference.FormKey, depth + 1);
+    }
+    foreach (var ld in ladders) foreach (var lk in ld.Chiefs.Append(ld.Main).Concat(ld.Alt is { } a ? new[] { a } : Array.Empty<FormKey>())) RsListsOf(lk, 0);
+    // the adventurers: each of vanilla's adventurer kinds (LvlWEAdventurer's leaves, by sub-list) at every level a random
+    // adventurer can have (1-120: rank A runs up to the S level, at most 120), gear at that level, as the model takes them
+    var advClass = new Dictionary<string, string> { ["WEAdventurerBerserkerSubChar"] = "Berserker", ["WEAdventurerDualPoisonerSubChar"] = "Scout",
+        ["WEAdventurerRangedConjurerSubChar"] = "Conjurer", ["WEAdventurerWarriorDualSubChar"] = "DualWarrior", ["WEAdventurerWarriorSubChar"] = "Warrior",
+        ["WEAdventurerSpellswordSubChar"] = "Spellsword", ["WEAdventurerBrawlerSubChar"] = "Brawler", ["WEAdventurerBattlemageAllSubChar"] = "Battlemage",
+        ["WEAdventurerMageShieldStaffAllSubChar"] = "Sorcerer" };
+    const int rsMaxLevel = 120;
+    var rsAdv = new List<(INpcGetter Npc, string Cls, List<RescueUnit> ByLevel)>();
+    foreach (var e in Ed<ILeveledNpcGetter>("WEAdventurerSubChar").Entries!.Where(e => e.Data != null))
+    {
+        var sub = cache.Resolve<ILeveledNpcGetter>(e.Data!.Reference.FormKey);
+        if (!advClass.TryGetValue(sub.EditorID!, out var cls)) throw new Exception($"rescue: {sub.EditorID} is an adventurer kind the model has no class for");
+        foreach (var n in RsLeaves(sub.FormKey).DistinctBy(x => x.FormKey))
+        {
+            var byLevel = new List<RescueUnit>();
+            for (var lv = 1; lv <= rsMaxLevel; lv++)
+                byLevel.Add(cls switch
+                {
+                    "Scout" or "DualWarrior" => RsHumanoid(n, lv, dual: true),
+                    "Conjurer" => RsHumanoid(n, lv, summon: RsNamed(lv >= 35 ? "SummonAtronachStorm" : lv >= 20 ? "SummonAtronachFrost" : lv >= 10 ? "SummonAtronachFlame" : "EncSummonFamiliar")),
+                    "Spellsword" => RsHumanoid(n, lv, spell: "Flames"),
+                    "Battlemage" or "Sorcerer" => RsHumanoid(n, lv, spell: lv >= 20 ? "Firebolt" : lv >= 5 ? "Fireball" : "Flames"),
+                    _ => RsHumanoid(n, lv),
+                });
+            rsAdv.Add((n, cls, byLevel));
+        }
+    }
+    // rescue_strength.json (the DLL's: Data/SKSE/Plugins/AdventurersGuild/Hall/, merge_npcs.sh puts it there) and
+    // rescue_units.json (the model's numbers behind it, for re-running the fight model; not shipped)
+    var rsOpts = new JsonSerializerOptions { WriteIndented = false };
+    double R4(double x) => Math.Round(x, 4);
+    object UnitStats(RescueUnit u) => new { ed = u.Ed, level = u.Level, hp = u.Hp, dr = R4(u.Dr), hit = R4(u.Hit), interval = R4(u.Interval), chance = u.Chance, mp = u.Mp, spell = u.Spell,
+        summon = u.Summon == null ? null : new { ed = u.Summon.Ed, level = u.Summon.Level, hp = u.Summon.Hp, dr = R4(u.Summon.Dr), hit = R4(u.Summon.Hit), interval = R4(u.Summon.Interval), chance = u.Summon.Chance },
+        power = R4(RsPower(u)), root = R4(RsRoot(u)) };
+    var ladderJson = ladders.Select(l => new { name = l.Name, kind = l.Kind, chiefs = l.Chiefs.Select(Fk).ToArray(), main = Fk(l.Main), alt = l.Alt is { } a ? Fk(a) : null,
+        altMod = l.AltMod, altAt = l.AltAt, lowFirst = l.LowFirst, hold = l.Hold is { } hk ? Fk(hk) : null, fromRank = l.FromRank,
+        lists = new[] { l.Main }.Concat(l.Chiefs).Concat(l.Alt is { } b ? new[] { b } : Array.Empty<FormKey>()).Distinct().ToDictionary(Fk,
+            k => (cache.TryResolve<ILeveledNpcGetter>(k, out var vl) ? vl : mod.LeveledNpcs.First(x => x.FormKey == k)).Entries!.Where(e => e.Data != null)
+                .Select(e => new { level = e.Data!.Level, form = Fk(e.Data.Reference.FormKey) }).ToArray()) }).ToList();
+    Directory.CreateDirectory(Path.Combine(npcsDir, "build"));
+    File.WriteAllText(Path.Combine(npcsDir, "build", "rescue_strength.json"), JsonSerializer.Serialize(new
+    {
+        about = "A party in trouble: the attackers' ladders and strengths (npcgen). Strength = effective health x damage per second; root = its square root, a summon's added. The DLL adds roots and squares the sum (Lanchester's square law).",
+        maxLevel = rsMaxLevel,
+        ladders = ladderJson.Select(l => new { l.name, l.kind, l.chiefs, l.main, l.alt, l.altMod, l.altAt, l.lowFirst, l.hold, l.fromRank }),
+        units = rsUnits.OrderBy(x => x.Value.Ed, StringComparer.Ordinal).ToDictionary(x => Fk(x.Key), x => new { ed = x.Value.Ed, level = x.Value.Level, power = R4(RsPower(x.Value)), root = R4(RsRoot(x.Value)) }),
+        adventurers = rsAdv.OrderBy(x => x.Npc.EditorID, StringComparer.Ordinal).ToDictionary(x => Fk(x.Npc.FormKey), x => new { ed = x.Npc.EditorID, cls = x.Cls, root = x.ByLevel.Select(u => R4(RsRoot(u))).ToArray() }),
+    }, rsOpts));
+    File.WriteAllText(Path.Combine(npcsDir, "build", "rescue_units.json"), JsonSerializer.Serialize(new
+    {
+        spells = rsSpells.ToDictionary(x => x.Key, x => new { mag = x.Value.Mag, kind = x.Value.Kind, cost = x.Value.Cost }), drain = rsDrain,
+        ladders = ladderJson,
+        lists = rsAllLists.ToDictionary(x => Fk(x.FormKey), x => new { ed = x.EditorID, all = x.Flags.HasFlag(LeveledNpc.Flag.CalculateFromAllLevelsLessThanOrEqualPlayer),
+            entries = x.Entries!.Where(e => e.Data != null).Select(e => new { level = e.Data!.Level, form = Fk(e.Data.Reference.FormKey) }).ToArray() }),
+        units = rsUnits.ToDictionary(x => Fk(x.Key), x => UnitStats(x.Value)),
+        adventurers = rsAdv.ToDictionary(x => Fk(x.Npc.FormKey), x => new { ed = x.Npc.EditorID, cls = x.Cls, levels = x.ByLevel.Select(UnitStats).ToArray() }),
+    }, new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"adventurers' rescue: attackers' lists {lBanditMelee.FormKey.ID:X}-{holdLadders.Max(h => Math.Max(h.Chief.ID, h.Pack.ID)):X}; giants in {campHolds.Count} holds; {ladders.Count} ladders, {rsUnits.Count} attacker records, {rsAdv.Count} adventurer kinds x {rsMaxLevel} levels (build/rescue_strength.json)");
+    Console.WriteLine($"adventurers' rescue: quest {sq.FormKey.ID:X}, factions {rescueFaction.FormKey.ID:X} {foeFaction.FormKey.ID:X}, state {gRescue.FormKey.ID:X}, topics {tCall.FormKey.ID:X}-{tRescueAsk.FormKey.ID:X}, packages {pRescueHold.FormKey.ID:X}-{pRescueStay.FormKey.ID:X}, lists {ksOutlaws.ID:X}-{ksBeasts.ID:X}; beasts by hold: {string.Join("; ", beastSummary)}");
+
+    // Named parties in the world (plans: named-parties-draft.md; the DLL's NamedParties.cpp). Each party's leader: a unique,
+    // Protected record templated on the leader's vanilla adventurer kind (looks, voice, gear, spells, AI data), as the
+    // recruit records are; its crew: one record per kind the party's recipe allows, templated the same way (unique, so a
+    // crew member's name and level are their own). The DLL places each once, keeps them in the save, and puts them on and off
+    // the stage. Their quest's aliases carry their packages, as the road's: party p's members in p*8+0..5 (0 the leader) and
+    // where they are going in p*8+6; the step faction's 9 walk there, 10 follow the leader, 11 stay about it, and the hall
+    // visit's eight steps (1-8). Blocks of their own: 0x2D80 the faction, the quest and its packages (0xA580 merged), from
+    // 0x2E00 the records (0xA600); build/named_parties.json gives the DLL every ID.
+    var npSrc = JsonDocument.Parse(File.ReadAllText(Path.Combine(npcsDir, "named_parties.json"))).RootElement;
+    FormKey NB() => KeyIn(0x2D80u);
+    var namedFaction = new Faction(NB(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvNamedFaction", Name = "Named adventuring party", Flags = Faction.FactionFlag.HiddenFromPC };
+    if (namedFaction.FormKey.ID != idBase + 0x2D80u) throw new Exception("AGAdvNamedFaction moved: the DLL reads it by ID (NamedParties.cpp)");
+    mod.Factions.Add(namedFaction);
+    var nq = new Quest(NB(), SkyrimRelease.SkyrimSE) { EditorID = "AGAdvNamedQuest", Flags = Quest.Flag.StartGameEnabled, Priority = 50 };
+    mod.Quests.Add(nq);
+    var stageKey = mod.Factions.First(f => f.EditorID == "AGHallVisitorStageFaction").FormKey;
+    ConditionFloat NStage(int rank)
+    {
+        var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(stageKey);
+        return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = rank, Data = d };
+    }
+    Package NPkg(string srcEd, string ed, int rank)
+    {
+        var src = mod.Packages.First(p => p.EditorID == srcEd);
+        var pk = (Package)src.Duplicate(NB());
+        pk.EditorID = ed; pk.Conditions.Clear(); pk.OwnerQuest.SetTo(nq.FormKey); pk.VirtualMachineAdapter = null;
+        pk.ScheduleHour = -1; pk.ScheduleMinute = -1; pk.ScheduleDurationInMinutes = 0; pk.ScheduleDayOfWeek = Package.DayOfWeek.Any;
+        pk.Flags &= ~Package.Flag.WeaponDrawn;
+        pk.Conditions.Add(NStage(rank));
+        mod.Packages.Add(pk);
+        return pk;
+    }
+    // the hall visit's steps, as the visitors' own (their spots are the hall's, fixed)
+    var nHall = new[] { "Board1", "Board2", "Board3", "CounterDay", "CounterEve", "Eat", "Tavern", "Leave" }
+        .Select((s, i) => NPkg($"AGHallVisitorPkg{s}", $"AGAdvNamedPkg{s}", i + 1)).ToList();
+    var npParties = npSrc.GetProperty("parties").EnumerateArray().ToList();
+    var npOut = new List<object>();
+    var namedNpcs = new List<Npc>();
+    var leadersMade = new List<(string Name, Npc Record, INpcGetter Kind)>();
+    INpcGetter KindOf(string ed) => kinds.FirstOrDefault(k => k.EditorID == ed) ?? throw new Exception($"named parties: {ed} is not one of LvlWEAdventurer's kinds");
+    FormKey NR() => KeyRun(0x2E00u, 0x200u);
+    Npc Named(INpcGetter kind, string ed, string name, bool leader)
+    {
+        var r = kind.Duplicate(NR());
+        r.EditorID = ed; r.Name = name;
+        r.Template.SetTo(kind.FormKey);
+        r.Configuration.TemplateFlags = NpcConfiguration.TemplateFlag.Traits | NpcConfiguration.TemplateFlag.Inventory | NpcConfiguration.TemplateFlag.SpellList |
+            NpcConfiguration.TemplateFlag.AttackData | NpcConfiguration.TemplateFlag.AIData | NpcConfiguration.TemplateFlag.Keywords | NpcConfiguration.TemplateFlag.ModelAnimation;
+        r.Configuration.Flags = (kind.Configuration.Flags & NpcConfiguration.Flag.Female) | NpcConfiguration.Flag.Unique | NpcConfiguration.Flag.AutoCalcStats |
+            (leader ? NpcConfiguration.Flag.Protected : 0);
+        r.Configuration.Level = new NpcLevel { Level = 1 };
+        r.Class.SetTo(Effective(kind, NpcConfiguration.TemplateFlag.Stats).Class.FormKey);
+        r.Factions.Clear();
+        Join(r, namedFaction.FormKey);
+        r.Packages.Clear(); r.VirtualMachineAdapter = null; r.CrimeFaction.Clear();
+        r.Items = null; r.ActorEffect = null; r.Keywords = null;
+        mod.Npcs.Add(r);
+        namedNpcs.Add(r);
+        return r;
+    }
+    for (var p = 0; p < npParties.Count; p++)
+    {
+        var party = npParties[p];
+        var id = party.GetProperty("id").GetString()!;
+        var cap = char.ToUpperInvariant(id[0]) + id[1..];
+        uint a0 = (uint)(p * 8);
+        for (uint i = 0; i < 6; i++) nq.Aliases.Add(new QuestAlias { ID = a0 + i, Name = i == 0 ? $"{cap}Leader" : $"{cap}Member{i}", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional });
+        nq.Aliases.Add(new QuestAlias { ID = a0 + 6, Name = $"{cap}Destination", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+        var walk = NPkg("AGHallRoadPkgTravel", $"AGAdvNamedPkgWalk{cap}", 9);
+        walk.Data.Values.OfType<PackageDataLocation>().First().Location = new LocationTargetRadius
+        { Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = (int)(a0 + 6) }, Radius = 256 };
+        var follow = NPkg("AGHallRoadPkgFollow", $"AGAdvNamedPkgFollow{cap}", 10);
+        follow.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetAlias { Alias = (int)a0 };
+        var stay = NPkg("AGHallRoadPkgStay", $"AGAdvNamedPkgStay{cap}", 11);
+        ((PackageDataLocation)stay.Data[0]).Location = new LocationTargetRadius
+        { Target = new LocationFallback { Type = LocationTargetRadius.LocationType.AliasForReference, Data = (int)(a0 + 6) }, Radius = 600 };
+        foreach (var al in nq.Aliases.Where(x => x.ID >= a0 && x.ID <= a0 + 5))
+        {
+            al.PackageData.Add((al.ID == a0 ? walk : follow).ToLink<IPackageGetter>());
+            al.PackageData.Add(stay.ToLink<IPackageGetter>());
+            foreach (var h in nHall) al.PackageData.Add(h.ToLink<IPackageGetter>());
+        }
+        var leaderKind = KindOf(party.GetProperty("kind").GetString()!);
+        var leader = Named(leaderKind, $"AGAdvNamed{cap}Leader", party.GetProperty("leader").GetString()!, true);
+        leadersMade.Add((party.GetProperty("leader").GetString()!, leader, leaderKind));
+        var crewRecords = new Dictionary<string, Npc>();
+        var crew = new List<List<string>>();
+        foreach (var slot in party.GetProperty("crew").EnumerateArray())
+        {
+            var ids = new List<string>();
+            foreach (var k in slot.EnumerateArray())
+            {
+                var ked = k.GetString()!;
+                if (ked == leaderKind.EditorID) throw new Exception($"named parties: {id}'s crew may not be the leader's own kind {ked}");
+                if (!crewRecords.TryGetValue(ked, out var rec))
+                    crewRecords[ked] = rec = Named(KindOf(ked), $"AGAdvNamed{cap}{ked.Replace("WEAdventurer", "")}", "Adventurer", false);
+                ids.Add($"{rec.FormKey.ID:X}");
+            }
+            crew.Add(ids);
+        }
+        npOut.Add(new
+        {
+            id, board = party.GetProperty("board").GetString(), leaderName = party.GetProperty("leader").GetString(), leader = $"{leader.FormKey.ID:X}",
+            temper = party.GetProperty("temper").GetInt32(), rank = party.GetProperty("rank").GetInt32(), alias = a0,
+            hold = party.GetProperty("hold").GetString(), inns = party.GetProperty("inns").EnumerateArray().Select(x => x.GetString()).ToArray(),
+            stops = party.GetProperty("stops").EnumerateArray().Select(x => x.GetString()).ToArray(), crew,
+        });
+    }
+    nq.NextAliasID = (uint)(npParties.Count * 8);
+    // each leader's introduction (adventurers_dialogue.json "leaders", by first name): said once, the first time the player
+    // talks to them, first in the greetings; in the leader's own voice type, which must be the one their kind gives them.
+    // After the records in their run, so no record moves
+    var leaderVoice = new Dictionary<string, string>();
+    var intros = new List<DialogResponses>();
+    var leadersJson = adv.TryGetProperty("leaders", out var lj) ? lj : default;
+    foreach (var (lname, lrec, lkind) in leadersMade)
+    {
+        var lkey = lname.Split(' ')[0].Replace("'", "");
+        if (leadersJson.ValueKind != JsonValueKind.Object || !leadersJson.TryGetProperty(lkey, out var lv) || !lv.TryGetProperty("intro", out var introText))
+        {
+            Console.WriteLine($"WARNING named parties: no introduction for {lname} in adventurers_dialogue.json");
+            continue;
+        }
+        var vt = lv.GetProperty("voice").GetString()!;
+        var kindVoice = cache.Resolve<IVoiceTypeGetter>(Effective(lkind, NpcConfiguration.TemplateFlag.Traits).Voice.FormKey).EditorID;
+        if (kindVoice != vt) throw new Exception($"named parties: {lname}'s introduction is recorded in {vt}, but their kind {lkind.EditorID} speaks in {kindVoice}");
+        var info = new DialogResponses(NR(), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvInfo_Leader{lkey}_intro", Flags = new DialogResponseFlags { Flags = DialogResponses.Flag.SayOnce } };
+        info.Responses.Add(new DialogResponse { Text = introText.GetString()!, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        var isLeader = new GetIsIDConditionData(); isLeader.Object.Link.SetTo(lrec.FormKey);
+        info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = isLeader });
+        info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = new IsInDialogueWithPlayerConditionData() });
+        intros.Add(info);
+        advLines.Add(($"Leader{lkey}:intro", $"Leader{lkey}", info.FormKey.ID, introText.GetString()!, hello.EditorID!, mod.Quests.First(q => q.FormKey == hello.Quest.FormKey).EditorID!));
+        leaderVoice[$"Leader{lkey}"] = vt;
+    }
+    hello.Responses.InsertRange(0, intros);
+
+    // (2026-12-02) "Got a job you could use some help with?": a choice on any party's leader (the recruit roll's
+    // rank 6, a party's leader: a road party's, a hall visit's, a named party's), not one challenging the player, tagging
+    // along or in trouble. The DLL rolls once, as the player talks to them (TagAlong.cpp, the ask): AGAdvTagJobAskFaction rank
+    // 1 yes (Friendly or Coin-minded, by their rank against the player's; a dungeon within reach), 2 no; the answer said makes
+    // it 3, final, and the choice shows no more. A yes offers the tag-along's own two choices, the dungeon named in them (the
+    // ask's own accept and decline answers, rank 1); a named party's leader always says no, in their own voice. In the
+    // tag-along's blocks (the records after the rest; the lines in 0x2A40, the accepts in 0x2A80, the named leaders' in their run)
+    var (ktAskBranch, ktAsk, ktJobAsk) = (T(), T(), T());
+    if (ktJobAsk.ID != idBase + 0x2A1Fu) throw new Exception("the job ask's records moved: the DLL reads them by ID (TagAlong.cpp)");
+    var jobAsk = new Faction(ktJobAsk, SkyrimRelease.SkyrimSE) { EditorID = "AGAdvTagJobAskFaction", Name = "Adventurer asked for a job", Flags = Faction.FactionFlag.HiddenFromPC };
+    mod.Factions.Add(jobAsk);
+    ConditionFloat JobAsk(int v) { var d = new GetFactionRankConditionData(); d.Faction.Link.SetTo(jobAsk.FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = v, Data = d }; }
+    var askGroups = new[] { "Friendly", "FriendlyKhajiit", "Coin" };
+    var noGroups = new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant", "Brute" };
+    var askMissing = askGroups.Where(g => !groups.GetProperty(g).TryGetProperty("jobYes1", out _) || !groups.GetProperty(g).TryGetProperty("jobYes2", out _))
+        .Concat(noGroups.Where(g => !groups.GetProperty(g).TryGetProperty("jobNo1", out _) || !groups.GetProperty(g).TryGetProperty("jobNo2", out _))).Distinct().ToList();
+    if (!groups.GetProperty("Choices").TryGetProperty("AGAdvTagAskJob", out var askWords)) askMissing.Add("Choices:AGAdvTagAskJob");
+    if (askMissing.Count == 0)
+    {
+        var taskBranch = new DialogBranch(ktAskBranch, SkyrimRelease.SkyrimSE)
+            { EditorID = "AGAdvBranchTagAskJob", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+        mod.DialogBranches.Add(taskBranch);
+        var tAskJob = TTopic(ktAsk, "AGAdvTopicTagAskJob", askWords.GetString(), taskBranch);
+        taskBranch.StartingTopic.SetTo(tAskJob.FormKey);
+        var notBusy = new Condition[] { Asked(CompareOperator.EqualTo, 6), NotIn(whoFaction.FormKey), NotIn(tagFaction.FormKey), NotIn(rescueFaction.FormKey), Registered() };
+        // the named leaders' refusals first (they are visitors too, and would match a group's), each by GetIsID, in their voice
+        foreach (var (lname, lrec, _) in leadersMade)
+        {
+            var lkey = lname.Split(' ')[0].Replace("'", "");
+            if (leadersJson.ValueKind != JsonValueKind.Object || !leadersJson.TryGetProperty(lkey, out var lv) || !lv.TryGetProperty("jobNo", out var noText))
+            {
+                Console.WriteLine($"WARNING job ask: no \"jobNo\" for {lname}; they answer as their temperament's");
+                continue;
+            }
+            var info = new DialogResponses(NR(), SkyrimRelease.SkyrimSE) { EditorID = $"AGAdvInfo_Leader{lkey}_jobNo", Flags = new DialogResponseFlags { Flags = DialogResponses.Flag.Goodbye } };
+            info.Responses.Add(new DialogResponse { Text = noText.GetString()!, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+            var isLeader = new GetIsIDConditionData(); isLeader.Object.Link.SetTo(lrec.FormKey);
+            info.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = isLeader });
+            info.Conditions.AddRange(notBusy);
+            info.VirtualMachineAdapter = TagReply("Fragment_AskNo");
+            if (tAskJob.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(tAskJob.Responses[^1].FormKey);
+            tAskJob.Responses.Add(info);
+            advLines.Add(($"Leader{lkey}:jobNo", $"Leader{lkey}", info.FormKey.ID, noText.GetString()!, tAskJob.EditorID!, tq.EditorID!));
+        }
+        var yeses = new List<DialogResponses>();
+        foreach (var g in askGroups)
+        {
+            yeses.Add(Info(tAskJob, g, "jobYes1", TL(), notBusy.Append(JobAsk(1)), DialogResponses.Flag.Random));
+            yeses.Add(Info(tAskJob, g, "jobYes2", TL(), notBusy.Append(JobAsk(1)), DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd));
+        }
+        foreach (var g in noGroups)
+        {
+            Info(tAskJob, g, "jobNo1", TL(), notBusy.Append(JobAsk(2)), DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_AskNo");
+            Info(tAskJob, g, "jobNo2", TL(), notBusy.Append(JobAsk(2)), DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye).VirtualMachineAdapter = TagReply("Fragment_AskNo");
+        }
+        // the yes's own answers to the two choices: the tag-along's accept and decline lines, on its rank 1 (no tag-along yet)
+        foreach (var g in askGroups)
+        {
+            Info(tAccept, g, "accept", KeyIn(0x2A80u), new Condition[] { JobAsk(1), TagIs(0) }, DialogResponses.Flag.Goodbye, 0, null, "Ask").VirtualMachineAdapter = TagReply("Fragment_AskAccept");
+            Info(tDecline, g, "decline", TL(), new Condition[] { JobAsk(1), TagIs(0) }, DialogResponses.Flag.Goodbye, 0, null, "Ask").VirtualMachineAdapter = TagReply("Fragment_AskDecline");
+        }
+        foreach (var y in yeses)
+        {
+            y.LinkTo.Add(new FormLink<IDialogTopicGetter>(tAccept.FormKey));
+            y.LinkTo.Add(new FormLink<IDialogTopicGetter>(tDecline.FormKey));
+        }
+        mod.DialogTopics.Add(tAskJob);
+        Console.WriteLine($"job ask: \"{askWords.GetString()}\", {tAskJob.Responses.Count} answers; faction {jobAsk.FormKey.ID:X}");
+    }
+    else Console.WriteLine($"WARNING job ask: held out, no lines yet for {string.Join(", ", askMissing)}");
+    // (2026-12-02) the tag-along's leader talked to on the job: his greeting is the "keep going" line of where
+    // they are (walking with the player: onWay; at the door or inside: inside), the same takes as the DLL's chatter (_Hello),
+    // first of the greetings. Only in a talk: outside one, the DLL's chatter says them. In the accepts' block (0x2A80), after
+    // its last
+    {
+        var jobHellos = new List<DialogResponses>();
+        foreach (var (kind, states) in new[] { ("onWay", new[] { 3 }), ("inside", new[] { 5, 6 }) })
+            foreach (var g in tagGroups)
+            {
+                if (!groups.GetProperty(g).TryGetProperty(kind + "1", out _) || !groups.GetProperty(g).TryGetProperty(kind + "2", out _)) continue;
+                var when = new Condition[] { Leading(), new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = new IsInDialogueWithPlayerConditionData() } }
+                    .Concat(TagIn(states)).Append(Registered()).ToArray();
+                jobHellos.Add(Info(hello, g, kind + "1", KeyIn(0x2A80u), when, DialogResponses.Flag.Random, 0, null, "Hello"));
+                jobHellos.Add(Info(hello, g, kind + "2", KeyIn(0x2A80u), when, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd, 0, null, "Hello"));
+            }
+        foreach (var h in jobHellos) hello.Responses.Remove(h);
+        hello.Responses.InsertRange(0, jobHellos);
+        Console.WriteLine($"tag along: {jobHellos.Count} job greetings");
+    }
+    // (2026-12-02) a party on its way, not yet met, and the player registered with the
+    // Guild: the leader walks to the player (the questgiver's follow, as inside), the others after him (their follow of the
+    // leader); seen, the DLL has him come up and invite (TagAlong.cpp). Only with the player outdoors: a follow goes through
+    // doors. First in the leader's list. In the tag-along's block, after the job ask's records
+    {
+        var ktApproach = T();
+        if (ktApproach.ID != idBase + 0x2A20u) throw new Exception("the tag-along's approach moved");
+        var pcRef = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x14);
+        var indoors = new IsInInteriorConditionData { RunOnType = Condition.RunOnType.Reference }; indoors.Reference.SetTo(pcRef);
+        var pApproach = TagPkg("CR13QuestgiverFollowPlayer", ktApproach, "AGAdvTagPkgApproach",
+            new Condition[] { TagIs(1), Registered(), new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = indoors } });
+        aLeader.PackageData.Insert(0, pApproach.ToLink<IPackageGetter>());
+        Console.WriteLine($"tag along: the approach {pApproach.FormKey.ID:X}");
+    }
+    // (2026-12-03, in a test) the player's reply to the end's line, "Farewell." (Choices AGAdvTagFarewell): without
+    // it the end's talk had no choice but the end's own topic, which said the line again. Answered with the leader's parting
+    // line (the same take, under these records' names: _Farewell), the talk closed, and they part (the DLL). Shown in states
+    // 8 and 10: the DLL moves the state on to 10 as the end's line is said in a talk, so the force-greet cannot open it again.
+    // In the tag-along's block, after the approach; its answers after the job ask's lines
+    {
+        if (!groups.GetProperty("Choices").TryGetProperty("AGAdvTagFarewell", out var farewellWords))
+            throw new Exception("tag along: no AGAdvTagFarewell choice in adventurers_dialogue.json: the end's talk would have no way out");
+        var ktFarewell = T();
+        if (ktFarewell.ID != idBase + 0x2A21u) throw new Exception("the tag-along's farewell moved");
+        var tFarewell = TTopic(ktFarewell, "AGAdvTopicTagFarewell", farewellWords.GetString(), tdBranch);
+        foreach (var g in tagGroups)
+            Info(tFarewell, g, "parting", TL(), new Condition[] { Leading() }.Concat(TagIn(8, 10)), DialogResponses.Flag.Goodbye, 0, null, "Farewell")
+                .VirtualMachineAdapter = TagReply("Fragment_Farewell");
+        foreach (var i in tDone.Responses) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tFarewell.FormKey));
+        mod.DialogTopics.Add(tFarewell);
+        Console.WriteLine($"tag along: the farewell {tFarewell.FormKey.ID:X}");
+    }
+    // the walk to the dungeon with the player (state 3): vanilla's Escort (WERoad11's, the road's own): the leader leads to
+    // the edge marker and waits while the player is more than its 1024 behind, the others following him. The Escort template
+    // has no distance past which the escort goes on alone (EscortPlayerWhenNear, Hadvar's to Riverwood, travels on past
+    // 1500), so a party leaving the hall ahead of the player waits for them outside. In the tag-along's block, after the
+    // farewell
+    {
+        var ktEscort = T();
+        if (ktEscort.ID != idBase + 0x2A22u) throw new Exception("the tag-along's escort moved");
+        var pcRef = new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x14);
+        var pEscort = TagPkg("WERoad11EscortNoHorse", ktEscort, "AGAdvTagPkgEscort", new Condition[] { TagIs(3) });
+        ((PackageDataLocation)pEscort.Data[3]).Location = ToAlias(4, 32);
+        ((PackageDataTarget)pEscort.Data[11]).Target = new PackageTargetSpecificReference { Reference = new FormLink<IPlacedGetter>(pcRef) };
+        pEscort.PreferredSpeed = Package.Speed.Walk;   // the walk's pace, as the travel it replaces (WERoad11's is a fast walk)
+        aLeader.PackageData.Add(pEscort.ToLink<IPackageGetter>());
+        Console.WriteLine($"tag along: the escort {pEscort.FormKey.ID:X} (speed {pEscort.PreferredSpeed}, flags {pEscort.Flags}, wait {((PackageDataFloat)pEscort.Data[4]).Data})");
+    }
+    // the player takes the lead on the walk ("Allow me to lead the way. (Take the lead)", Choices AGAdvTagLead): a top-level
+    // choice of the leader's in state 3 only. The answer is the leader's line inside that says the player leads (the same
+    // take, under these records' names: _Lead): Friendly's and the Khajiit's inside1, the Coin-minded's inside2. The DLL
+    // moves the state to 11, where the leader and the others follow the player (the follow of state 6) until the player goes
+    // in. In the tag-along's block, after the escort: the branch, the topic, then the three answers
+    {
+        if (!groups.GetProperty("Choices").TryGetProperty("AGAdvTagLead", out var leadWords))
+            throw new Exception("tag along: no AGAdvTagLead choice in adventurers_dialogue.json");
+        var (ktLeadBranch, ktLead) = (T(), T());
+        if (ktLead.ID != idBase + 0x2A24u) throw new Exception("the tag-along's lead moved");
+        var tlBranch = new DialogBranch(ktLeadBranch, SkyrimRelease.SkyrimSE)
+            { EditorID = "AGAdvBranchTagLead", Quest = tq.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player, Flags = DialogBranch.Flag.TopLevel };
+        mod.DialogBranches.Add(tlBranch);
+        var tLead = TTopic(ktLead, "AGAdvTopicTagLead", leadWords.GetString(), tlBranch);
+        tlBranch.StartingTopic.SetTo(tLead.FormKey);
+        foreach (var g in tagGroups)
+            Info(tLead, g, g == "Coin" ? "inside2" : "inside1", T(), new Condition[] { Leading(), TagIs(3), Registered() }, DialogResponses.Flag.Goodbye, 0, null, "Lead")
+                .VirtualMachineAdapter = TagReply("Fragment_Lead");
+        mod.DialogTopics.Add(tLead);
+        if (tLead.Responses[^1].FormKey.ID != idBase + 0x2A27u) throw new Exception("the tag-along's lead answers moved");
+        Console.WriteLine($"tag along: the lead {tLead.FormKey.ID:X} ({tLead.Responses.Count} answers)");
+    }
+    for (var i = 0; i < hello.Responses.Count; i++)
+        hello.Responses[i].PreviousDialog = i == 0 ? new FormLinkNullable<IDialogResponsesGetter>() : new FormLinkNullable<IDialogResponsesGetter>(hello.Responses[i - 1].FormKey);
+    File.WriteAllText(Path.Combine(npcsDir, "build", "named_parties.json"), JsonSerializer.Serialize(new
+    {
+        about = "The named parties (npcgen, from npcs/named_parties.json): every ID merged into the hall's plugin. alias: the party's first alias in AGAdvNamedQuest (leader; +1..+5 the crew; +6 where they are going). crew: per member, the records of the kinds that member may be.",
+        faction = $"{namedFaction.FormKey.ID:X}", quest = $"{nq.FormKey.ID:X}",
+        rotation = JsonSerializer.Deserialize<object>(npSrc.GetProperty("rotation").GetRawText()), replaceDeadPercent = npSrc.GetProperty("replaceDeadPercent").GetInt32(), roadPercent = npSrc.GetProperty("roadPercent").GetInt32(),
+        hallVisit = JsonSerializer.Deserialize<object>(npSrc.GetProperty("hallVisit").GetRawText()), night = JsonSerializer.Deserialize<object>(npSrc.GetProperty("night").GetRawText()),
+        parties = npOut,
+    }, new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"named parties: faction {namedFaction.FormKey.ID:X}, quest {nq.FormKey.ID:X} ({nq.Aliases.Count} aliases), {namedNpcs.Count} records {namedNpcs[0].FormKey.ID:X}-{namedNpcs[^1].FormKey.ID:X} (build/named_parties.json)");
+
+    // the lines' voice files: every take is recorded by line (revoice_adventurers.py) and packed under these INFOs' names
+    // ---- More of the adventurers' answers, and their flavour lines (2026-12-01) ----
+    // Each new answer joins its pool (the approved answers of that kind) as one random set: three refusals, four for a party's
+    // member, two of each yes. The flavour lines: greetings by class (fighters, mages, scouts: the vanilla kinds' classes),
+    // greetings reacting to the player (rank A or S, the player's party on the Guild's board, Dragonborn), greetings by voice
+    // type, each in the greeting sets of the temperaments that may say it; class acceptance lines in the free yes pools; the
+    // class idles in an Idle topic of their own. Their own blocks, so no record before them moves: the answers in 0x2980
+    // (0xA180 merged), the flavour lines with their voice lists and the idle topic in 0x2AC0 (0xA2C0)
+    FormKey VB() => KeyIn(0x2980u);
+    FormKey FB() => KeyIn(0x2AC0u);
+    DialogResponses Have(DialogTopic t, string ed) => t.Responses.FirstOrDefault(r => r.EditorID == ed) ?? throw new Exception($"adventurers: no {ed} in {t.EditorID}");
+    void Relink(DialogTopic t)
+    {
+        for (var i = 0; i < t.Responses.Count; i++)
+            t.Responses[i].PreviousDialog = i == 0 ? new FormLinkNullable<IDialogResponsesGetter>() : new FormLinkNullable<IDialogResponsesGetter>(t.Responses[i - 1].FormKey);
+    }
+    // the new answers placed right after the last of the pool's, the whole pool one random set (RandomEnd on its last)
+    void Pool(DialogTopic t, IReadOnlyList<DialogResponses> have, IReadOnlyList<DialogResponses> add)
+    {
+        if (add.Count == 0) return;
+        foreach (var a in add) t.Responses.Remove(a);
+        var at = have.Max(h => t.Responses.IndexOf(h)) + 1;
+        t.Responses.InsertRange(at, add);
+        var set = have.Concat(add).ToList();
+        foreach (var r in set) r.Flags!.Flags = (r.Flags.Flags | DialogResponses.Flag.Random) & ~DialogResponses.Flag.RandomEnd;
+        set[^1].Flags!.Flags |= DialogResponses.Flag.RandomEnd;
+        Relink(t);
+    }
+    bool HasLine(string g, string slot) => groups.TryGetProperty(g, out var gg) && gg.TryGetProperty(slot, out _);
+    // the class buckets: each vanilla kind's class (its Stats template), by the kind's name
+    var bucketClasses = new Dictionary<string, HashSet<FormKey>> { ["Fighter"] = new(), ["Mage"] = new(), ["Scout"] = new() };
+    foreach (var k in kinds)
+    {
+        var ed = k.EditorID ?? "";
+        var b = ed.Contains("Scout") ? "Scout" : ed.Contains("Battlemage") || ed.Contains("MageShieldStaff") || ed.Contains("Conjurer") || ed.Contains("Spellsword") ? "Mage" : "Fighter";   // (spellswords: vanilla's CombatMageDestruction, as the battlemages)
+        bucketClasses[b].Add(Effective(k, NpcConfiguration.TemplateFlag.Stats).Class.FormKey);
+    }
+    foreach (var (a, b) in new[] { ("Fighter", "Mage"), ("Fighter", "Scout"), ("Mage", "Scout") })
+        if (bucketClasses[a].Overlaps(bucketClasses[b]))
+            throw new Exception($"adventurers: a vanilla class is both {a} and {b}: the class lines can't tell them apart ({string.Join(", ", bucketClasses[a].Intersect(bucketClasses[b]).Select(c => cache.TryResolve<IClassGetter>(c, out var cl) ? cl.EditorID : c.ToString()))}; kinds {string.Join(", ", kinds.Where(k => bucketClasses[a].Intersect(bucketClasses[b]).Contains(Effective(k, NpcConfiguration.TemplateFlag.Stats).Class.FormKey)).Select(k => k.EditorID))})");
+    Condition[] ClassIs(string b) => bucketClasses[b].Select((c, i) =>
+    {
+        var d = new GetIsClassConditionData(); d.Class.Link.SetTo(c);
+        var cf = new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d };
+        if (i < bucketClasses[b].Count - 1) cf.Flags |= Condition.Flag.OR;
+        return (Condition)cf;
+    }).ToArray();
+    string BucketOf(string slot) => slot.Contains("Fighter") ? "Fighter" : slot.Contains("Mage") ? "Mage" : "Scout";
+    // the flavour lines' voice lists (the recorded voices of each bucket, and of the player's lines)
+    var slotVoices = adv.TryGetProperty("slotVoices", out var sv) ? sv : default;
+    FormList VoiceList(string ed, IEnumerable<string> vts)
+    {
+        var fl = new FormList(FB(), SkyrimRelease.SkyrimSE) { EditorID = ed };
+        foreach (var v in vts) fl.Items.Add(Ed<IVoiceTypeGetter>(v).ToLink<ISkyrimMajorRecordGetter>());
+        mod.FormLists.Add(fl);
+        return fl;
+    }
+    string[] SlotVoices(string key) => slotVoices.ValueKind == JsonValueKind.Object && slotVoices.TryGetProperty(key, out var a) ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : throw new Exception($"adventurers: no slotVoices for {key}");
+    var bucketVoices = new Dictionary<string, FormList>
+    {
+        ["Fighter"] = VoiceList("AGAdvVoicesClassFighter", SlotVoices("Class:greetFighter1")),
+        ["Mage"] = VoiceList("AGAdvVoicesClassMage", SlotVoices("Class:greetMage1")),
+        ["Scout"] = VoiceList("AGAdvVoicesClassScout", SlotVoices("Class:greetScout1")),
+    };
+    var playerVoices = VoiceList("AGAdvVoicesPlayer", SlotVoices("Player:greetRankHigh"));
+    string[] GroupVoices(string g) => adv.GetProperty("voices").GetProperty(g).EnumerateArray().Select(x => x.GetString()!).ToArray();
+    ConditionFloat InList(FormList fl) { var d = new GetIsVoiceTypeConditionData(); d.VoiceTypeOrList.Link.SetTo(fl.FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+    ConditionFloat VoiceIs(string vt) { var d = new GetIsVoiceTypeConditionData(); d.VoiceTypeOrList.Link.SetTo(Ed<IVoiceTypeGetter>(vt).FormKey); return new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d }; }
+
+    // -- the answers' variants --
+    var refuse = RecruitReply("Fragment_Refuse");
+    foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
+    {
+        if (HasLine(g, "joinNo3"))
+        {
+            var i = Info(tAsk, g, "joinNo3", VB(), new Condition[] { Asked(CompareOperator.EqualTo, 0), Registered() }, DialogResponses.Flag.Goodbye, 0, Lone(g));
+            i.VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+            Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinNo1"), Have(tAsk, $"AGAdvInfo_{g}_joinNo2") }, new[] { i });
+        }
+        var party = new List<DialogResponses>();
+        foreach (var s in new[] { "joinParty3", "joinParty4" })
+            if (HasLine(g, s))
+            {
+                var i = Info(tAsk, g, s, VB(), new Condition[] { Asked(CompareOperator.EqualTo, 5), Registered() }, DialogResponses.Flag.Goodbye, 0, Lone(g));
+                i.VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+                party.Add(i);
+            }
+        Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinParty1"), Have(tAsk, $"AGAdvInfo_{g}_joinParty2") }, party);
+        if (HasLine(g, "joinLead3"))
+        {
+            var i = Info(tAsk, g, "joinLead3", VB(), new Condition[] { Asked(CompareOperator.EqualTo, 6), Registered() }, DialogResponses.Flag.Goodbye, 0, Lone(g));
+            i.VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
+            Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinLead1"), Have(tAsk, $"AGAdvInfo_{g}_joinLead2") }, new[] { i });
+        }
+    }
+    // the free yes (Friendly; the Khajiit's Friendly one), with the class acceptance lines of the kinds that speak that set
+    foreach (var (g, temperCond) in new[] { ("Friendly", (Condition?)null), ("FriendlyKhajiit", Temper(CompareOperator.EqualTo, 0)) })
+    {
+        var add = new List<DialogResponses>();
+        var baseConds = new List<Condition> { Asked(CompareOperator.EqualTo, 1), SlotFree(), Registered() };
+        if (temperCond != null) baseConds.Insert(0, temperCond);
+        if (HasLine(g, "joinYes2"))
+            add.Add(Info(tAsk, g, "joinYes2", VB(), baseConds, DialogResponses.Flag.Goodbye, 0, Lone(g)));
+        foreach (var s in new[] { "joinYesFighter", "joinYesMage", "joinYesScout" })
+        {
+            var b = BucketOf(s);
+            if (!SlotVoices($"Class:{s}").Intersect(GroupVoices(g)).Any()) continue;
+            add.Add(Info(tAsk, "Class", s, VB(), baseConds.Concat(ClassIs(b)), DialogResponses.Flag.Goodbye, 0, Lone(g).Append(InList(bucketVoices[b])).ToArray(), g));
+        }
+        foreach (var i in add) i.VirtualMachineAdapter = RecruitReply("Fragment_Join");
+        Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinYes") }, add);
+    }
+    // the fee (Coin-minded; the Khajiit's Coin-minded one), and the same for a dismissed recruit hired again; then the pay
+    // and not-now choices, as the approved fee lines
+    foreach (var (g, temperCond) in new[] { ("Coin", (Condition?)null), ("FriendlyKhajiit", Temper(CompareOperator.EqualTo, 1)) })
+    {
+        if (!HasLine(g, "joinFee2")) continue;
+        var conds = new List<Condition> { Asked(CompareOperator.EqualTo, 1), SlotFree(), Registered() };
+        var fee = Info(tAsk, g, "joinFee2", VB(), temperCond == null ? conds : conds.Prepend(temperCond), 0, 0, Lone(g));
+        var rehire = Info(tAsk, g, "joinFee2", VB(), conds, 0, 0, Recruited(g, 1), "Rehire");
+        foreach (var f in new[] { fee, rehire })
+        {
+            if (paidMissing.Count == 0) f.LinkTo.Add(new FormLink<IDialogTopicGetter>(tPay.FormKey));
+            if (notNowMissing.Count == 0) f.LinkTo.Add(new FormLink<IDialogTopicGetter>(tNo.FormKey));
+        }
+        Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinFee") }, new[] { fee });
+        Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinFee_Rehire") }, new[] { rehire });
+    }
+    // a party's member leaving it for the player: free (Friendly), or for the doubled fee (the Khajiit's Coin-minded one)
+    foreach (var (g, temperCond) in new[] { ("Friendly", (Condition?)null), ("FriendlyKhajiit", Temper(CompareOperator.EqualTo, 0)) })
+        if (HasLine(g, "joinPartyYes2"))
+        {
+            var conds = new List<Condition> { Asked(CompareOperator.EqualTo, 7), SlotFree(), Registered() };
+            var i = Info(tAsk, g, "joinPartyYes2", VB(), temperCond == null ? conds : conds.Prepend(temperCond), DialogResponses.Flag.Goodbye, 0, Lone(g));
+            i.VirtualMachineAdapter = RecruitReply("Fragment_Join");
+            Pool(tAsk, new[] { Have(tAsk, $"AGAdvInfo_{g}_joinPartyYes") }, new[] { i });
+        }
+    if (HasLine("FriendlyKhajiit", "joinPartyFee2"))
+    {
+        var i = Info(tAsk, "FriendlyKhajiit", "joinPartyFee2", VB(), new Condition[] { Temper(CompareOperator.EqualTo, 1), Asked(CompareOperator.EqualTo, 7), SlotFree(), Registered() }, 0, 0, Lone("FriendlyKhajiit"));
+        if (paidMissing.Count == 0) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tPay.FormKey));
+        if (notNowMissing.Count == 0) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tNo.FormKey));
+        Pool(tAsk, new[] { Have(tAsk, "AGAdvInfo_FriendlyKhajiit_joinPartyFee") }, new[] { i });
+    }
+    // (2026-12-05) a party's member the player helped rescue (the rescue faction's rank 3, set by Rescue.cpp as the party
+    // moves on) who would leave their party for the player: their own answers, ahead of every party member's, two of each
+    // as one random set: free (Friendly; the Khajiit's temperament 0) or the doubled fee (Coin; the Khajiit's temperament
+    // 1), with the same pay and not-now choices. Their own block, 0x3780 (0xAF80 merged; the recruit records' run ends before it)
+    FormKey RJ() => KeyIn(0x3780u);
+    var rescuedAsk = new List<DialogResponses>();
+    foreach (var (g, slot, rTemper, fee) in new[] { ("Friendly", "joinRescuedYes", (int?)null, false), ("FriendlyKhajiit", "joinRescuedYes", 0, false),
+                                                  ("FriendlyKhajiit", "joinRescuedFee", 1, true), ("Coin", "joinRescuedFee", (int?)null, true) })
+    {
+        if (!HasLine(g, slot + "1") || !HasLine(g, slot + "2")) { Console.WriteLine($"WARNING recruiting: no {slot}1 and {slot}2 for {g}; the rescued answer as any party member"); continue; }
+        var conds = new List<Condition> { InTrouble(CompareOperator.EqualTo, 3), Asked(CompareOperator.EqualTo, 7), SlotFree(), Registered() };
+        if (rTemper is int t) conds.Insert(0, Temper(CompareOperator.EqualTo, t));
+        for (var n = 1; n <= 2; n++)
+        {
+            var i = Info(tAsk, g, slot + n, RJ(), conds, DialogResponses.Flag.Random | (n == 2 ? DialogResponses.Flag.RandomEnd : 0) | (fee ? 0 : DialogResponses.Flag.Goodbye), 0, Lone(g));
+            if (!fee) i.VirtualMachineAdapter = RecruitReply("Fragment_Join");
+            else
+            {
+                if (paidMissing.Count == 0) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tPay.FormKey));
+                if (notNowMissing.Count == 0) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tNo.FormKey));
+            }
+            rescuedAsk.Add(i);
+        }
+    }
+    if (rescuedAsk.Count > 0)
+    {
+        foreach (var i in rescuedAsk) tAsk.Responses.Remove(i);
+        tAsk.Responses.InsertRange(tAsk.Responses.IndexOf(Have(tAsk, "AGAdvInfo_Friendly_joinPartyYes")), rescuedAsk);
+        Relink(tAsk);
+        var firstParty = new[] { "AGAdvInfo_Friendly_joinPartyYes", "AGAdvInfo_FriendlyKhajiit_joinPartyYes", "AGAdvInfo_Coin_joinPartyFee", "AGAdvInfo_FriendlyKhajiit_joinPartyFee" }
+            .Min(e => tAsk.Responses.IndexOf(Have(tAsk, e)));
+        if (rescuedAsk.Max(i => tAsk.Responses.IndexOf(i)) > firstParty) throw new Exception("recruiting: the rescued's answers must come before every party member's");
+    }
+    // the Arrogant: "beat me first" (then the fight or walking away), and the beaten one's yes
+    if (HasLine("Arrogant", "joinBeatMe2"))
+    {
+        var i = Info(tAsk, "Arrogant", "joinBeatMe2", VB(), new Condition[] { Asked(CompareOperator.EqualTo, 2), SlotFree(), Registered() }, 0, 0, Lone("Arrogant"));
+        i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRBrawl.FormKey));
+        i.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRWalk.FormKey));
+        Pool(tAsk, new[] { Have(tAsk, "AGAdvInfo_Arrogant_joinBeatMe") }, new[] { i });
+    }
+    if (HasLine("Arrogant", "joinBeaten2"))
+    {
+        var i = Info(tAsk, "Arrogant", "joinBeaten2", VB(), Respect(1), DialogResponses.Flag.Goodbye, 0, null, "Respect");
+        i.VirtualMachineAdapter = RecruitReply("Fragment_Join");
+        Pool(tAsk, new[] { Have(tAsk, "AGAdvInfo_Arrogant_joinBeaten_Respect") }, new[] { i });
+    }
+    // (2026-12-06) a tag-along's party past the job's end (AGAdvTagState 8 the end, 9 parting, 10 the end's line said): the
+    // members are out of the tag-along's faction, the leader keeps it for the end's and parting lines (TagAlong.cpp) and is
+    // asked "Want to join me?" then as their party's leader (or, alone by then, as anyone: Recruit.cpp PartyOf). Mid-job the
+    // faction keeps every answer away, as the DLL's "answered" does. So each answer's "not in a tag-along" reads "not in
+    // one, or its job over": one OR group, last in the answer's conditions
+    var tagOverAnswers = 0;
+    foreach (var r in tAsk.Responses)
+    {
+        var at = -1;
+        for (var k = 0; k < r.Conditions.Count; k++)
+            if (r.Conditions[k] is ConditionFloat { CompareOperator: CompareOperator.EqualTo, ComparisonValue: 0 } c && c.Data is GetInFactionConditionData d && d.Faction.Link.FormKey == tagFaction.FormKey)
+                at = k;
+        if (at < 0) continue;
+        if ((r.Conditions[at].Flags & Condition.Flag.OR) != 0 || (at > 0 && (r.Conditions[at - 1].Flags & Condition.Flag.OR) != 0))
+            throw new Exception($"recruiting: {r.EditorID}'s \"not in a tag-along\" is in an OR group");
+        r.Conditions.RemoveAt(at);
+        if (r.Conditions.Count > 0 && (r.Conditions[^1].Flags & Condition.Flag.OR) != 0) throw new Exception($"recruiting: {r.EditorID} ends on an OR");
+        r.Conditions.Add(Or(NotIn(tagFaction.FormKey)));
+        r.Conditions.Add(Or(GlobalIs(gTag.FormKey, CompareOperator.EqualTo, 8)));
+        r.Conditions.Add(Or(GlobalIs(gTag.FormKey, CompareOperator.EqualTo, 9)));
+        r.Conditions.Add(GlobalIs(gTag.FormKey, CompareOperator.EqualTo, 10));
+        tagOverAnswers++;
+    }
+    Console.WriteLine($"recruiting: {tagOverAnswers} answers open to a tag-along's party once its job is over");
+    // (2026-12-03) two more yes answers to the job ask, said in the Guild Hall only (a job just taken from its
+    // board): in each offering group's yes set, with the yes's conditions and its two choices, and the hall's cells
+    if (mod.DialogTopics.FirstOrDefault(t => t.EditorID == "AGAdvTopicTagAskJob") is { } tAskHall)
+        foreach (var g in askGroups)
+        {
+            var hallSlots = new[] { "jobYesHall1", "jobYesHall2" };
+            if (!hallSlots.All(s => HasLine(g, s))) { Console.WriteLine($"WARNING job ask: no jobYesHall1/2 for {g}; the hall's yes is the usual one"); continue; }
+            var have = new[] { Have(tAskHall, $"AGAdvInfo_{g}_jobYes1"), Have(tAskHall, $"AGAdvInfo_{g}_jobYes2") };
+            var add = new List<DialogResponses>();
+            foreach (var s in hallSlots)
+            {
+                var i = Info(tAskHall, g, s, VB(), have[0].Conditions.Select(c => c.DeepCopy()).Concat(InHallCells()), DialogResponses.Flag.Random, 0, Array.Empty<Condition>());
+                foreach (var l in have[0].LinkTo) i.LinkTo.Add(new FormLink<IDialogTopicGetter>(l.FormKey));
+                add.Add(i);
+            }
+            Pool(tAskHall, have, add);
+        }
+    else Console.WriteLine("WARNING job ask: no AGAdvTopicTagAskJob; the hall's yes lines are left out");
+
+    // -- the flavour greetings, each in the greeting sets of the temperaments that may say it --
+    var greetSets = new (string G, string[] Slots)[]
+    {
+        ("Friendly", new[] { "greet1", "greet2", "greet3" }), ("FriendlyKhajiit", new[] { "greet1", "greet2", "greet3" }), ("Coin", new[] { "greet1", "greet2" }),
+        ("Arrogant", new[] { "greetAbove", "greetSame", "greetBelow" }), ("Brute", new[] { "greet1", "greet2" }),
+    };
+    var dragonDone = new GetQuestCompletedConditionData(); dragonDone.Quest.Link.SetTo(Ed<IQuestGetter>("MQ104").FormKey);
+    var playerCond = new Dictionary<string, Condition>
+    {
+        ["greetRankHigh"] = GlobalIs(gRank, CompareOperator.GreaterThanOrEqualTo, 4),
+        ["greetPartyBoard"] = GlobalIs(new FormKey(agEsp, 0xFDF), CompareOperator.GreaterThan, 0),   // AG_LB_PlayerPlaceGlobal: on the board
+        ["greetDragonborn"] = new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = dragonDone },
+    };
+    var voiceSlots = new[] { ("greetNordM", "MaleNord"), ("greetDarkElfF", "FemaleDarkElf"), ("greetOrcF", "FemaleOrc"), ("greetArgonianM", "MaleArgonian"),
+        ("greetCommonerF", "FemaleCommoner"), ("greetSoldierM", "MaleSoldier") };
+    // (each flavour greeting, with the line it says: one line is an INFO per temperament set, so the guard below goes by the line)
+    var flavour = new List<(DialogResponses Info, string Line)>();
+    foreach (var (g, slots) in greetSets)
+    {
+        var add = new List<DialogResponses>();
+        var who = Who(g);
+        bool mild = g is "Friendly" or "FriendlyKhajiit" or "Coin";   // Arrogant and Brute keep their own greetings
+        if (mild)
+        {
+            foreach (var s in new[] { "greetFighter1", "greetFighter2", "greetMage1", "greetMage2", "greetScout1", "greetScout2" })
+            {
+                if (!HasLine("Class", s)) continue;
+                var b = BucketOf(s);
+                if (!SlotVoices($"Class:{s}").Intersect(GroupVoices(g)).Any()) continue;
+                add.Add(Info(hello, "Class", s, FB(), Passing().Append(Registered()).Concat(ClassIs(b)), 0, 0, who.Append(InList(bucketVoices[b])).ToArray(), g));
+                flavour.Add((add[^1], $"Class:{s}"));
+            }
+            foreach (var (s, cond) in playerCond)
+                if (HasLine("Player", s))
+                {
+                    add.Add(Info(hello, "Player", s, FB(), Passing().Append(Registered()).Append(cond), 0, 0, who.Append(InList(playerVoices)).ToArray(), g));
+                    flavour.Add((add[^1], $"Player:{s}"));
+                }
+        }
+        foreach (var (s, vt) in voiceSlots)
+            if (HasLine("Voice", s) && GroupVoices(g).Contains(vt))
+            {
+                add.Add(Info(hello, "Voice", s, FB(), Passing().Append(Registered()), 0, 0, who.Append(VoiceIs(vt)).ToArray(), g));
+                flavour.Add((add[^1], $"Voice:{s}"));
+            }
+        Pool(hello, slots.Select(sl => Have(hello, $"AGAdvInfo_{g}_{sl}")).ToList(), add);
+    }
+
+    // -- the class idles: said to themselves now and then, as vanilla's Idle topic --
+    var tIdle = new DialogTopic(FB(), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGAdvTopicIdle", Priority = 50, Quest = quest.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Misc, Subtype = DialogTopic.SubtypeEnum.Idle, SubtypeName = new RecordType("IDLE"),
+    };
+    var idles = new List<DialogResponses>();
+    // (2026-12-02) how often: the hall residents' recipe (Idling, above), which the adventurers' idles never had, so one
+    // adventurer spun through its whole pool: the engine asks for an idle every 10-20 seconds (fIdleChatterCommentTimer), so
+    // each line rolls 1% (GetRandomPercent), only with the player in sight, and rests four game hours for its speaker. And a
+    // guard across adventurers (AGAdvIdleTIF): the three lines said last, by anyone, are refused, so one line is not heard
+    // from adventurer after adventurer. The guard's globals in a block of their own, 0x37C0 (0xAFC0 merged)
+    FormKey IG() => KeyIn(0x37C0u);
+    var idleLast = new[] { "AGAdvIdleLast1", "AGAdvIdleLast2", "AGAdvIdleLast3" }.Select(e => { var g = new GlobalFloat(IG(), SkyrimRelease.SkyrimSE) { EditorID = e, Data = 0 }; mod.Globals.Add(g); return g; }).ToArray();
+    var seePlayer = new GetLineOfSightConditionData();
+    seePlayer.Target.Link.SetTo(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x14));
+    // every approved idle, in the approved order (the first six first: their IDs never move; new ones after them, in this block)
+    foreach (var s in groups.GetProperty("Class").EnumerateObject().Select(x => x.Name).Where(x => x.StartsWith("idle")).ToList())
+    {
+        if (!HasLine("Class", s)) continue;
+        var b = BucketOf(s);
+        var extra = ClassIs(b).ToList();
+        if (s == "idleScout1") extra.Insert(0, new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new IsInInteriorConditionData() });   // "Wind's shifted": outdoors
+        // a line of a few of the bucket's voices (idleMage6, women only): its own voice list of exactly those, made as it is reached
+        var only = SlotVoices($"Class:{s}");
+        var speakers = only.ToHashSet().SetEquals(SlotVoices($"Class:greet{b}1")) ? bucketVoices[b] : VoiceList($"AGAdvVoicesClass_{s}", only);
+        var key = FB();
+        extra.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = seePlayer.DeepCopy() });
+        foreach (var g in idleLast) extra.Add(GlobalIs(g.FormKey, CompareOperator.NotEqualTo, key.ID));
+        extra.Add(new ConditionFloat { CompareOperator = CompareOperator.LessThan, ComparisonValue = 1, Data = new GetRandomPercentConditionData() });
+        var idle = Info(tIdle, "Class", s, key, extra, DialogResponses.Flag.Random, 4f,
+            new Condition[] { InFaction(visitorFaction.FormKey), Temper(CompareOperator.GreaterThanOrEqualTo, 0), Temper(CompareOperator.LessThanOrEqualTo, 1), InList(speakers) });
+        var said = new ScriptEntry { Name = "AGAdvIdleTIF" };
+        for (var k = 0; k < 3; k++)
+            said.Properties.Add(new ScriptObjectProperty { Name = $"Last{k + 1}", Object = new FormLink<ISkyrimMajorRecordGetter>(idleLast[k].FormKey), Flags = ScriptProperty.Flag.Edited });
+        said.Properties.Add(new ScriptFloatProperty { Name = "LineId", Data = key.ID, Flags = ScriptProperty.Flag.Edited });
+        idle.VirtualMachineAdapter = new DialogResponsesAdapter
+        {
+            Scripts = { said },
+            ScriptFragments = new ScriptFragments { FileName = "AGAdvIdleTIF", OnBegin = new ScriptFragment { ScriptName = "AGAdvIdleTIF", FragmentName = "Fragment_Said" } },
+        };
+        idles.Add(idle);
+    }
+    if (idles.Count > 0) idles[^1].Flags!.Flags |= DialogResponses.Flag.RandomEnd;
+    mod.DialogTopics.Add(tIdle);
+
+    // The flavour greetings (the class, player and voice lines above) get the idles' guard, so one line isn't heard from
+    // adventurer after adventurer in a full hall. The three greetings said last, by anyone, are refused. No rest: a rest
+    // is the line's for every adventurer, and greetings in passing have none (the adventurers' gate fails a greeting
+    // with one). A line is one INFO per temperament set, so the guard goes by the line: the ID of its first INFO. The
+    // temperaments' own greetings (greet1-3 and the Arrogant's) stay unguarded, so an adventurer always has a greeting.
+    // Their three globals after the idles' in 0x37C0, made here, after those, so no ID moves.
+    var greetLast = new[] { "AGAdvGreetLast1", "AGAdvGreetLast2", "AGAdvGreetLast3" }.Select(e => { var g = new GlobalFloat(IG(), SkyrimRelease.SkyrimSE) { EditorID = e, Data = 0 }; mod.Globals.Add(g); return g; }).ToArray();
+    var lineIds = new Dictionary<string, uint>();
+    foreach (var (info, line) in flavour)
+    {
+        var id = lineIds.TryGetValue(line, out var first) ? first : lineIds[line] = info.FormKey.ID;
+        foreach (var g in greetLast) info.Conditions.Add(GlobalIs(g.FormKey, CompareOperator.NotEqualTo, id));
+        var said = new ScriptEntry { Name = "AGAdvIdleTIF" };   // (its fragment is generic: the line said becomes the last one)
+        for (var k = 0; k < 3; k++)
+            said.Properties.Add(new ScriptObjectProperty { Name = $"Last{k + 1}", Object = new FormLink<ISkyrimMajorRecordGetter>(greetLast[k].FormKey), Flags = ScriptProperty.Flag.Edited });
+        said.Properties.Add(new ScriptFloatProperty { Name = "LineId", Data = id, Flags = ScriptProperty.Flag.Edited });
+        if (info.VirtualMachineAdapter != null) throw new Exception($"{info.EditorID}: a flavour greeting already has a script; the greetings' guard would replace it");
+        info.VirtualMachineAdapter = new DialogResponsesAdapter
+        {
+            Scripts = { said },
+            ScriptFragments = new ScriptFragments { FileName = "AGAdvIdleTIF", OnBegin = new ScriptFragment { ScriptName = "AGAdvIdleTIF", FragmentName = "Fragment_Said" } },
+        };
+    }
+    Console.WriteLine($"adventurers' flavour greetings guarded: {flavour.Count} INFOs, {lineIds.Count} lines; globals {string.Join(", ", greetLast.Select(g => $"{g.EditorID} {g.FormKey.ID:X}"))}");
+    Console.WriteLine($"adventurers' variety and flavour: {bucketClasses.Sum(x => x.Value.Count)} classes in 3 buckets; answers {tAsk.Responses.Count}, greetings {hello.Responses.Count}, idles {idles.Count}");
+    File.WriteAllText(Path.Combine(npcsDir, "build", "adventurers.lines.json"), JsonSerializer.Serialize(advLines.Select(l => new
+    {
+        key = l.Key, group = l.Group, info = $"{l.Id:X8}", response = 1, quest = l.Quest, topic = l.Topic, text = l.Text,
+        voices = leaderVoice.TryGetValue(l.Group, out var lvt) ? new[] { lvt }
+            : adv.TryGetProperty("slotVoices", out var svs) && svs.TryGetProperty(l.Key, out var sl) ? sl.EnumerateArray().Select(v => v.GetString()).ToArray()
+            : adv.GetProperty("voices").GetProperty(l.Group).EnumerateArray().Select(v => v.GetString()).ToArray(),
+    }), new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"adventurers: {advLines.Count} lines (hello {hello.Responses.Count}, trade {trade.Responses.Count}); temperament {temper.FormKey.ID:X}, vendor {vendor.FormKey.ID:X}, quest {quest.FormKey.ID:X}");
+    return 0;
+});
+
+// The adventurers' interactions' switches (MCM > NPC Adventurers > Interactions): their own block, spike 0x2750-0x275F
+// (merged 0x9F50-0x9F5F), with a cursor of its own (KeyRun), made after every adventurer topic so nothing moves. Each
+// global is 1 while its interaction is on, set by the DLL from the menu, and comes back with a save, so the DLL takes each
+// switch from it as a game loads, before a run the save holds is taken up (Recruit.cpp, TagAlong.cpp, Visitors.cpp,
+// Rescue.cpp and Challenge.cpp read them by ID). The player's own ask for an interaction shows only while it is on, every
+// answer of its topic leading with the switch (ANDed with all the rest); what the adventurers start, and the AI's asks,
+// the DLL stops itself.
+if (File.Exists(advPath))
+{
+    const uint sw = 0x2750u;
+    GlobalShort Switch(string ed)
+    {
+        var g = new GlobalShort(KeyRun(sw, 0x10), SkyrimRelease.SkyrimSE) { EditorID = ed, Data = 1 };
+        mod.Globals.Add(g);
+        return g;
+    }
+    var (gRecruitOn, gTagOn, gTradeOn) = (Switch("AGAdvRecruitOn"), Switch("AGAdvTagOn"), Switch("AGAdvTradeOn"));
+    var (gRescueOn, gChallengeOn) = (Switch("AGAdvRescueOn"), Switch("AGAdvChallengeOn"));
+    if (gRecruitOn.FormKey.ID != idBase + sw || gTagOn.FormKey.ID != idBase + sw + 1 || gTradeOn.FormKey.ID != idBase + sw + 2
+        || gRescueOn.FormKey.ID != idBase + sw + 3 || gChallengeOn.FormKey.ID != idBase + sw + 4)
+        throw new Exception("the interactions' switches moved: the DLL reads them by ID (Recruit.cpp, TagAlong.cpp, Visitors.cpp, Rescue.cpp, Challenge.cpp)");
+    int Gate(string topic, GlobalShort on, bool must)
+    {
+        var t = mod.DialogTopics.FirstOrDefault(x => x.EditorID == topic);
+        if (t == null)
+        {
+            if (must) throw new Exception($"the interactions' switches: no {topic} for {on.EditorID}");
+            Console.WriteLine($"WARNING interactions' switches: no {topic}; {on.EditorID} gates nothing there");
+            return 0;
+        }
+        if (t.Responses.Count == 0) throw new Exception($"the interactions' switches: {topic} has no answers for {on.EditorID}");
+        foreach (var info in t.Responses) info.Conditions.Insert(0, GlobalIs(on.FormKey, CompareOperator.EqualTo, 1));
+        return t.Responses.Count;
+    }
+    // recruitment: "Want to join me?" and, after a rescue, "Why don't you join me?"; a tag-along: the leader's job ask (built
+    // only with its lines); trade: "Have anything to trade?"
+    var gated = new[]
+    {
+        ("AGAdvTopicRecruitAsk", Gate("AGAdvTopicRecruitAsk", gRecruitOn, true)),
+        ("AGAdvTopicRescueAsk", Gate("AGAdvTopicRescueAsk", gRecruitOn, true)),
+        ("AGAdvTopicTagAskJob", Gate("AGAdvTopicTagAskJob", gTagOn, false)),
+        ("AGAdvTopicTrade", Gate("AGAdvTopicTrade", gTradeOn, true)),
+    };
+    Console.WriteLine($"interactions' switches: {string.Join(", ", new[] { gRecruitOn, gTagOn, gTradeOn, gRescueOn, gChallengeOn }.Select(g => $"{g.EditorID} {g.FormKey.ID:X}"))}; answers gated: {string.Join(", ", gated.Select(x => $"{x.Item1} {x.Item2}"))}");
+}
+
 // The header's next ID is past every record the plugin holds: sections in fixed blocks (InIds: the about questions at
 // merged 0x9000, the trials at 0x9800) reset `next` behind them, so `next` alone left it at 0x8FE7, inside those blocks,
 // where xEdit or the CK would hand out colliding IDs (AG Detail Work, 2026-11-05).
@@ -5359,6 +8055,93 @@ InIds(0x2240u, 0x2280u, "Marius's practice idles", () =>
     return 0;
 });
 
+// The Guild Hall's tavern chatter (TavernChatter.cpp reads these by ID): its own block, spike 0x2740-0x274F (merged
+// 0x9F40-0x9F4F), with a cursor of its own (KeyRun), so nothing made before it moves. A crowd loop for a quiet room and
+// one for a busy room, and six toasts, each a copy of vanilla's tavern crowd loop (Skyrim.esm 0x100F8D: the ambient
+// category, so the game's Ambient volume applies) naming a file of ours, with no cut or pitch change of its own (the DLL
+// sets the levels). Their output model is a copy of that loop's (0x0FD93D: a stereo pair placed in the world, quieter with
+// distance) with less reverb, as the recordings carry their own room, and full volume out to the tavern's walls. Then the
+// staff (the hall's people but its residents), whom the count leaves out at any hour.
+{
+    const uint tc = 0x2740u;
+    var skyrim = ModKey.FromFileName("Skyrim.esm");
+    var crowd = cache.Resolve<ISoundDescriptorGetter>(new FormKey(skyrim, 0x100F8D));
+    var som = new SoundOutputModel(KeyRun(tc, 0x10), SkyrimRelease.SkyrimSE);
+    som.DeepCopyIn(cache.Resolve<ISoundOutputModelGetter>(new FormKey(skyrim, 0x0FD93D)));
+    som.EditorID = "AGHallTavernSOM";
+    som.Data!.ReverbSendPercent = new Noggog.Percent(30.0 / 255.0);   // 30 (the byte; Mutagen reads it as a share of 255): vanilla's 85
+    som.Attenuation!.MinDistance = 350;   // the tavern's middle to its walls (rooms.py: 762 x 690 units)
+    mod.SoundOutputModels.Add(som);
+    SoundDescriptor Sd(string ed, string file, bool loop)
+    {
+        var sd = new SoundDescriptor(KeyRun(tc, 0x10), SkyrimRelease.SkyrimSE);
+        sd.DeepCopyIn(crowd);
+        sd.EditorID = ed;
+        sd.SoundFiles.Clear();
+        sd.SoundFiles.Add(new Mutagen.Bethesda.Plugins.Assets.AssetLink<Mutagen.Bethesda.Skyrim.Assets.SkyrimSoundAssetType>($@"Data\Sound\FX\AdventurersGuild\Tavern\{file}.wav"));
+        sd.OutputModel.SetTo(som.FormKey);
+        sd.Conditions.Clear();
+        sd.StaticAttenuation = 0;
+        sd.PercentFrequencyShift = 0;
+        sd.PercentFrequencyVariance = 0;
+        sd.LoopAndRumble ??= new SoundLoopAndRumble();
+        sd.LoopAndRumble.Loop = loop ? SoundDescriptor.LoopType.Loop : SoundDescriptor.LoopType.None;
+        mod.SoundDescriptors.Add(sd);
+        return sd;
+    }
+    Sd("AGHallTavernQuietSD", "ag_tavern_quiet", true);   // 0x9F41: tier 1 (1-3 in the tavern)
+    Sd("AGHallTavernBusySD", "ag_tavern_busy", true);     // 0x9F42: tiers 2-3
+    foreach (var t in new[] { "fallen", "fingers", "fortune", "guild", "round", "sovngarde" })   // 0x9F43-0x9F48
+        Sd($"AGHallToast{char.ToUpper(t[0])}{t[1..]}SD", $"ag_toast_{t}", false);
+    var staff = new FormList(KeyRun(tc, 0x10), SkyrimRelease.SkyrimSE) { EditorID = "AGHallStaff" };   // 0x9F49 (was the staff's working packages)
+    foreach (var ed in new[] { "AGHallGuildMaster", "AGHallClerkDay", "AGHallClerkEvening", "AGHallAssistant", "AGHallBarkeeper", "AGHallCook", "AGHallServer" })
+        staff.Items.Add(new FormLink<ISkyrimMajorRecordGetter>(Hall(ed).FormKey));
+    mod.FormLists.Add(staff);
+    Console.WriteLine($"tavern chatter: 1 output model, 8 sounds, {staff.Items.Count} staff left out of the count");
+}
+
+// The hall's stamps: a hold whose liaison, successor and stamp keeper are all dead has no one to stamp the card, so once
+// its stamp is earned the clerk on duty stamps it. Its own block, spike 0x2760-0x277F (merged 0x9F60-0x9F7F), with a cursor
+// of its own (KeyRun), so nothing made before it moves. 0x9F60 AGHallStampRestGlobal: 1 while such a stamp is earned and not
+// on the card in hand (AdventurersGuild.dll keeps it, GuildCard::WatchNoStampers). The player's ask (clerk_dialogue.json
+// "stampRest"); each clerk answers, on shift, with the game's own "Of course." (Skyrim.esm 0x0DBA22, recorded in her voice),
+// and AG's DLL stamps the card as it begins (Guild.cpp RoleOfLine: the topic AGHallClerkTopicStampRest). Not a Goodbye.
+{
+    const uint sr = 0x2760u;
+    var gRest = new GlobalShort(KeyRun(sr, 0x20), SkyrimRelease.SkyrimSE) { EditorID = "AGHallStampRestGlobal", Data = 0 };
+    mod.Globals.Add(gRest);
+    if (merge && gRest.FormKey.ID != 0x9F60) throw new Exception($"AGHallStampRestGlobal is 0x{gRest.FormKey.ID:X}; AG's DLL reads 0x9F60");
+    var b = new DialogBranch(KeyRun(sr, 0x20), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallClerkBranchStampRest", Quest = clerkQuest.ToLink<IQuestGetter>(), Category = DialogBranch.CategoryType.Player,
+        Flags = DialogBranch.Flag.TopLevel,
+    };
+    mod.DialogBranches.Add(b);
+    var t = new DialogTopic(KeyRun(sr, 0x20), SkyrimRelease.SkyrimSE)
+    {
+        EditorID = "AGHallClerkTopicStampRest", Name = clerkDlg.GetProperty("stampRest").GetString(), Priority = 50,
+        Branch = b.ToNullableLink(), Quest = clerkQuest.ToNullableLink(),
+        Category = DialogTopic.CategoryEnum.Topic, Subtype = DialogTopic.SubtypeEnum.Custom, SubtypeName = new RecordType("CUST"),
+    };
+    mod.DialogTopics.Add(t);
+    b.StartingTopic.SetTo(t.FormKey);
+    foreach (var c in clerkNames)
+    {
+        var info = new DialogResponses(KeyRun(sr, 0x20), SkyrimRelease.SkyrimSE)
+        {
+            EditorID = $"AGHallInfo_{c}_stampRest",
+            ResponseData = new FormLinkNullable<IDialogResponsesGetter>(new FormKey(ModKey.FromFileName("Skyrim.esm"), 0x0DBA22)),
+        };
+        info.Conditions.AddRange(At(Hall(c)));
+        info.Conditions.Add(GlobalIs(gRegistered, CompareOperator.EqualTo, 1));
+        info.Conditions.Add(GlobalIs(gRest.FormKey, CompareOperator.EqualTo, 1));
+        info.Conditions.AddRange(OnShift(c));
+        if (t.Responses.Count > 0) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(t.Responses[^1].FormKey);
+        t.Responses.Add(info);
+    }
+    Console.WriteLine($"hall's stamps: {gRest.EditorID} {gRest.FormKey.ID:X}, {t.EditorID} with {t.Responses.Count} answers");
+}
+
 mod.WriteToBinary(outPath, new BinaryWriteParameters { ModKey = ModKeyOption.CorrectToPath, MastersListContent = MastersListContentOption.Iterate, MastersListOrdering = new MastersListOrderingByLoadOrder(loadOrder) });
 // Mutagen writes a message's INAM (its unused icon) with no data; vanilla's is 4 zero bytes on every MESG, and Wrye Bash fails to
 // read a message without them. Set to vanilla's in the written plugin: each MESG record's empty INAM given its 4 zero bytes,
@@ -5415,3 +8198,5 @@ Console.WriteLine($"wrote {outPath}{(merge ? " (merged into the hall's plugin)" 
 
 // a clerk line's version for the Solitude site (RandomGroup)
 record SiteTwin(int Of, string Text, string? UnlessDone);
+// an attacker or an adventurer as the rescue's fight model reads it (the rescue block's strength table)
+class RescueUnit { public string Ed = ""; public FormKey Key; public int Level; public float Hp, Mp, Dr, Hit, Interval, Chance; public string? Spell; public RescueUnit? Summon; }

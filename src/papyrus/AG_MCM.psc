@@ -30,6 +30,8 @@ Bool bGreetingsOff = False
 Bool bInteractionsOff = False
 Bool bRepLinesOff = False
 Bool bFollowerCommentsOff = False
+; MCM > Audio > Tavern chatter (2.0), "off" for the same reason: on in a game saved before it existed
+Bool bTavernChatterOff = False
 Bool bDetailedLog = False
 ; the key that opens the Guild Card: none until the player picks one (0 or less = none)
 Int iCardKey = -1
@@ -56,6 +58,20 @@ Bool bTrialsOff = False
 ; MCM > Guild Hall > Visiting adventurers (2.0): kept as "off", so a save from before it has them ON (the default); visits a
 ; day kept plus one, so a save from before it (0) reads as the default 4
 Bool bVisitorsOff = False
+; MCM > NPC Adventurers > Random Adventurers and Random Adventuring Parties (2.0, version 9; on the Guild Hall page until version 10): which of the menu's values, kept
+; plus one so a save from before them (0) reads as the default (100% and 25%). They replace the on/off switch above: a
+; save that had it off takes 0% once, in OnVersionUpdate
+Int iRandomAdventurers = 0
+Int iRandomParties = 0
+Bool bVisitorsCarried = False
+; MCM > NPC Adventurers > Interactions (2.0, version 10; recruitment and trade added after it): each off everywhere, kept as
+; "off" so that each is ON in a game saved before it existed. Index = AG_Native.SetAdvEncounter's: 0 rescues, 1 tag-alongs,
+; 2 challenges, 3 recruitment, 4 trade
+Bool bRescueOff = False
+Bool bTagAlongOff = False
+Bool bChallengesOff = False
+Bool bRecruitOff = False
+Bool bTradeOff = False
 ; Reputation for ranks (1.6.3): percent of guild.json's promotion Reputation, 50..200. A save from before it starts at
 ; 100 (and anything out of range reads as 100), which is what every game asked before
 Int iRepScale = 100
@@ -73,7 +89,54 @@ String Function T(String asKey)
 EndFunction
 
 Int Function GetVersion()
-	Return 8
+	Return 10
+EndFunction
+
+; Random Adventurers: 0, 50, 100, 150, 200 percent; Random Adventuring Parties: 0, 15, 25, 50, 75 percent of the groups
+Int Function AdventurersPercent()
+	Int[] values = new Int[5]
+	values[0] = 0
+	values[1] = 50
+	values[2] = 100
+	values[3] = 150
+	values[4] = 200
+	If iRandomAdventurers < 1 || iRandomAdventurers > 5
+		Return 100
+	EndIf
+	Return values[iRandomAdventurers - 1]
+EndFunction
+
+Int Function PartiesPercent()
+	Int[] values = new Int[5]
+	values[0] = 0
+	values[1] = 15
+	values[2] = 25
+	values[3] = 50
+	values[4] = 75
+	If iRandomParties < 1 || iRandomParties > 5
+		Return 25
+	EndIf
+	Return values[iRandomParties - 1]
+EndFunction
+
+String[] Function AdventurersNames()
+	String[] names = new String[5]
+	names[0] = "0%"
+	names[1] = "50%"
+	names[2] = "100%"
+	names[3] = "150%"
+	names[4] = "200%"
+	Return names
+EndFunction
+
+String[] Function PartiesNames()
+	String[] names = new String[5]
+	names[0] = "0%"
+	names[1] = "15%"
+	names[2] = "25%"
+	names[3] = "50%"
+	names[4] = "75%"
+	Return names
 EndFunction
 
 Event OnConfigInit()
@@ -92,12 +155,22 @@ Event OnConfigInit()
 	iRepScale = AG_Native.GetDefaultRepScale()
 	bWorkAbove = AG_Native.GetDefaultWorkAbove()
 	bWorkAboveCarried = True
+	bVisitorsCarried = True
 	Apply()
 	RegisterCardAction()
 EndEvent
 
 Event OnVersionUpdate(Int a_version)
 	SetPages()
+	; version 9: Random Adventurers replaces the visiting adventurers' on/off switch. A save that had it off takes 0%. Once only.
+	If !bVisitorsCarried
+		bVisitorsCarried = True
+		If bVisitorsOff
+			iRandomAdventurers = 1
+			bVisitorsOff = False
+		EndIf
+		Apply()
+	EndIf
 	; version 8 (7 in 1.6.3): work one rank above. A save from before it starts from what the DLL holds (the ini's default). Once only.
 	If !bWorkAboveCarried
 		bWorkAboveCarried = True
@@ -158,11 +231,12 @@ Function OnOpenGuildCard(String asEvent, String asArg, Float afArg, Form akSende
 EndFunction
 
 Function SetPages()
-	Pages = new String[4]
+	Pages = new String[5]
 	Pages[0] = T("$AG_MCM_System")
 	Pages[1] = T("$AG_MCM_Hall")
-	Pages[2] = T("$AG_MCM_Audio")
-	Pages[3] = T("$AG_MCM_Debug")
+	Pages[2] = T("$AG_MCM_Adv")
+	Pages[3] = T("$AG_MCM_Audio")
+	Pages[4] = T("$AG_MCM_Debug")
 EndFunction
 
 ; Pushes every setting into the DLL. Cheap and idempotent.
@@ -178,6 +252,7 @@ Function Apply()
 	AG_Native.SetAudioOption(2, !bInteractionsOff)
 	AG_Native.SetAudioOption(3, !bRepLinesOff)
 	AG_Native.SetAudioOption(4, !bFollowerCommentsOff)
+	AG_Native.SetAudioOption(5, !bTavernChatterOff)
 	AG_Native.SetDetailedLog(bDetailedLog)
 	AG_Native.SetCardHotkey(iCardKey)
 	If bSLevelSet
@@ -190,7 +265,13 @@ Function Apply()
 	EndWhile
 	AG_Native.SetFollowersByHand(!bFollowersOnRecruit)
 	AG_Native.SetPromotionTrials(!bTrialsOff)
-	AG_Native.SetVisitingAdventurers(!bVisitorsOff)
+	AG_Native.SetRandomAdventurers(AdventurersPercent())
+	AG_Native.SetRandomParties(PartiesPercent())
+	AG_Native.SetAdvEncounter(0, !bRescueOff)
+	AG_Native.SetAdvEncounter(1, !bTagAlongOff)
+	AG_Native.SetAdvEncounter(2, !bChallengesOff)
+	AG_Native.SetAdvEncounter(3, !bRecruitOff)
+	AG_Native.SetAdvEncounter(4, !bTradeOff)
 	If iRepScale < 50 || iRepScale > 200
 		iRepScale = 100
 	EndIf
@@ -267,10 +348,23 @@ Event OnPageReset(String a_page)
 		AddEmptyOption()
 		AddHeaderOption(T("$AG_MCM_Hall_Trials_Header"), OPTION_FLAG_NONE)
 		AddToggleOptionST("PromotionTrials", T("$AG_MCM_Hall_bTrials_Text"), !bTrialsOff, hallFlag)
-		AddEmptyOption()
-		AddHeaderOption(T("$AG_MCM_Hall_Visitors_Header"), OPTION_FLAG_NONE)
-		AddToggleOptionST("VisitingAdventurers", T("$AG_MCM_Hall_bVisitors_Text"), !bVisitorsOff, hallFlag)
 	ElseIf a_page == Pages[2]
+		; (2.0) the adventurers live in the hall's plugin: without it nothing here does anything, greyed
+		Int advFlag = OPTION_FLAG_NONE
+		If !AG_Native.GetGuildHallLoaded()
+			advFlag = OPTION_FLAG_DISABLED
+		EndIf
+		AddHeaderOption(T("$AG_MCM_Adv_Frequency_Header"), OPTION_FLAG_NONE)
+		AddMenuOptionST("RandomAdventurers", T("$AG_MCM_Hall_iRandomAdventurers_Text"), AdventurersPercent() + "%", advFlag)
+		AddMenuOptionST("RandomParties", T("$AG_MCM_Hall_iRandomParties_Text"), PartiesPercent() + "%", advFlag)
+		SetCursorPosition(1)
+		AddHeaderOption(T("$AG_MCM_Adv_Interactions_Header"), OPTION_FLAG_NONE)
+		AddToggleOptionST("AdvChallenges", T("$AG_MCM_Adv_bChallenges_Text"), !bChallengesOff, advFlag)
+		AddToggleOptionST("AdvRecruit", T("$AG_MCM_Adv_bRecruit_Text"), !bRecruitOff, advFlag)
+		AddToggleOptionST("AdvRescue", T("$AG_MCM_Adv_bRescue_Text"), !bRescueOff, advFlag)
+		AddToggleOptionST("AdvTagAlong", T("$AG_MCM_Adv_bTagAlong_Text"), !bTagAlongOff, advFlag)
+		AddToggleOptionST("AdvTrade", T("$AG_MCM_Adv_bTrade_Text"), !bTradeOff, advFlag)
+	ElseIf a_page == Pages[3]
 		AddHeaderOption(T("$AG_MCM_Audio_Sounds_Header"), OPTION_FLAG_NONE)
 		AddMenuOptionST("SoundSet", T("$AG_MCM_Audio_iSoundSet_Text"), SoundSetName(iSoundSet), OPTION_FLAG_NONE)
 		AddMenuOptionST("SoundVolume", T("$AG_MCM_Audio_iSoundVolume_Text"), SoundVolumeNames()[iSoundVolume + 1], OPTION_FLAG_NONE)
@@ -284,9 +378,18 @@ Event OnPageReset(String a_page)
 		AddToggleOptionST("FollowerComments", T("$AG_MCM_Audio_bFollowerComments_Text"), !bFollowerCommentsOff, OPTION_FLAG_NONE)
 		AddToggleOptionST("Interactions", T("$AG_MCM_Audio_bInteractions_Text"), !bInteractionsOff, OPTION_FLAG_NONE)
 		AddToggleOptionST("RepLines", T("$AG_MCM_Audio_bRepLines_Text"), !bRepLinesOff, OPTION_FLAG_NONE)
-	ElseIf a_page == Pages[3]
+		; right-hand column: the Guild Hall's own sound (greyed without the hall's plugin)
+		Int hallSoundFlag = OPTION_FLAG_NONE
+		If !AG_Native.GetGuildHallLoaded()
+			hallSoundFlag = OPTION_FLAG_DISABLED
+		EndIf
+		SetCursorPosition(1)
+		AddHeaderOption(T("$AG_MCM_Audio_Hall_Header"), OPTION_FLAG_NONE)
+		AddToggleOptionST("TavernChatter", T("$AG_MCM_Audio_bTavernChatter_Text"), !bTavernChatterOff, hallSoundFlag)
+	ElseIf a_page == Pages[4]
 		AddHeaderOption(T("$AG_MCM_Debug_Log_Header"), OPTION_FLAG_NONE)
 		AddToggleOptionST("DetailedLog", T("$AG_MCM_Debug_bDetailedLog_Text"), bDetailedLog, OPTION_FLAG_NONE)
+		AddTextOptionST("LogStatus", T("$AG_MCM_Debug_LogStatus_Text"), "", OPTION_FLAG_NONE)
 		AddEmptyOption()
 		AddHeaderOption(T("$AG_MCM_Debug_Rank_Header"), OPTION_FLAG_NONE)
 		AddTextOptionST("RankReset", T("$AG_MCM_Debug_RankReset_Text"), "", OPTION_FLAG_NONE)
@@ -385,6 +488,22 @@ State RepLines
 	EndEvent
 	Event OnHighlightST()
 		SetInfoText(T("$AG_MCM_Audio_bRepLines_Help"))
+	EndEvent
+EndState
+
+State TavernChatter
+	Event OnSelectST()
+		bTavernChatterOff = !bTavernChatterOff
+		SetToggleOptionValueST(!bTavernChatterOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bTavernChatterOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText(T("$AG_MCM_Audio_bTavernChatter_Help"))
 	EndEvent
 EndState
 
@@ -842,6 +961,16 @@ State DetailedLog
 	EndEvent
 EndState
 
+; ---- Debug: what the NPC adventurers and the hall's outdoor navmesh hold now, written to the log ----
+State LogStatus
+	Event OnSelectST()
+		ShowMessage(AG_Native.LogStatus(), False, "$Accept", "$Cancel")
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText(T("$AG_MCM_Debug_LogStatus_Help"))
+	EndEvent
+EndState
+
 ; ---- Debug, uninstalling: the DLL takes back every ability, perk and item of ours and stays dormant; here the Guild's
 ; quests stop, so its dialogue is gone too. Cancel restarts them (the registration quest only if it was running). ----
 State Prepare
@@ -921,20 +1050,125 @@ Function SetGuildQuests(Bool abRunning)
 	EndWhile
 EndFunction
 
-; MCM > Guild Hall > Visiting adventurers: a few in the morning, one or two by day, three or four of an evening
-State VisitingAdventurers
-	Event OnSelectST()
-		bVisitorsOff = !bVisitorsOff
-		SetToggleOptionValueST(!bVisitorsOff, False, "")
-		Apply()
+; MCM > NPC Adventurers > Random Adventurers: how many adventurers come, at the hall and on the road (0% none)
+State RandomAdventurers
+	Event OnMenuOpenST()
+		SetMenuDialogOptions(AdventurersNames())
+		Int i = iRandomAdventurers - 1
+		If i < 0 || i > 4
+			i = 2
+		EndIf
+		SetMenuDialogStartIndex(i)
+		SetMenuDialogDefaultIndex(2)
+	EndEvent
+	Event OnMenuAcceptST(Int a_index)
+		If a_index >= 0 && a_index <= 4
+			iRandomAdventurers = a_index + 1
+			SetMenuOptionValueST(AdventurersPercent() + "%", False, "")
+			Apply()
+		EndIf
 	EndEvent
 	Event OnDefaultST()
-		bVisitorsOff = False
-		SetToggleOptionValueST(True, False, "")
+		iRandomAdventurers = 3
+		SetMenuOptionValueST(AdventurersPercent() + "%", False, "")
 		Apply()
 	EndEvent
 	Event OnHighlightST()
-		SetInfoText(T("$AG_MCM_Hall_bVisitors_Help"))
+		SetInfoText(T("$AG_MCM_Hall_iRandomAdventurers_Help"))
+	EndEvent
+EndState
+
+; MCM > NPC Adventurers > Random Adventuring Parties: the share of the groups met that are a party of two to four
+State RandomParties
+	Event OnMenuOpenST()
+		SetMenuDialogOptions(PartiesNames())
+		Int i = iRandomParties - 1
+		If i < 0 || i > 4
+			i = 2
+		EndIf
+		SetMenuDialogStartIndex(i)
+		SetMenuDialogDefaultIndex(2)
+	EndEvent
+	Event OnMenuAcceptST(Int a_index)
+		If a_index >= 0 && a_index <= 4
+			iRandomParties = a_index + 1
+			SetMenuOptionValueST(PartiesPercent() + "%", False, "")
+			Apply()
+		EndIf
+	EndEvent
+	Event OnDefaultST()
+		iRandomParties = 3
+		SetMenuOptionValueST(PartiesPercent() + "%", False, "")
+		Apply()
+	EndEvent
+	Event OnHighlightST()
+		SetInfoText(T("$AG_MCM_Hall_iRandomParties_Help"))
+	EndEvent
+EndState
+
+; MCM > NPC Adventurers > Interactions: labels only, no help text
+State AdvChallenges
+	Event OnSelectST()
+		bChallengesOff = !bChallengesOff
+		SetToggleOptionValueST(!bChallengesOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bChallengesOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+EndState
+
+State AdvRecruit
+	Event OnSelectST()
+		bRecruitOff = !bRecruitOff
+		SetToggleOptionValueST(!bRecruitOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bRecruitOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+EndState
+
+State AdvRescue
+	Event OnSelectST()
+		bRescueOff = !bRescueOff
+		SetToggleOptionValueST(!bRescueOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bRescueOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+EndState
+
+State AdvTagAlong
+	Event OnSelectST()
+		bTagAlongOff = !bTagAlongOff
+		SetToggleOptionValueST(!bTagAlongOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bTagAlongOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
+	EndEvent
+EndState
+
+State AdvTrade
+	Event OnSelectST()
+		bTradeOff = !bTradeOff
+		SetToggleOptionValueST(!bTradeOff, False, "")
+		Apply()
+	EndEvent
+	Event OnDefaultST()
+		bTradeOff = False
+		SetToggleOptionValueST(True, False, "")
+		Apply()
 	EndEvent
 EndState
 

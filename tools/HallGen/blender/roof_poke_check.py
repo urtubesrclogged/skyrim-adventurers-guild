@@ -11,7 +11,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 a = sys.argv[sys.argv.index("--") + 1:]; ex = a[0]
 H = lambda p: Vector((p[1], -p[0], p[2]))                      # layout frame (the parts) -> hall frame
-SKIP = ("glead", "gpane", "gcoat", "crest3d", "metal", "moss", "mosswall")   # glass, the crest, ironwork, decals: not the frame
+SKIP = ("glead", "gpane", "gcoat", "crest3d", "metal", "spire", "moss", "mosswall")   # glass, the crest, ironwork, decals: not the frame
 
 def faces(part, keys=None):
     d = json.load(open(os.path.join(ex, part + ".json"))); V, F, K = [], [], []

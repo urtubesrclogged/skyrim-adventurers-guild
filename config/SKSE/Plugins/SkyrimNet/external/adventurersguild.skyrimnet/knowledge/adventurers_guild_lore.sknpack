@@ -3,7 +3,7 @@
     "format_version": 3,
     "name": "Adventurers Guild",
     "description": "Lore of the Adventurers Guild in Tamriel and Skyrim, known to each NPC according to who they are.",
-    "version": "1.21.0",
+    "version": "1.24.0",
     "entries": [
       {
         "key": "ag_basics",
@@ -367,6 +367,21 @@
         ]
       },
       {
+        "key": "ag_townsfolk_requests",
+        "display_name": "Townsfolk requests to the Guild",
+        "content": "The Adventurers Guild also posts requests from the ordinary people of each hold, at its counters and on the Guild Hall's board: any member may take one, hears it from the person asking and settles any reward with them. The Guild sets a request no rank, and credits the report by the most dangerous place the work led.",
+        "condition_expr": "get_global_value(\"AG_PetitionsOnGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.4,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "requests",
+          "townsfolk",
+          "jobs"
+        ]
+      },
+      {
         "key": "ag_monster_hunts",
         "display_name": "Monster hunt contracts",
         "content": "Monster hunt contracts go up on the missive boards as well: vampires, werewolves, liches and dragon priests, dragons and stranger beasts. Pepper, a broker at the Drunken Huntsman in Whiterun, pays for each kill; the Adventurers Guild ranks every contract by what is hunted and credits the adventurer who reports it.",
@@ -475,6 +490,23 @@
         "content": "The Guild Hall north of Solitude, near the Thalmor Embassy is run by its Guild Master, Willem, a scarred Nord and retired A-rank who came home from the Great War with the hall's first company and reopened the hall a year ago. Merila Andalen, a Dunmer, is his assistant and keeps the hall's records and library. Two Breton clerks keep the Guild counter: brisk Margot Belleau from early morning and young Nessa from midday into the evening. Cassius Varro, an Imperial who hears every rumour, keeps the tavern's bar. The hall's counter is the one Guild counter in Skyrim that sees every hold's work, where an inn's counter knows only its own hold's. Brynja, a Nord farm girl, serves the tavern, and Old Henriette, who cooked for the first company, runs the kitchen. Four members live in the attic: Ghrulek, a loud Orc warrior of C-rank; Ylva, a quiet B-rank ranger from the Pale; Zhasim, a Khajiit scout who stays D-rank on purpose; and Marius Crassus, the old company's sergeant, a retired A-rank. The best room belongs to Caralion of Cloudrest, a rich young Altmer of C-rank whom nobody likes and whose gold keeps the roof up."
       },
       {
+        "key": "ag_jarl_request",
+        "display_name": "Whiterun asks the Guild to protect Riverwood",
+        "condition_expr": "(is_in_faction(actorUUID, \"AGHall2GuildFaction\") or is_in_faction(actorUUID, \"TownRiverwoodFaction\") or is_in_faction(actorUUID, \"CrimeFactionWhiterun\")) and get_global_value(\"AGHallJarlAskedGlobal\") == 1 and get_global_value(\"AG_GuildHallSiteGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.6,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "hall",
+          "riverwood",
+          "whiterun",
+          "dragon",
+          "balgruuf"
+        ],
+        "content": "When word reached Dragonsreach that a dragon had destroyed Helgen, Jarl Balgruuf did not send Whiterun's soldiers to Riverwood, which his steward Proventus warned the Jarl of Falkreath would take as a move against him. He sent word to the Adventurers Guild hall next to Riverwood instead, asking the Guild to protect the village's people and give them shelter if need be. The Guild takes no side in the civil war, so no Jarl can make anything of it. Willem, the Guild Master, accepted: the Guild has never been asked to stand against a dragon before."
+      },
+      {
         "key": "ag_guild_board",
         "display_name": "The Guild Board",
         "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
@@ -503,7 +535,24 @@
           "board",
           "renown"
         ],
-        "content": "In Services at the Guild Hall, on the wall between the two front windows, hangs the parties' leader board: one sheet kept by hand by the clerk Merila Andalen and brought up to date as word comes in. It lists every adventuring party the Adventurers Guild's ledger in Skyrim holds, active and disbanded together, ranked by renown, which is how far a party's name has travelled through its deeds: cleared barrows and missives, great beasts, and days on the road together. Active parties are written with their leader and the year they were founded, disbanded ones with the years they were active and how they ended; the first three are written in red. At the top stand three parties of the hall's first company, the Frostbitten first of all; they disbanded when the company marched to the Great War in 4E 174 and were never formed again. Two newer parties, Stendarr's Mercenaries and the Winterhold Four, broke up over the civil war this year. The Grey Lanterns and Stormbringers are active parties that work far from the hall. The Golden Hand is Caralion of Cloudrest's party, founded in 4E 200, and it is climbing the sheet faster than any party in the field. A member's own party is written in as soon as it is founded."
+        "content": "In Services at the Guild Hall, on the wall between the two front windows, hangs the parties' leader board: one sheet kept by hand by the clerk Merila Andalen and brought up to date as word comes in. It lists every adventuring party the Adventurers Guild's ledger in Skyrim holds, active and disbanded together, ranked by renown, which is how far a party's name has travelled through its deeds: cleared barrows and missives, great beasts, and days on the road together. Active parties are written with their leader and the year they were founded, disbanded ones with the years they were active and how they ended; the first three are written in red. At the top stands the Frostbitten, of the hall's first company. They disbanded when the company marched to the Great War in 4E 174 and were never formed again, as was the Cold Hearth, now fourth. Between them stand two later parties: the Horker Company, which broke up over the civil war this year, and Bane of the Rift. Stendarr's Mercenaries and the Winterhold Four also broke up over the civil war this year. Seven other parties are active, each written with its leader: Stormbringers (J'zahri), the Iron Oath (Decimus Atellus), the Grey Lanterns (Sigrun Halfhand), Mead and Steel (Halvar), Ashfall Company (Adrisa Faryon), the Torn Page (Vulcar the Blasphemous) and the Skeever Kings (Remy the Sly). When a party's leader dies the party is written as disbanded, missing in action until the leader's Guild card is handed in, then killed in action. The Golden Hand is Caralion of Cloudrest's party, founded in 4E 200, and it is climbing the sheet faster than any party in the field. A member's own party is written in as soon as it is founded."
+      },
+      {
+        "key": "ag_named_parties",
+        "display_name": "The leader board's parties on the road",
+        "content": "The active parties on the Adventurers Guild's leader board each keep to a hold of their own, walking its roads and villages by day and spending their nights at the inn they call home: the Grey Lanterns (Sigrun Halfhand) in Hjaalmarch, out of Moorside in Morthal; the Stormbringers (J'zahri) in the Reach, out of Old Hroldan; the Iron Oath (Decimus Atellus) in Falkreath Hold, out of Dead Man's Drink; Ashfall Company (Adrisa Faryon) in Eastmarch, out of the New Gnisis Cornerclub and the Braidwood Inn; the Skeever Kings (Remy the Sly) in the Rift, out of Vilemyr Inn; Mead and Steel (Halvar) in Whiterun Hold, out of the Frostfruit Inn and the Sleeping Giant Inn; and the Torn Page (Vulcar the Blasphemous) in Winterhold, out of the Frozen Hearth. Every week one or more of them call at the Guild Hall. A party's leader never leaves their own party; now and then one of its members can be talked into leaving it to travel with another adventurer, and a sellsword among them wants paying well for it.",
+        "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.4,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "guild",
+          "party",
+          "parties",
+          "adventurers",
+          "roads",
+          "inns"
+        ]
       },
       {
         "key": "ag_rumor_thalmor",
@@ -868,6 +917,21 @@
         ]
       },
       {
+        "key": "ag_adventurer_company",
+        "display_name": "Adventurers dealing with one another",
+        "content": "Adventurers of the Adventurers Guild met on the road or at the Guild Hall deal with one another as fellow members. Most will trade spare potions, arrows and loot with another member. A lone adventurer may agree to travel with a fellow member for a while, the coin-minded for a fee set by their rank, and a party's leader with a dungeon to clear may take a capable member along on the job. The arrogant want a fellow to prove themselves first, and a brute follows only someone who has beaten them.",
+        "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.4,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "adventurers",
+          "companions",
+          "trade",
+          "party"
+        ]
+      },
+      {
         "key": "ag_card_shown",
         "display_name": "Showing a guild card",
         "content": "A guild card is more than a keepsake: it is proof that the Adventurers Guild vouches for its bearer, and some doors open to it. At the College of Winterhold, Faralda accepts the card in place of her test of magic. At the Treasury House in Markarth, the Silver-Bloods hold the lease on the Guild counter, so a member of C-rank or above is shown in as family business. The Orc strongholds, which turn outlanders away, respect proven strength: an adventurer of A-rank or above is welcomed at the gate as a friend of the stronghold. City gates open to it as well: the guard at Whiterun's gate lets a member through with an apology when the city is closed to strangers, and the guard at Riften's north gate drops his talk of a visitor's tax. On the roads, a robber who learns he has stopped an adventurer of B-rank backs off, and one who has stopped an A-rank or S-rank begs for his life.",
@@ -896,6 +960,21 @@
           "guild card",
           "holds",
           "dungeons"
+        ]
+      },
+      {
+        "key": "ag_hold_stamps_hall",
+        "display_name": "Hold stamps at the Guild Hall",
+        "content": "When everyone who could stamp a hold's crest on a guild card has died, the keeper of that hold's Guild counter and whoever took the inn over after them, the clerks at the Guild Hall's counter stamp it instead, for a member who has earned it. The Guild no longer asks for that stamp before it trusts a member with its secrets.",
+        "condition_expr": "get_global_value(\"AG_GuildHallInstalledGlobal\") == 1",
+        "always_inject": false,
+        "importance": 0.4,
+        "type": "KNOWLEDGE",
+        "tags": [
+          "adventurers",
+          "guild card",
+          "holds",
+          "Guild Hall"
         ]
       },
       {

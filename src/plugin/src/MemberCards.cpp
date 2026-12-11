@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "MemberCards.h"
+#include "NamedParties.h"
 
 #include "Counter.h"
 
@@ -15,6 +16,7 @@
 #include "Loc.h"
 #include "Party.h"
 #include "RankCore.h"
+#include "Visitors.h"
 
 #include <algorithm>
 #include <array>
@@ -44,6 +46,8 @@ namespace AG::MemberCards
 			std::string item;         // the copy's name, as written (the look-up key is this in lower case)
 			bool        dead{ false };          // seen dead (kept: a body is cleaned away, and its owner can no longer be asked)
 			float       missingSince{ -1.0f };  // the game day the player was first seen carrying it; -1 while nothing is counted
+			std::string party;                  // a random party they were in when the card was made (Visitors::PartyOf), kept as written
+			bool        partyLeader{ false };   // ... as its leader ("Leader of", else "Member of")
 		};
 
 		RE::TESObjectBOOK* g_personal = nullptr;
@@ -191,7 +195,7 @@ namespace AG::MemberCards
 		RE::TESGlobal*  g_gCarried = nullptr;      // AG_CardsCarriedGlobal: cards the player carries that can be brought back
 		RE::TESTopic*   g_handInTopic = nullptr;   // AG_TopicCardHandIn: the player's line, worded for one card or several
 		RE::TESFaction* g_checked = nullptr;       // AG_CardCheckedFaction: a dead body that has been asked for a lost card
-		RE::TESGlobal*  g_gCase = nullptr;         // AG_CardCaseGlobal: the weightiest of them (1 alive, 2 dead, 3 fallen party member, 4 worn only)
+		RE::TESGlobal*  g_gCase = nullptr;         // AG_CardCaseGlobal: the weightiest of them (1 alive, 2 dead, 3 fallen party member, 4 worn only, 5 a dead party leader)
 		// AGHallCardOwnerGlobal, in the Guild Hall's plugin (2.0): when that weightiest card is one of the hall folk's (dead or
 		// fallen), their NPC's local ID there (Caralion 0x8042), so the clerks can answer for someone they knew; 0 otherwise
 		// Null without the hall.
@@ -277,6 +281,15 @@ namespace AG::MemberCards
 			if (it == g_records.end()) return deadNow ? Fate::kDead : Fate::kAlive;
 			if (deadNow) it->second.dead = true;
 			return it->second.dead ? Fate::kDead : Fate::kAlive;
+		}
+
+		// whether a card's owner led a party: a named party's leader, or the card reads "Leader of <party>"
+		bool LedParty(const Carried& a_card, RE::Actor* a_owner)
+		{
+			if (a_owner && NamedParties::IsLeader(a_owner)) return true;
+			std::lock_guard l(g_lock);
+			const auto it = g_records.find(Key(a_card.item));
+			return it != g_records.end() && it->second.partyLeader && !it->second.party.empty();
 		}
 
 		bool HasCard(RE::Actor* a_actor)
@@ -429,6 +442,12 @@ namespace AG::MemberCards
 					issued = true;
 				}
 			}
+			// one made at run time (a random adventurer): the game hands their FormID, and so their key, to someone new once
+			// they are deleted, so whether they were given a card is kept on the actor (AG_CardCheckedFaction, saved with them)
+			if (a_actor->IsDynamicForm() && g_checked) {
+				issued = a_actor->IsInFaction(g_checked);
+				if (!issued) a_actor->AddToFaction(g_checked, 0);
+			}
 			if (issued) {
 				Rename(a_actor);
 				if (const auto item = ItemOfKey(key); !item.empty()) Replace(a_actor, item, false);
@@ -455,6 +474,9 @@ namespace AG::MemberCards
 			r.city = solstheim ? std::string("Raven Rock") : Dungeons::CityOf(a_actor->GetCurrentLocation());
 			r.level = a_actor->GetLevel();
 			r.dead = a_actor->IsDead();
+			const auto band = Visitors::PartyOf(a_actor);
+			r.party = band.name;
+			r.partyLeader = band.leads;
 			Registered(a_actor, key, r.rank, r);
 			r.stamps = Stamps(a_actor, key, r.rank, solstheim);
 			auto item = Loc::F("$AG_MemberCard_Name", "Adventurers Guild Card (NPC) - {}", name);
@@ -526,7 +548,7 @@ namespace AG::MemberCards
 					bool had;
 					{
 						std::lock_guard l(g_lock);
-						had = g_issued.contains(Adventurers::StableKey(actor));
+						had = actor->IsDynamicForm() && g_checked ? actor->IsInFaction(g_checked) : g_issued.contains(Adventurers::StableKey(actor));
 					}
 					Ensure(actor);
 					if (!had) RE::SendUIMessage::SendInventoryUpdateMessage(actor, nullptr);  // the list was built before the card was there
@@ -647,7 +669,68 @@ namespace AG::MemberCards
 				return std::string("shown: ") + shown;
 			}
 		}
-		return std::string(a_actor->GetDisplayFullName()) + " carries no guild card the Guild has a record of";
+		// none on them: an adventurer met only through SkyrimNet or CHIM was never activated, so never given theirs (Ensure).
+		// It is given now, and the page opens from the Guild's record: the copy itself reaches them a frame or two later.
+		if (Adventurers::Of(a_actor).kind == Adventurers::Kind::kNone)
+			return std::string(a_actor->GetDisplayFullName()) + " is no adventurer and carries no guild card";
+		SKSE::GetTaskInterface()->AddTask([h = a_actor->GetHandle()] {
+			auto ref = h.get();
+			auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor) return;
+			Ensure(actor);
+			const auto item = ItemOfKey(Adventurers::StableKey(actor));
+			auto       member = item.empty() ? nlohmann::json() : CardFor(item);
+			if (member.is_null()) {
+				SKSE::log::info("MemberCards: {} was asked for their card and has none the Guild has a record of", actor->GetDisplayFullName());
+				return;
+			}
+			SKSE::log::info("MemberCards: {} shows the player their card (\"{}\"), given it as they were asked", actor->GetDisplayFullName(), item);
+			Counter::OpenMemberCard(member);
+		});
+		return std::string(a_actor->GetDisplayFullName()) + " is given their guild card and shows it";
+	}
+
+	void Transfer(RE::Actor* a_from, RE::Actor* a_to)
+	{
+		if (!a_from || !a_to || !g_personal) return;
+		const auto from = Adventurers::StableKey(a_from), to = Adventurers::StableKey(a_to);
+		// their records: the new reference's from now on
+		bool had = false;
+		{
+			std::lock_guard l(g_lock);
+			for (auto& [item, r] : g_records)
+				if (r.key == from) {
+					r.key = to;
+					had = true;
+				}
+			if (g_issued.erase(from) || had) g_issued.insert(to);
+		}
+		if (had && a_to->IsDynamicForm() && g_checked) a_to->AddToFaction(g_checked, 0);
+		// their own copies, moved across (the copy keeps its name, and so its record)
+		std::vector<std::pair<RE::TESBoundObject*, RE::ExtraDataList*>> moves;
+		std::vector<std::string>                                        names;
+		for (auto& [object, data] : a_from->GetInventory([](RE::TESBoundObject& a_o) { return Card(&a_o); })) {
+			auto& entry = data.second;
+			if (data.first <= 0 || !entry || !entry->extraLists) continue;
+			for (auto* xl : *entry->extraLists) {
+				const char* shown = xl ? xl->GetDisplayName(object) : nullptr;
+				if (!shown || !*shown) continue;
+				std::lock_guard l(g_lock);
+				if (const auto it = g_records.find(Key(shown)); it != g_records.end() && it->second.key == to) {
+					moves.emplace_back(object, xl);
+					names.emplace_back(shown);
+				}
+			}
+		}
+		for (std::size_t i = 0; i < moves.size(); ++i) {
+			a_from->RemoveItem(moves[i].first, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, moves[i].second, a_to);
+			SKSE::log::info("MemberCards: \"{}\" goes with its owner to {:08X}", names[i], a_to->GetFormID());
+		}
+		// none made yet: theirs now, as they join
+		if (!had)
+			SKSE::GetTaskInterface()->AddTask([h = a_to->GetHandle()] {
+				if (auto ref = h.get()) Ensure(ref.get());
+			});
 	}
 
 	nlohmann::json CardFor(const std::string& a_itemName)
@@ -670,11 +753,20 @@ namespace AG::MemberCards
 					r.retired = info.kind == Adventurers::Kind::kRetired;
 					r.level = actor->GetLevel();
 					inParty = Party::IsActiveMember(actor);
+					// the random party they are in now, and whether they lead it (a party's leader can change); one in none
+					// keeps the party the card was written with
+					const bool alive = !actor->IsDead();
+					if (const auto band = alive ? Visitors::PartyOf(actor) : Visitors::PartyInfo{}; !band.name.empty()) {
+						r.party = band.name;
+						r.partyLeader = band.leads;
+					}
 					std::lock_guard l(g_lock);
 					if (auto it = g_records.find(Key(a_itemName)); it != g_records.end()) {
 						it->second.rank = r.rank;
 						it->second.retired = r.retired;
 						it->second.level = r.level;
+						it->second.party = r.party;
+						it->second.partyLeader = r.partyLeader;
 					}
 				}
 			}
@@ -686,7 +778,16 @@ namespace AG::MemberCards
 		const int  repHere = Guild::ReputationFor(r.rank);
 		nlohmann::json out = { { "name", r.name }, { "letter", LetterStr(r.rank) }, { "date", { { "year", r.year }, { "month", r.month }, { "day", r.day } } },
 			{ "seal", r.seal }, { "stamps", r.stamps }, { "retired", r.retired }, { "number", r.number }, { "level", r.level },
-			{ "issuedAt", r.city.empty() ? std::string() : Guild::CityName(r.city) }, { "party", inParty ? Party::Name() : std::string() }, { "dead", dead } };
+			{ "issuedAt", r.city.empty() ? std::string() : Guild::CityName(r.city) }, { "party", inParty ? Party::Name() : r.party }, { "dead", dead } };
+		// a random party's: "Leader of" / "Member of" before its name (the player's party keeps the card's plain "Party")
+		if (!inParty && !r.party.empty()) out["partyRole"] = r.partyLeader ? "leader" : "member";
+		// Nessa's card (the Guild Hall's NPC 0x800E: a card only once her quest has made her an adventurer): a heart drawn
+		// after her name
+		if (auto* form = Adventurers::FormOfKey(r.key); form && form->As<RE::Actor>()) {
+			auto* base = form->As<RE::Actor>()->GetActorBase();
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (base && dh && base == dh->LookupForm<RE::TESNPC>(0x00800E, kHall)) out["heart"] = true;
+		}
 		int reputation;
 		if (r.rank < 5) {
 			const int   next = r.rank + 1, repNext = Guild::ReputationFor(next), lvlHere = MinLevel(r.rank), lvlNext = MinLevel(next);
@@ -708,13 +809,15 @@ namespace AG::MemberCards
 		if (!g_personal || !g_gCarried || !g_gCase) return;
 		Bloody(RE::PlayerCharacter::GetSingleton());  // the cards of the dead the player carries look it
 		int total = 0, weight = 0;
-		std::uint32_t hallOwner[4]{};  // per case (2 dead, 3 fallen): the first of the hall folk's cards in it
+		std::uint32_t hallOwner[5]{};  // per weight (2 dead, 4 fallen): the first of the hall folk's cards in it
 		for (auto& c : Scan()) {
 			total += c.count;
 			if (c.worn) continue;
 			RE::Actor* owner = nullptr;
 			const auto fate = FateOf(c, owner);
-			const int  w = fate == Fate::kFallen ? 3 : fate == Fate::kDead ? 2 : 1;
+			// weightiest first: a fallen party member of the player's (4), a dead adventurer who led a party (3), the dead (2),
+			// the living (1)
+			const int  w = fate == Fate::kFallen ? 4 : fate == Fate::kDead ? (LedParty(c, owner) ? 3 : 2) : 1;
 			weight = std::max(weight, w);
 			if (w >= 2 && !hallOwner[w] && c.key.starts_with(kHall) && c.key.size() > kHall.size() && c.key[kHall.size()] == '|') {
 				try {
@@ -729,8 +832,10 @@ namespace AG::MemberCards
 			const auto line = total == 1 ? Loc::T("$AG_Dlg_CardHandIn", "I have a guild card to hand in.") : Loc::T("$AG_Dlg_CardsHandIn", "I have guild cards to hand in.");
 			if (line != g_handInTopic->fullName.c_str()) g_handInTopic->fullName = line;
 		}
-		g_gCase->value = static_cast<float>(total == 0 ? 0 : weight == 0 ? 4 : weight);
-		if (g_gOwner) g_gOwner->value = static_cast<float>(weight >= 2 ? hallOwner[weight] : 0);
+		// AG_CardCaseGlobal: 1 alive, 2 dead, 3 fallen, 4 worn only, 5 a dead party leader
+		constexpr int kCaseOf[] = { 4, 1, 2, 5, 3 };
+		g_gCase->value = static_cast<float>(total == 0 ? 0 : kCaseOf[weight]);
+		if (g_gOwner) g_gOwner->value = static_cast<float>(weight == 2 || weight == 4 ? hallOwner[weight] : 0);
 	}
 
 	int Carried()
@@ -766,6 +871,7 @@ namespace AG::MemberCards
 			pc->RemoveItem(c.object, c.count, back ? RE::ITEM_REMOVE_REASON::kStoreInContainer : RE::ITEM_REMOVE_REASON::kRemove, c.extra, back ? owner : nullptr);
 			if (fate == Fate::kAlive) SetMissing(c.item, -1.0f);
 			fallen |= fate == Fate::kFallen;
+			if (fate != Fate::kAlive && owner && NamedParties::IsLeader(owner)) NamedParties::LeaderCardHandedIn(owner);   // the board: killed in action
 			Guild::Record(fate == Fate::kAlive ? Loc::F("$AG_Log_CardHandedIn", "Handed in {}'s guild card. The Adventurers Guild will see it back to them.", c.name)
 				: fate == Fate::kFallen ? Loc::F("$AG_Log_CardFallen", "Handed in the guild card of {}, who fell at your side.", c.name)
 				: Loc::F("$AG_Log_CardDead", "Handed in the guild card of {}, who is dead.", c.name));
@@ -802,7 +908,8 @@ namespace AG::MemberCards
 		auto cards = nlohmann::json::object();
 		for (auto& [item, r] : g_records)
 			cards[item] = { { "item", r.item }, { "key", r.key }, { "name", r.name }, { "rank", r.rank }, { "y", r.year }, { "m", r.month }, { "d", r.day }, { "seal", r.seal },
-				{ "stamps", r.stamps }, { "retired", r.retired }, { "no", r.number }, { "city", r.city }, { "level", r.level }, { "dead", r.dead }, { "miss", r.missingSince } };
+				{ "stamps", r.stamps }, { "retired", r.retired }, { "no", r.number }, { "city", r.city }, { "level", r.level }, { "dead", r.dead }, { "miss", r.missingSince },
+					{ "party", r.party }, { "partyLead", r.partyLeader } };
 		return { { "cards", cards }, { "issued", std::vector<std::string>(g_issued.begin(), g_issued.end()) } };
 	}
 
@@ -828,6 +935,8 @@ namespace AG::MemberCards
 				r.level = c.value("level", 1);
 				r.dead = c.value("dead", false);
 				r.missingSince = c.value("miss", -1.0f);
+				r.party = c.value("party", "");
+				r.partyLeader = c.value("partyLead", false);
 				r.item = c.value("item", "");
 				if (r.item.empty() || Old(r.item)) r.item = Renamed(r.item.empty() ? std::string(kOldPrefix) + r.name : r.item);
 				g_records[Key(item)] = std::move(r);

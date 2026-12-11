@@ -1,6 +1,6 @@
 {
- "_about": "CHIM actions (1.6.0), the twins of the SkyrimNet ones (config/.../adventurersguild.skyrimnet/actions). build_dwpkg.py writes them to CHIM/adventurersguild_actions.csv, which CHIM's DLL uploads when a save loads. The code is ExtCmdAGChim_<Action>: CHIM calls AGChim.DispatchExternalCommand (src/papyrus/AGChim.psc), which runs AG_Native.ChimAction. Who is offered which is decided per line by the server plugin (lib/ag_chim.php, agChimFilterActions), as SkyrimNet's eligibility rules do. CHIM replaces an imported action only when importVersion is higher: raise it with every change below.",
- "importVersion": 2026102901,
+ "_about": "CHIM actions (1.6.0; the random adventurers' ExtCmdAGChim_Adv* 2.0), the twins of the SkyrimNet ones (config/.../adventurersguild.skyrimnet/actions). build_dwpkg.py writes them to CHIM/adventurersguild_actions.csv, which CHIM's DLL uploads when a save loads. The code is ExtCmdAGChim_<Action>: CHIM calls AGChim.DispatchExternalCommand (src/papyrus/AGChim.psc), which runs AG_Native.ChimAction. Who is offered which is decided per line by the server plugin (lib/ag_chim.php, agChimFilterActions), as SkyrimNet's eligibility rules do. CHIM replaces an imported action only when importVersion is higher: raise it with every change below.",
+ "importVersion": 2026120901,
  "actions": [
   {
    "code": "ExtCmdAGChim_OpenCounter",
@@ -43,6 +43,66 @@
    "name": "Join_Adventurers_Guild",
    "description": "Join the Adventurers Guild yourself and become a registered adventurer. Use ONLY when you have decided, in this conversation, to become an adventurer of the Adventurers Guild: #PLAYER_NAME# invites or urges you to join and you agree, or you choose it yourself. Your name goes into the Guild's ledger (a letter to the nearest counter will do). It is a real commitment, so do NOT use it for idle talk about the Guild, a maybe, or a refusal.",
    "returnMessage": "#HERIKA_NAME# joins the Adventurers Guild."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJoin",
+   "name": "Join_Player",
+   "description": "You are an adventurer of the Adventurers Guild, and you would gladly travel with #PLAYER_NAME#. Use this action (not any other follow or companion action) ONLY when #PLAYER_NAME# asks you to join them, travel with them or be their companion, and you agree. You join them free, and follow them from now on as their companion. Do NOT use it for a maybe, a refusal or idle talk about travelling together.",
+   "returnMessage": "#HERIKA_NAME# joins #PLAYER_NAME# as a companion."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJoinFee",
+   "name": "Join_Player_For_Fee",
+   "description": "You are an adventurer of the Adventurers Guild who works for coin, and you would travel with #PLAYER_NAME# for your fee, which you set by your Guild rank. Use this action (not any other follow or companion action) ONLY when #PLAYER_NAME# asks you to join them, travel with them or be their companion, and agrees to pay your fee, and you agree. The fee is taken from them; if they cannot pay it, you do not join. You follow them from now on as their companion. Do NOT use it for a maybe, a refusal or haggling still under way.",
+   "returnMessage": "#HERIKA_NAME# joins #PLAYER_NAME# as a companion, for a fee."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJoinReluctant",
+   "name": "Join_Player_After_All",
+   "description": "You are an adventurer of the Adventurers Guild, and you had decided not to join anyone for now (you may already have told #PLAYER_NAME# so). Use this action (not any other follow or companion action) ONLY when #PLAYER_NAME# asks you to join them, travel with them or be their companion, and they truly change your mind in this conversation. You join them free, and follow them from now on as their companion. If they have not won you over, do NOT use it: say no.",
+   "returnMessage": "#HERIKA_NAME# is talked round and joins #PLAYER_NAME# as a companion."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJoinFeeReluctant",
+   "name": "Join_Player_For_Fee_After_All",
+   "description": "You are an adventurer of the Adventurers Guild who works for coin, and you had decided not to join anyone for now (you may already have told #PLAYER_NAME# so). Use this action (not any other follow or companion action) ONLY when #PLAYER_NAME# asks you to join them, travel with them or be their companion, agrees to pay your fee (which you set by your Guild rank), and truly changes your mind in this conversation. The fee is taken from them; if they cannot pay it, you do not join. If they have not won you over, do NOT use it: say no.",
+   "returnMessage": "#HERIKA_NAME# is talked round and joins #PLAYER_NAME# as a companion, for a fee."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvTrade",
+   "name": "Trade_Wares",
+   "description": "Open your wares to #PLAYER_NAME#, a fellow member of the Adventurers Guild: the potions, arrows, ingredients and loot you carry and are willing to trade. Use it when #PLAYER_NAME# wants to trade, buy or sell with you and you are willing. It commits them to nothing, so there is no yes to wait for: use it on the same turn they ask.",
+   "returnMessage": "#HERIKA_NAME# opens their wares to #PLAYER_NAME#."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJob",
+   "name": "Take_Along_On_Job",
+   "description": "You lead your adventuring party, and you have a job in mind: a dungeon nearby your party means to clear. Use ONLY when #PLAYER_NAME# asks whether you have work they could help with, or offers to come along, and you agree to take them. Your party sets out at once and leads the way there, with them along. Do NOT use it for a maybe or a refusal.",
+   "returnMessage": "#HERIKA_NAME#'s party sets out with #PLAYER_NAME# to clear a dungeon."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvJobReluctant",
+   "name": "Take_Along_On_Job_After_All",
+   "description": "You lead your adventuring party. You had no job in mind that needs help, though there is a dungeon nearby your party could clear. Use ONLY if #PLAYER_NAME# talks you into it in this conversation and you agree to take them along. Your party sets out at once and leads the way there, with them along. If they have not won you over, do NOT use it: say no.",
+   "returnMessage": "#HERIKA_NAME#'s party sets out with #PLAYER_NAME# to clear a dungeon."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvRejoin",
+   "name": "Take_Along_After_All",
+   "description": "Your party is on its way to clear a dungeon, and #PLAYER_NAME# turned down your invitation to come along. Use ONLY when they have changed their mind and you agree to take them along after all. Your party leads the way there.",
+   "returnMessage": "#HERIKA_NAME# takes #PLAYER_NAME# along to the dungeon after all."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvLead",
+   "name": "Let_Player_Lead",
+   "description": "Your party is leading #PLAYER_NAME# to the dungeon you mean to clear. Use ONLY when #PLAYER_NAME# asks to lead the way there and you agree: from here your party follows them.",
+   "returnMessage": "#HERIKA_NAME#'s party follows #PLAYER_NAME# from here."
+  },
+  {
+   "code": "ExtCmdAGChim_AdvAbandon",
+   "name": "Player_Leaves_Job",
+   "description": "#PLAYER_NAME# came along on your party's job to clear a dungeon. Use ONLY when #PLAYER_NAME# tells you plainly that they are leaving the job before it is done (they quit, go their own way or call it off). Your party carries on without them.",
+   "returnMessage": "#PLAYER_NAME# leaves #HERIKA_NAME#'s party's job."
   }
  ]
 }

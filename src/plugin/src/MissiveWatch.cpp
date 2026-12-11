@@ -14,6 +14,7 @@
 #include "Loc.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
+#include "Visitors.h"
 
 #include <fstream>
 #include <mutex>
@@ -61,11 +62,13 @@ namespace AG::MissiveWatch
 		std::unordered_map<std::string, BoardTimer> g_timers;
 		// The Guild Hall as a Missives board (2.0; tools/hall-private/board/INTEGRATION.md, option 2, tested 2026-10-27): a
 		// container of Missives' own board base, placed hidden in the great hall at run time, so a missive started while the
-		// hall is loaded posts its note there, for any hold. The hall rolls a hold as Missives' board does, when that hold is
-		// due (its town boards and the hall share one timer per hold: whichever rolled last), and its roll counts as the
-		// hold's refresh. Missives' own and Missives for the Good Guys' quests only (the others: Voice and Quest Expansion and
-		// Worldspace Additions pick their hold from where the player stands; Monster Hunt posts into the board by itself;
-		// the Bad Guys keep to their refuges). Co-save.
+		// hall is loaded posts its note there, for any hold. The hall rolls a hold as Missives' board does, on a timer of its
+		// own per hold, as each town board keeps its own, and its roll takes down only what hangs in the hall's board: a town
+		// board's notes stay until that board's own refresh. (One timer shared per hold, the hall's roll counting as each town
+		// board's refresh, left the town boards empty for a player back in the hall every few days: the hall rolls all the
+		// holds at once, and its roll also took the town boards' notes down.) Missives' own and Missives for the Good Guys'
+		// quests only (the others: Voice and Quest Expansion and Worldspace Additions pick their hold from where the player
+		// stands; Monster Hunt posts into the board by itself; the Bad Guys keep to their refuges). Co-save.
 		std::unordered_set<RE::FormID>          g_hallRoll;    // the quests the hall rolls
 		std::unordered_map<std::string, float> g_hallRolled;  // hold -> GameDaysPassed of the hall's last roll of it
 		RE::FormID                             g_hallBoard{ 0 };  // the placed container
@@ -88,6 +91,13 @@ namespace AG::MissiveWatch
 		// was carried when the job was taken, and the turn-in needs it to reach the total. Found by that shape, not by name,
 		// so an add-on with the same slip is caught too.
 		std::unordered_set<RE::FormID> g_broken;
+		// Missives' vampire missives (_M_Quest<Hold>TrackVampire) point the report at the Hall of the Vigilant (their
+		// "HallMarker" alias), which Dawnguard burns. Any Vigilant of Stendarr takes the report (its topic asks only for the
+		// faction), so once the Hall has burned the marker goes to Stendarr's Beacon, where three Vigilants stand. Found
+		// by the alias's name, so an add-on's copy of these quests is caught too. Set at Register, read-only after.
+		std::unordered_map<RE::FormID, std::int32_t> g_vampireReports;  // quest -> its HallMarker alias ID
+		std::atomic_bool g_vampireWaiting{ false };  // a vampire missive is running and the Hall still stands
+		std::atomic_bool g_vampireQueued{ false };   // a check is already queued
 		// one global per known Missives add-on, and whether that add-on is loaded: set on every load, because a save
 		// carries the value it had (dialogue reads these: Geldis Sadri and the Raven Rock board)
 		std::vector<std::pair<RE::TESGlobal*, float>> g_addonGlobals;
@@ -198,6 +208,7 @@ namespace AG::MissiveWatch
 		}
 
 		bool ReadTrigger(RE::TESObjectREFR* a_trigger);  // below, with the board timers
+		void QueueVampireCheck();                         // below, after Register
 		bool IsGuildBoard(RE::TESObjectREFR* a_ref);     // below, with the Guild Hall's board
 		void ScheduleHallRoll(std::string a_why, int a_seconds);
 		void ScheduleHallRoll(std::string a_why, int a_seconds, int a_tries);
@@ -219,6 +230,8 @@ namespace AG::MissiveWatch
 				RE::BSTEventSource<RE::TESQuestStageEvent>*) override
 			{
 				if (!a_event) return RE::BSEventNotifyControl::kContinue;
+				// a vampire missive moves on, or (any quest's stage) the Hall of the Vigilant may have burned since the last look
+				if (g_vampireWaiting || (a_event->stage < 100 && g_vampireReports.contains(a_event->formID))) QueueVampireCheck();
 				char tier = 0;
 				{
 					std::lock_guard l(g_lock);
@@ -283,6 +296,7 @@ namespace AG::MissiveWatch
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* a_event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
 			{
 				if (!a_event || !a_event->attached || !a_event->reference) return RE::BSEventNotifyControl::kContinue;
+				if (g_vampireWaiting) QueueVampireCheck();  // the Hall of the Vigilant may have burned on the way here
 				// the great hall comes in (its Guild Board loads): the hall posts the work of every hold that is due
 				if (g_active && !g_hallRoll.empty() && IsGuildBoard(a_event->reference.get())) {
 					ScheduleHallRoll("the great hall loaded", 2);
@@ -668,6 +682,12 @@ namespace AG::MissiveWatch
 					SKSE::log::error("MissiveWatch: {} error: {} - its missives are not ranked", file, e.what());
 				}
 			}
+			g_vampireReports.clear();
+			for (auto& [id, tier] : g_watch)
+				if (auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id))
+					for (auto* a : q->aliases)
+						if (a && a->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID && a->aliasName == "HallMarker") g_vampireReports[id] = static_cast<std::int32_t>(a->aliasID);
+			SKSE::log::info("MissiveWatch: {} vampire missive(s) report to the Hall of the Vigilant", g_vampireReports.size());
 		} catch (const std::exception& e) {
 			SKSE::log::error("MissiveWatch: missives.json error: {}", e.what());
 			return;
@@ -697,11 +717,61 @@ namespace AG::MissiveWatch
 			for (auto& [global, value] : g_addonGlobals) global->value = value;   // the save brought its own
 		}
 		if (!g_active) return;
-		std::lock_guard l(g_lock);
-		g_taken.clear();
-		for (auto& [id, tier] : g_watch) {
-			auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
-			if (q && Running(q) && q->GetCurrentStageID() > PostedStage(id) && q->GetCurrentStageID() < 100) g_taken.insert(id);
+		{
+			std::lock_guard l(g_lock);
+			g_taken.clear();
+			for (auto& [id, tier] : g_watch) {
+				auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
+				if (q && Running(q) && q->GetCurrentStageID() > PostedStage(id) && q->GetCurrentStageID() < 100) g_taken.insert(id);
+			}
+		}
+		QueueVampireCheck();  // a save from before this check, or the Hall burned in it
+	}
+
+	namespace
+	{
+		// See g_vampireReports. Every running vampire missive whose marker is still on the Hall of the Vigilant (or empty)
+		// goes to Stendarr's Beacon once Dawnguard has burned the Hall (its normal-state parent disabled, as Dawnguard's
+		// own Vigilants outside the Hall are). While one runs with the Hall standing, the stage and cell events look again.
+		void PointVampireReports()
+		{
+			g_vampireQueued = false;
+			g_vampireWaiting = false;
+			if (!g_active || g_vampireReports.empty()) return;
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			auto* normal = dh ? dh->LookupForm<RE::TESObjectREFR>(0x003531, "Dawnguard.esm") : nullptr;  // DLC1HallNormalState
+			auto* hall = dh ? dh->LookupForm<RE::TESObjectREFR>(0x0C342A, "Skyrim.esm") : nullptr;       // HalloftheVigilantMapMarker
+			auto* beacon = dh ? dh->LookupForm<RE::TESObjectREFR>(0x108A58, "Skyrim.esm") : nullptr;     // StendarrsBeaconMapMarkerREF
+			if (!normal || !hall || !beacon) return;
+			const bool burned = normal->IsDisabled();
+			std::vector<std::pair<RE::TESQuest*, std::int32_t>> due;
+			for (auto& [id, alias] : g_vampireReports) {
+				auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
+				if (!Running(q) || q->GetCurrentStageID() >= 100) continue;
+				auto* at = q->GetAliasedRef(static_cast<std::uint32_t>(alias)).get().get();
+				if (at && at != hall) continue;  // already elsewhere (Missives for the Good Guys fills it by the Hall's door)
+				if (!burned) {
+					g_vampireWaiting = true;
+					continue;
+				}
+				due.emplace_back(q, alias);
+			}
+			if (due.empty()) return;
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) return;
+			for (auto& [q, alias] : due) {
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+				vm->DispatchStaticCall("AG_QuestHelper", "PointVampireReport",
+					RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(q), static_cast<std::int32_t>(alias), static_cast<RE::TESObjectREFR*>(beacon)), cb);
+			}
+			SKSE::log::info("MissiveWatch: the Hall of the Vigilant has burned - {} vampire missive report(s) pointed at Stendarr's Beacon", due.size());
+		}
+
+		// on the main thread, once however many events ask
+		void QueueVampireCheck()
+		{
+			if (g_vampireReports.empty() || g_vampireQueued.exchange(true)) return;
+			SKSE::GetTaskInterface()->AddTask([] { PointVampireReports(); });
 		}
 	}
 
@@ -816,19 +886,11 @@ namespace AG::MissiveWatch
 				}
 			static int reads = 0;  // the first few in the log: the timer is being read at all
 			if (++reads <= 10) SKSE::log::info("MissiveWatch: board {} ({}) last refreshed on day {:.2f}, every {:.1f} days (today {:.2f})", key, t.hold.empty() ? "hold unknown" : t.hold, t.last, t.rate, DaysPassed());
-			// the Guild Hall may have rolled this hold since: that was the hold's refresh, so this board waits its turn
-			// (otherwise it would refresh at once and take down what the hall just posted)
-			const auto hallIt = t.hold.empty() ? g_hallRolled.end() : g_hallRolled.find(t.hold);
-			const float hall = hallIt == g_hallRolled.end() ? -100.0f : hallIt->second;
-			const float since = std::max(t.last, hall);
-			if (g_dueSince >= 0.0f && since >= 0.0f && since < g_dueSince) {
+			// its own timer only: the Guild Hall's roll of this hold is not this board's refresh (see g_hallRoll)
+			if (g_dueSince >= 0.0f && t.last >= 0.0f && t.last < g_dueSince) {
 				last->SetFloat(-100.0f);  // as Missives starts every board: refreshed long ago
 				t.last = -100.0f;
 				SKSE::log::info("MissiveWatch: the board at {} is due a refresh (the player's rank changed since it last refreshed)", key);
-			} else if (hall > t.last) {
-				last->SetFloat(hall);
-				t.last = hall;
-				SKSE::log::info("MissiveWatch: the board at {} waits its turn: the Guild Hall posted {}'s work on day {:.2f}", key, t.hold, hall);
 			}
 			return true;
 		}
@@ -939,10 +1001,11 @@ namespace AG::MissiveWatch
 		}
 
 		// The hall's roll: Missives' own (_M_ActivatorScript.UpdateQuests) over every hold that is due. A hold is due when
-		// neither the hall nor any of its town boards has rolled it within Missives' refresh rate, or none has since the
-		// player registered or was promoted. Each quest of a due hold at or below the player's rank is rolled at Missives'
-		// odds for its list; a hit starts one that isn't running (its note posts in the hall's board) and takes down one
-		// still posted, as Missives does. a_force: every hold (DevBench). Main thread.
+		// the hall has not rolled it within Missives' refresh rate, or not since the player registered or was promoted: the
+		// hall's own timer, as each town board keeps its own. Each quest of a due hold at or below the player's rank is
+		// rolled at Missives' odds for its list; a hit starts one that isn't running (its note posts in the hall's board) and
+		// takes down one still posted in the hall's board. One posted on a town board is left to that board's own refresh.
+		// a_force: every hold (DevBench). Main thread.
 		void HallRoll(const std::string& a_why, bool a_force)
 		{
 			if (!g_active || g_hallRoll.empty() || !GuildHall::PlayerInHall()) return;
@@ -964,12 +1027,10 @@ namespace AG::MissiveWatch
 			{
 				std::lock_guard l(g_lock);
 				const float                            now = DaysPassed();
-				std::unordered_map<std::string, float> lastOf;  // hold -> its last roll, by the hall or a town board
+				std::unordered_map<std::string, float> lastOf;  // hold -> the hall's last roll of it
 				for (auto id : g_hallRoll) lastOf.emplace(g_hold[id], -100.0f);
 				for (auto& [h, day] : g_hallRolled)
 					if (auto it = lastOf.find(h); it != lastOf.end()) it->second = std::max(it->second, day);
-				for (auto& [k, t] : g_timers)
-					if (auto it = lastOf.find(t.hold); it != lastOf.end()) it->second = std::max(it->second, t.last);
 				std::unordered_set<std::string> due;
 				for (auto& [h, last] : lastOf)
 					if (a_force || (g_dueSince >= 0.0f && last < g_dueSince) || now > last + rate) {
@@ -985,7 +1046,7 @@ namespace AG::MissiveWatch
 					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
 					if (!q) continue;
 					if (!Running(q)) starts.push_back(q);
-					else if (q->GetCurrentStageID() == PostedStage(id)) stops.push_back(q);
+					else if (q->GetCurrentStageID() == PostedStage(id) && AliasRef(q, "MissiveBoard") == board) stops.push_back(q);
 				}
 			}
 			if (rolled.empty()) return;
@@ -1059,7 +1120,7 @@ namespace AG::MissiveWatch
 			SKSE::GetTaskInterface()->AddTask([h, n] {
 				if (auto r = h.get()) {
 					r->Disable();
-					r->SetDelete(true);
+					Visitors::Discard(r.get());   // deleted on a later beat, never in the same pass
 				}
 				{
 					std::lock_guard l(g_lock);
@@ -1118,11 +1179,9 @@ namespace AG::MissiveWatch
 			if (!loc || !Within(loc, area)) continue;
 			std::lock_guard l(g_lock);
 			if (auto it = g_timers.find(Adventurers::StableKey(board)); it != g_timers.end()) {
-				// Missives refreshes when GameDaysPassed > LastUpdate + RefreshRate; a roll of its hold by the Guild Hall since
-				// counts (the board takes that time when its town next loads)
-				float last = it->second.last;
-				if (auto h = g_hallRolled.find(it->second.hold); !it->second.hold.empty() && h != g_hallRolled.end()) last = std::max(last, h->second);
-				soonest = std::min(soonest, last + it->second.rate - DaysPassed());
+				// Missives refreshes when GameDaysPassed > LastUpdate + RefreshRate: the board's own timer (the Guild Hall's
+				// rolls are the hall's, see g_hallRoll)
+				soonest = std::min(soonest, it->second.last + it->second.rate - DaysPassed());
 				found = true;
 			} else {
 				unread = true;

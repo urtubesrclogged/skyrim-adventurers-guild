@@ -5,6 +5,7 @@
 
 #include "Diag.h"
 #include "Party.h"
+#include "NamedParties.h"
 
 #include <chrono>
 
@@ -13,8 +14,15 @@
 #include "GuildHall.h"
 #include "Loc.h"
 #include "RankCore.h"
+#include "StaffLines.h"
 #include "Visitors.h"
 #include "Roads.h"
+#include "Challenge.h"
+#include "TagAlong.h"
+#include "AdvActions.h"
+#include "Recruit.h"
+#include "Rescue.h"
+#include "Fallen.h"
 
 #include <fstream>
 #include <mutex>
@@ -67,6 +75,9 @@ namespace AG::Party
 			int wild{ 0 };         // of the kills, wildlife (mammoths too; bears, trolls and sabre cats are fights)
 			int fame{ 0 };         // a party from before 2.0: the Renown level it had then (0-2), never lost on the update
 			float debugRenown{ 0.0f };  // added to Renown so it reaches a value set by hand: DevBench (AG_Native.DebugPartyRenown) and the console command "ag"
+			float challenges{ 0.0f };   // Renown won (and lost) in challenges with other parties (Challenge.cpp); may be below 0
+			float rescues{ 0.0f };      // Renown for a party in trouble helped with the party along (Rescue.cpp)
+			float tagAlongs{ 0.0f };    // Renown for a tag-along's dungeon done with the party along (TagAlong.cpp)
 		};
 
 		struct Member
@@ -738,8 +749,21 @@ namespace AG::Party
 					const Diag::Timed timed("the five-second check (party field time, bounties, successors, augments)");
 					Tick();
 					Guild::ConductTick();  // the player's bounties, on the same beat
-					Visitors::Tick();      // the Guild Hall's visiting adventurers
+					// nobody made, moved, shown or taken away while the Sleep/Wait menu is open, as the game itself does
+					// nothing of the kind in a wait or a sleep: an actor moved then is sent to the handlers of a wait's
+					// moves (TESMoveAttachDetachEvent) with no AI process yet (a named party brought to the hall in a wait
+					// crashed the game there). The first beat after it finds the hours gone and does it all then
+					if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) return;
+					Visitors::Tick();     // the Guild Hall's visiting adventurers
+					StaffLines::Tick();   // ... and the staff's lines to them
 					Roads::Tick();         // ... and the same adventurers met on the road
+					Challenge::Beat();     // ... one of whom may challenge the player
+					TagAlong::Beat();      // ... or invite the player along to a dungeon
+					Recruit::Beat();       // ... or be asked to join the player
+					AdvActions::Beat();    // ... and what their AI may do, for SkyrimNet and CHIM
+					Rescue::Beat();        // ... or be in trouble on the road
+					Fallen::Beat();        // ... or lie fallen by the road or in a dungeon
+					NamedParties::Tick();  // the Guild Board's named parties, in their holds and at the hall
 				});
 			}
 		}).detach();
@@ -1294,7 +1318,7 @@ namespace AG::Party
 			const auto& s = a_p.stats;
 			const int   rest = std::max(0, s.kills - s.wild);
 			return (s.dungeons - s.camps) * 3.0f + s.camps * 1.0f + s.missives * 3.0f + s.beasts * 5.0f + rest * 0.2f + s.wild * 0.1f +
-			       s.hours / 24.0f + s.debugRenown;
+			       s.hours / 24.0f + s.challenges + s.rescues + s.tagAlongs + s.debugRenown;
 		}
 		int RenownLevel(float a_points) { return a_points >= g_cfg.renown[1] ? 2 : a_points >= g_cfg.renown[0] ? 1 : 0; }
 		// a party's level: its points, but never below the fame it had before 2.0 rescaled them
@@ -1349,6 +1373,56 @@ namespace AG::Party
 		}
 		Guild::Record(Loc::F("$AG_Log_ConsoleSetRenown", "Guild records amended: Renown of \"{}\" set to {:.0f}.", name, points));
 		return true;
+	}
+
+	// a challenge with another party won or lost: the active party's Renown moves by a_amount; a loss takes it no lower than 0
+	void AddChallengeRenown(float a_amount)
+	{
+		if (a_amount == 0.0f) return;
+		std::string name;
+		float       points = 0.0f;
+		{
+			std::lock_guard l(g_lock);
+			auto* p = ActiveLocked();
+			if (!p) return;
+			if (a_amount < 0.0f) a_amount = std::max(a_amount, -std::max(0.0f, RenownPoints(*p)));
+			p->stats.challenges += a_amount;
+			name = p->name;
+			points = RenownPoints(*p);
+		}
+		SKSE::log::info("Party: Renown of {} {:+} for a challenge, now {}", name, a_amount, points);
+	}
+
+	void AddRescueRenown(float a_amount)
+	{
+		if (a_amount <= 0.0f) return;
+		std::string name;
+		float       points = 0.0f;
+		{
+			std::lock_guard l(g_lock);
+			auto* p = ActiveLocked();
+			if (!p) return;
+			p->stats.rescues += a_amount;
+			name = p->name;
+			points = RenownPoints(*p);
+		}
+		SKSE::log::info("Party: Renown of {} +{} for a party in trouble helped, now {}", name, a_amount, points);
+	}
+
+	void AddTagAlongRenown(float a_amount)
+	{
+		if (a_amount <= 0.0f) return;
+		std::string name;
+		float       points = 0.0f;
+		{
+			std::lock_guard l(g_lock);
+			auto* p = ActiveLocked();
+			if (!p) return;
+			p->stats.tagAlongs += a_amount;
+			name = p->name;
+			points = RenownPoints(*p);
+		}
+		SKSE::log::info("Party: Renown of {} +{} for a tag-along's dungeon done, now {}", name, a_amount, points);
 	}
 
 	nlohmann::json Standings()
@@ -1416,7 +1490,7 @@ namespace AG::Party
 		for (auto i = static_cast<int>(g_parties.size()) - 1; i >= 0; --i)
 			if (auto* m = FindLocked(g_parties[i], key)) {
 				if (m->status == "active" && g_parties[i].disbanded < 0.0f) return TierOf(BondLocked(key));
-				return 10 + std::min(i, 117);  // a faction rank is a signed byte
+				return 10 + std::min(i, Visitors::kPartyTieLeads - 11);  // a faction rank is a signed byte; from kPartyTieLeads up, the random parties'
 			}
 		return -1;
 	}
@@ -1458,7 +1532,7 @@ namespace AG::Party
 			const auto& st = p.stats;
 			a.push_back({ { "id", p.id }, { "name", p.name }, { "founded", p.founded }, { "disbanded", p.disbanded }, { "members", std::move(ms) },
 				{ "stats", { { "hours", st.hours }, { "kills", st.kills }, { "bigKills", st.bigKills }, { "dungeons", st.dungeons }, { "missives", st.missives },
-								{ "bestTier", st.bestTier }, { "tierDay", st.tierDay }, { "camps", st.camps }, { "beasts", st.beasts }, { "wild", st.wild }, { "fame", st.fame }, { "debugRenown", st.debugRenown } } } });
+								{ "bestTier", st.bestTier }, { "tierDay", st.tierDay }, { "camps", st.camps }, { "beasts", st.beasts }, { "wild", st.wild }, { "fame", st.fame }, { "debugRenown", st.debugRenown }, { "challenges", st.challenges }, { "rescues", st.rescues }, { "tagAlongs", st.tagAlongs } } } });
 		}
 		auto facts = nlohmann::json::object();
 		for (auto& [k, f] : g_facts) facts[k] = FactsJson(f);
@@ -1546,6 +1620,9 @@ namespace AG::Party
 				p.stats.camps = st.value("camps", 0);
 				p.stats.wild = st.value("wild", 0);
 				p.stats.debugRenown = st.value("debugRenown", 0.0f);
+				p.stats.challenges = st.value("challenges", 0.0f);
+				p.stats.rescues = st.value("rescues", 0.0f);
+				p.stats.tagAlongs = st.value("tagAlongs", 0.0f);
 				p.stats.fame = legacy ? LegacyFame(p.stats) : std::clamp(st.value("fame", 0), 0, 2);
 			}
 			g_parties.push_back(std::move(p));

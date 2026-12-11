@@ -5,6 +5,9 @@
 // patch in and take it out again by hand, Followers tells where the player's followers stand on the navmesh.
 #include "hall.h"
 
+#include "../GuildHall.h"
+#include "../Visitors.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -508,8 +511,11 @@ namespace
 	// for a partner who left (a follower who went on with the player, someone in another cell) and never ends, and while
 	// it holds them its packages replace their schedule. The caller stops what this returns. Each person's scene is noted
 	// at the first call that finds them in it and returned once the same scene still holds them half an hour later.
+	// The hall's visitors are asked about too (an ambient-scene mod's quest took visitors as readily as the staff, and held
+	// them off their visit's steps)
 	std::vector<RE::BGSScene*> StuckScenes(Tag*, std::vector<RE::Actor*> a_folk)
 	{
+		for (auto& [visitor, step] : AG::Visitors::InHall()) a_folk.push_back(visitor);
 		constexpr float kStuckHours = 0.4f;   // (the away quest asks every half hour: a margin under it)
 		static std::mutex                                                    lock;
 		static std::unordered_map<RE::FormID, std::pair<RE::FormID, float>> since;   // person -> (scene, game hour first seen in it)
@@ -524,6 +530,13 @@ namespace
 			auto* quest = scene ? scene->parentQuest : nullptr;
 			if (!quest || quest->eventID != RE::QuestEvent::kActorDialogue) {
 				since.erase(a->GetFormID());
+				continue;
+			}
+			if (AG::GuildHall::KeptOut(quest)) {   // one of the scenes that take none of the hall's people (a save from before): at once
+				SKSE::log::info("Hall: {} held by the scene {:08X} (quest {} {:08X}), which takes none of the hall's people: stopped",
+					a->GetName(), scene->GetFormID(), quest->GetFormEditorID(), quest->GetFormID());
+				since.erase(a->GetFormID());
+				if (std::find(out.begin(), out.end(), scene) == out.end()) out.push_back(scene);
 				continue;
 			}
 			auto [it, fresh] = since.try_emplace(a->GetFormID(), scene->GetFormID(), now);

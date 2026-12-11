@@ -5,10 +5,15 @@
      own site. The last installs no files; it only sets the installer flag "GuildHall" to "None" (a plugin needs files or flags).
      Nothing in the mod reads the choice: AG's DLL finds the hall's plugin and its site in the installed files at run time, and
      a game whose hall stood at the other site (or that has none now) has it taken down there.
-     package.sh builds the archive this describes: "00 Core", "01 Guild Hall Shared" (the files both halls hold alike, byte for
-     byte), "02 Guild Hall Riverwood" and "03 Guild Hall Solitude" (each hall's own) and "docs" beside this fomod folder; each hall
-     installs the shared folder and its own, which share no file. packaging/fomod_check.py works out what each choice installs
-     and checks it against the builds. -->
+     With a hall, the Hall Textures page follows (it sets "HallTextures"): the hall's own textures (the default), or its meshes
+     pointed at the vanilla textures theirs were made from (packaging/vanilla_textures.json), so the player's texture mods show on
+     the hall; the conditional installs at the foot put in the folders for the hall and textures chosen.
+     package.sh builds the archive this describes: "00 Core" and "docs" beside this fomod folder, and each hall in three layers,
+     each a shared folder (what both halls hold alike, byte for byte) and each hall's own: "01 Guild Hall Shared", "02 Guild Hall
+     Riverwood", "03 Guild Hall Solitude" (all of a hall but what the texture choice swaps), "04/05/06 Guild Hall Textures ..."
+     (the meshes it swaps and the hall's own textures for them) and "07/08/09 Your Textures ..." (those meshes retargeted). No two
+     folders a choice installs share a file. packaging/fomod_check.py works out what each choice installs and checks it against
+     the builds. -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
 	<moduleName>Adventurers Guild</moduleName>
 	<requiredInstallFiles>
@@ -61,5 +66,81 @@
 				</group>
 			</optionalFileGroups>
 		</installStep>
+		<installStep name="Hall Textures">
+			<visible>
+				<dependencies operator="Or">
+					<flagDependency flag="GuildHall" value="Riverwood" />
+					<flagDependency flag="GuildHall" value="Solitude" />
+				</dependencies>
+			</visible>
+			<optionalFileGroups order="Explicit">
+				<group name="Hall Textures" type="SelectExactlyOne">
+					<plugins order="Explicit">
+						<plugin name="Guild Hall Textures">
+							<description>The hall's own textures included with the mod.  2k quality by default.&#10;&#10;To change your choice later, run this installer again.</description>
+							<conditionFlags>
+								<flag name="HallTextures">Guild</flag>
+							</conditionFlags>
+							<typeDescriptor>
+								<type name="Recommended" />
+							</typeDescriptor>
+						</plugin>
+						<plugin name="Vanilla/Default Textures">
+							<description>Uses whatever textures you have installed that overwrite vanilla.&#10;&#10;The hall was designed around its own textures, so some texture mods may give it unintended visuals.&#10;&#10;To change your choice later, run this installer again.</description>
+							<conditionFlags>
+								<flag name="HallTextures">Yours</flag>
+							</conditionFlags>
+							<typeDescriptor>
+								<type name="Optional" />
+							</typeDescriptor>
+						</plugin>
+					</plugins>
+				</group>
+			</optionalFileGroups>
+		</installStep>
 	</installSteps>
+	<conditionalFileInstalls>
+		<patterns>
+			<pattern>
+				<dependencies operator="And">
+					<flagDependency flag="GuildHall" value="Riverwood" />
+					<flagDependency flag="HallTextures" value="Guild" />
+				</dependencies>
+				<files>
+					<folder source="04 Guild Hall Textures Shared" destination="" />
+					<folder source="05 Guild Hall Textures Riverwood" destination="" />
+				</files>
+			</pattern>
+			<pattern>
+				<dependencies operator="And">
+					<flagDependency flag="GuildHall" value="Solitude" />
+					<flagDependency flag="HallTextures" value="Guild" />
+				</dependencies>
+				<files>
+					<folder source="04 Guild Hall Textures Shared" destination="" />
+					<folder source="06 Guild Hall Textures Solitude" destination="" />
+				</files>
+			</pattern>
+			<pattern>
+				<dependencies operator="And">
+					<flagDependency flag="GuildHall" value="Riverwood" />
+					<flagDependency flag="HallTextures" value="Yours" />
+				</dependencies>
+				<files>
+					<folder source="07 Your Textures Shared" destination="" />
+					<folder source="08 Your Textures Riverwood" destination="" />
+				</files>
+			</pattern>
+			<pattern>
+				<dependencies operator="And">
+					<flagDependency flag="GuildHall" value="Solitude" />
+					<flagDependency flag="HallTextures" value="Yours" />
+				</dependencies>
+				<files>
+					<folder source="07 Your Textures Shared" destination="" />
+					<folder source="09 Your Textures Solitude" destination="" />
+				</files>
+			</pattern>
+		</patterns>
+	</conditionalFileInstalls>
 </config>

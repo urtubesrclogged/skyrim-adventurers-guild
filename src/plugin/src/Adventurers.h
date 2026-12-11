@@ -89,6 +89,9 @@ namespace AG::Adventurers
 	void           LoadRecruitedDays(const nlohmann::json& a_j);
 	// The keeper's name for a city whose liaison has died ("" when the counter is open, or the city has no keeper).
 	std::string StampKeeperName(const std::string& a_city);
+	// True when everyone who could stamp a hold's card has died: its liaison, the successor who keeps her counter and the
+	// keeper of her stamp (dialogue.json). False for a city with no one named, and while any of them lives.
+	bool NoOneToStamp(const std::string& a_city);
 
 	// co-save (part of Guild's record)
 	nlohmann::json Save();

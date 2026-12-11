@@ -1,0 +1,13 @@
+{
+ "_comment": "Brynja's lines to her customers (npcgen: 'Brynja's customers', IDs 0x2680-0x26BF): on her shift she turns to a visitor at the meal or tavern step and says one line; the visitor doesn't answer. One quest per line, in this order: a new line goes at the end, so the recorded lines keep their IDs. Held out of a build until every line has its voice file.",
+ "lines": {
+  "serve1": "Mead, ale, or something that'll hurt tomorrow?",
+  "serve2": "Want some bread to go with that? Or something sweeter?",
+  "serve3": "Can't stop, love. Catch my eye when you want something.",
+  "serve4": "Another round?",
+  "serve5": "What can I get for you, good looking?",
+  "serve6": "Take your time. Nobody's rushing you but me.",
+  "serve7": "Tip well and I'll remember your generosity next time you're here.",
+  "serve8": "You look like you could use a drink. What can I get for you?"
+ }
+}

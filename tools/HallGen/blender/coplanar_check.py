@@ -126,6 +126,11 @@ for g in groups.values():
         if sum(A[2][k] * Bf[2][k] for k in range(3)) < 0.99: continue     # back to back: one is always culled, no flicker
         if abs(A[3] - Bf[3]) > 0.25: continue                             # grouped by rounding (1191.5 and 1192.5 both round
                                                                           # to 1192): a unit apart does not fight
+        # (2026-12-04) and apart where they are: the offsets above are from the origin, and a face whose normal rounds to the other's
+        # but is tilted under that rounding reads units off its real depth this far out (vanilla's carved tips on the gables, 1256 out
+        # and 1480 up, matched bargeboards 2 units behind them). The smaller face's corners against the other's plane
+        sep_ = lambda F_, G_: max(abs(sum(G_[2][k] * (q[k] - G_[4][0][k]) for k in range(3))) for q in F_[4])
+        if min(sep_(A, Bf), sep_(Bf, A)) > 0.25: continue
         (i, j), ax = axes(A[2])
         ov = clip([(p[i], p[j]) for p in A[4]], [(p[i], p[j]) for p in Bf[4]])
         if len(ov) < 3 or area(ov) < MIN: continue

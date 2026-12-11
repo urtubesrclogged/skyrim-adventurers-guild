@@ -15,11 +15,12 @@ source "$here/status/hook.sh"; status_step "hall deploy" "$(basename "$build") t
 # (one MO2 folder per AG version, "Adventurers Guild 2.0" holding the Guild Hall too, so picking 2.0
 # is one checkbox) the hall's files go into that folder; AG's own deploy.sh owns the rest of it, and nothing here
 # removes a file this script did not put there (only what earlier builds left behind, in $gone below)
+# rescue_strength.json: without it Rescue.cpp never puts a group in trouble
 # (2026-10-27) the hall's plugin is "AdventurersGuild - Guild Hall.esp", a full plugin with the NPCs merged in
 # (npcs/merge_npcs.sh, run on the build first); the old AGHallSpike.esp goes from the package and from every install, or
 # the hall would load twice
 esp="AdventurersGuild - Guild Hall.esp"; old="AGHallSpike.esp"
-for f in "$build/$esp" "$build/SKSE/Plugins/AdventurersGuild/Hall/hall2.json" "$build/SKSE/Plugins/AdventurersGuild/Hall/outdoor/outdoor_nav.json" "$build/Scripts/AGHallNative.pex"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
+for f in "$build/$esp" "$build/SKSE/Plugins/AdventurersGuild/Hall/hall2.json" "$build/SKSE/Plugins/AdventurersGuild/Hall/outdoor/outdoor_nav.json" "$build/SKSE/Plugins/AdventurersGuild/Hall/rescue_strength.json" "$build/SKSE/Plugins/AdventurersGuild/Hall/named_parties.json" "$build/Scripts/AGHallNative.pex"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
 # (2026-10-27) no placed reference may name a base the plugin lacks: hall2au-hall2ax crashed the game on loading the hall's
 # cell with three retired board refs on STATs no longer written (a disabled ref with a missing base still crashes)
 python "$(dirname "$0")/check_dangling.py" "$build/$esp" || { echo "refusing to deploy: placed refs with a missing base"; exit 1; }

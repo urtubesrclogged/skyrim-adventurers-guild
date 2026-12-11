@@ -2,7 +2,7 @@
 timber, honey floors, warm stone, blue slate. Same names as make_hall_textures.py's AGH2*, so the NIFs need no change to take them.
 
   colour  Vanilla Remastered Ultimate (Nexus 138164, WaqasTopNotch), graded. 4K where it has 4K, else 2K
-  normal  The New Normal 4.0.3 (Nexus 140662, disitinerant), down to 2048 on the right sums: averaged as vectors, renormalised
+  normal  The New Normal 4.0.3 (Nexus 140662, Skytinerant), down to 2048 on the right sums: averaged as vectors, renormalised
   alpha   its alpha is nearly black (0.01-0.04), so without Community Shaders nothing would catch the light: specular comes from Ultimate's alpha, by SPEC's gain
 Both authors allow asset use with credit, not in paid mods. Keep what this makes out of the public repository: they bar other sites.
 
@@ -17,6 +17,10 @@ TEXCONV = "C:/Games/steamapps/common/SkyrimVR/tools/texconv/texconv.exe"
 SOL, WR = "architecture/solitude/", "architecture/whiterun/"
 
 DARK = dict(sat=0.35, tint=(0.66, 0.46, 0.31), bright=0.86, flat=0.3)          # near-black timber
+# (2026-12-04) the plait band (wrtrims01's rows 285-440): its source is darker and redder than the carving's, so on DARK it read
+# as a different wood beside the crossed heads (mean 0.138, 0.091, 0.056 against the carving's neck 0.172, 0.121, 0.080). DARK
+# with the tint that lands its band on the carving's mean
+DARK_TRIM = dict(DARK, tint=(0.822, 0.612, 0.443))
 HONEY = dict(sat=0.7, tint=(1.3, 0.96, 0.62), bright=1.12)                     # the floors
 WSTONE = dict(sat=0.45, tint=(1.14, 1.0, 0.84), bright=1.14, flat=0.3)         # warm sandstone
 SPEC = [  # name, source, grade, specular gain
@@ -29,7 +33,11 @@ SPEC = [  # name, source, grade, specular gain
     ("AGH2XWood", SOL + "swoodbeam01", DARK, 1.0), ("AGH2XPlanks", SOL + "swoodplanks01", DARK, 1.0),
     ("AGH2XStone", SOL + "sstonewall02", WSTONE, 0.9), ("AGH2XBase", SOL + "sstonebase01", WSTONE, 0.9), ("AGH2XTrim", SOL + "strims01", WSTONE, 0.9),
     ("AGH2XFloor", SOL + "sstonefloor01", WSTONE, 0.9), ("AGH2XSteps", SOL + "ssteps01", WSTONE, 0.9),
-    ("AGRoofSlate01", SOL + "sroofslate01", dict(sat=0.9, tint=(0.46, 0.6, 0.92), bright=0.95), None),    # (colour only: its normal stays vanilla's, hall_nif's OWN)
+    # (colour only: its normal stays vanilla's, hall_nif's OWN; 2026-12-04 "less blue", from sat 0.9, tint (0.46, 0.6, 0.92), bright 0.95, at the same mean luminance)
+    ("AGRoofSlate01", SOL + "sroofslate01", dict(sat=0.65, tint=(0.56, 0.65, 0.82), bright=0.878), None),
+    # (2026-12-04, the outside's Nordic touches) the Hearthfire dragon finials on the end gables, the crossed bargeboard tips and the
+    # plait band: Whiterun's carving, beam and trims, in the timber's own near-black (make_neck.py: the necks, from these two)
+    ("AGH2XCarving", WR + "wrdragoncarvings01", DARK, 1.0), ("AGH2XWRBeam", WR + "wrwoodbeam01", DARK, 1.0), ("AGH2XWRTrim", WR + "wrtrims01", DARK_TRIM, 1.0),
     # (2026-11-03, the art audit: these three were still make_hall_textures' Real-ESRGAN set) ungraded, as they were; The New Normal has no
     # sdirt01, so the dirt's normal is Ultimate's own
     ("AGH2XMetal", SOL + "smetaldet01", {}, 1.0), ("AGH2XTile", SOL + "sdragontile01", {}, 0.9), ("AGH2XDirt", SOL + "sdirt01", {}, 0.9),
@@ -54,7 +62,8 @@ BUILT = [  # name, source, grade, specular gain, height, the set whose mean colo
     ("AGH2Farm", "architecture/farmhouse/farmhouse01", DARK, 1.0, 1024, None), ("AGH2Post", "architecture/farmhouse/woodpost02", DARK, 1.0, 1024, None),
     ("AGH2Sconce", "clutter/imperial/imperialwallsconce01", {}, 1.0, 1024, None),   # the iron of the torches, sconces and Imperial chandeliers, ungraded: vanilla's is 512 x 256, the torch's wood is 2K already
     # (2026-11-20, the secret room, ungraded as vanilla's) High Hrothgar's light pedestal (its column, its capital) and the Kilkreath
-    # crystal's hands
+    # crystal's hands. (2026-12-06) The two pedestal normals that ship are not The New Normal 4.0.3's: they were made from Vanilla
+    # Remastered - The New Normal Edition's (Nexus 153879, its "Skyrim Optimized" Part 2, 1K), so this with a 4.0.3 folder makes others
     ("AGH2HHColumn", "architecture/highhrothgar/hhcol01", {}, 1.0, 2048, None), ("AGH2HHCapital", "architecture/highhrothgar/hhwin01", {}, 1.0, 2048, None),
     ("AGH2Crystal", "clutter/dawnbreakerpedestal/crystalholders", {}, 1.0, 2048, None),
 ]
@@ -74,11 +83,14 @@ def write(rgba, name, fmt, out, work):
 
 def grade(a, flat=0.0, contrast=1.0, sat=1.0, tint=(1, 1, 1), bright=1.0):
     """make_hall_textures' grade: large stains flattened (wrapped, so it still tiles), then graded"""
+    # (the means per channel in float64 here and below: numpy sums a float32 column one value at a time, which at 4K (16.8M pixels) drifts
+    # by up to 0.04 and shifted the 4K pack's stucco and plaster. At 2K it was at most 0.0045, a step in 255 (the plaster): the shipped
+    # 2K, made before, are that close to what this makes now)
     h, w, _ = a.shape
     if flat > 0:
         big = Image.fromarray((np.tile(a, (3, 3, 1)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(8, w // 24)))
         b = (np.asarray(big).astype(np.float32) / 255)[h:2 * h, w:2 * w]
-        a = a - flat * (b - b.reshape(-1, 3).mean(0))
+        a = a - flat * (b - b.reshape(-1, 3).mean(0, dtype=np.float64))
     m = a.mean(); a = (a - m) * contrast + m
     lum = (a * [0.299, 0.587, 0.114]).sum(2, keepdims=True); a = lum + (a - lum) * sat
     return a * np.array(tint) * bright
@@ -117,38 +129,62 @@ def main():
         if f in a: a.remove(f)
     ult, tnn, out = a[:3]; only = set(a[3:]); os.makedirs(out, exist_ok=True); work = tempfile.mkdtemp()
     if board:
-        for name, src, g in BOARD:
+        for row in BOARD:
+            name = row[0]
             if only and name not in only: continue
-            c = grade(box(read(os.path.join(ult, src + ".dds"), work)[..., :3], 2048), **g)
-            old = read(os.path.join(OLD, name + ".dds"), work)[..., :3]
-            k = old.reshape(-1, 3).mean(0) / c.reshape(-1, 3).mean(0); c = c * k
+            c, k = board_colour(row, ult, work)
             write(c, name, "BC7_UNORM", out, work); shutil.copyfile(os.path.join(OLD, name + "_n.dds"), os.path.join(out, name + "_n.dds"))
             print("made", name, "matched by", k.round(3), flush=True); shutil.rmtree(work, ignore_errors=True); os.makedirs(work, exist_ok=True)
         return
     if built:
-        for name, src, g, gain, size, like in BUILT:
-            if only and name not in only: continue
-            u = read(os.path.join(ult, src + ".dds"), work); c = grade(fit(u[..., :3], size), **g)
-            if like:
-                ref = grade(box(read(os.path.join(ult, like + ".dds"), work)[..., :3], 512), **g)
-                c = c * ref.reshape(-1, 3).mean(0) / c.reshape(-1, 3).mean(0)
-            cut = fit(u[..., 3:], size)
-            if cut.min() < 0.5: c = np.dstack([c, cut])                                # (a source whose alpha cuts: the Imperial chandelier's chains are alpha tested on the wall iron)
-            write(c, name, "BC7_UNORM", out, work)
-            ua = read(os.path.join(ult, src + "_n.dds"), work)[..., 3]; t = read(os.path.join(tnn, src + "_n.dds"), work)
-            write(normal(t, ua, gain, size), name + "_n", "BC7_UNORM", out, work)
-            print("made", name, size, flush=True); shutil.rmtree(work, ignore_errors=True); os.makedirs(work, exist_ok=True)
+        for row in BUILT:
+            if only and row[0] not in only: continue
+            built_set(row, ult, tnn, out, work)
+            print("made", row[0], row[4], flush=True); shutil.rmtree(work, ignore_errors=True); os.makedirs(work, exist_ok=True)
         return
-    for name, src, g, gain in SPEC:
-        if only and name not in only: continue
-        u = read(os.path.join(ult, src + ".dds"), work); size = u.shape[0] if big else 2048
+    for row in SPEC:
+        if only and row[0] not in only: continue
+        u = read(os.path.join(ult, row[1] + ".dds"), work); size = u.shape[0] if big else 2048
         if big and size < 4096: continue
-        write(grade(box(u[..., :3], size), **g), name, "BC7_UNORM", out, work)
-        if gain is not None and not big:
-            un = read(os.path.join(ult, src + "_n.dds"), work); tp = os.path.join(tnn, src + "_n.dds")
-            t = read(tp, work) if os.path.exists(tp) else un                         # (no New Normal for it: Ultimate's own)
-            write(normal(t, un[..., 3], gain, 2048), name + "_n", "BC7_UNORM", out, work)
-        print("made", name, size, flush=True); shutil.rmtree(work, ignore_errors=True); os.makedirs(work, exist_ok=True)
+        spec_set(row, ult, tnn, out, work, size, None if big else 2048)
+        print("made", row[0], size, flush=True); shutil.rmtree(work, ignore_errors=True); os.makedirs(work, exist_ok=True)
+
+
+def board_colour(row, ult, work, size=2048):
+    """one of BOARD's colours at size, matched to the old file's mean; and the factor it took"""
+    name, src, g = row
+    c = grade(box(read(os.path.join(ult, src + ".dds"), work)[..., :3], size), **g)
+    old = read(os.path.join(OLD, name + ".dds"), work)[..., :3]
+    k = old.reshape(-1, 3).mean(0, dtype=np.float64) / c.reshape(-1, 3).mean(0, dtype=np.float64)
+    return c * k, k
+
+
+def spec_set(row, ult, tnn, out, work, size=2048, nsize=2048):
+    """one of SPEC's sets: its colour at size (height) and its normal at nsize; None makes neither (the 4K pack, make_4k_pack.py,
+    makes each map at its own source's size)"""
+    name, src, g, gain = row
+    if size: write(grade(box(read(os.path.join(ult, src + ".dds"), work)[..., :3], size), **g), name, "BC7_UNORM", out, work)
+    if nsize and gain is not None:
+        un = read(os.path.join(ult, src + "_n.dds"), work); tp = os.path.join(tnn, src + "_n.dds")
+        t = read(tp, work) if os.path.exists(tp) else un                             # (no New Normal for it: Ultimate's own)
+        write(normal(t, un[..., 3], gain, nsize), name + "_n", "BC7_UNORM", out, work)
+
+
+def built_set(row, ult, tnn, out, work, size=0, nsize=0):
+    """one of BUILT's sets: its colour at size and its normal at nsize (0: the row's own size; None: not made)"""
+    name, src, g, gain, own, like = row
+    size = own if size == 0 else size; nsize = own if nsize == 0 else nsize
+    if size:
+        u = read(os.path.join(ult, src + ".dds"), work); c = grade(fit(u[..., :3], size), **g)
+        if like:
+            ref = grade(box(read(os.path.join(ult, like + ".dds"), work)[..., :3], 512), **g)
+            c = c * ref.reshape(-1, 3).mean(0, dtype=np.float64) / c.reshape(-1, 3).mean(0, dtype=np.float64)
+        cut = fit(u[..., 3:], size)
+        if cut.min() < 0.5: c = np.dstack([c, cut])                                    # (a source whose alpha cuts: the Imperial chandelier's chains are alpha tested on the wall iron)
+        write(c, name, "BC7_UNORM", out, work)
+    if nsize:
+        ua = read(os.path.join(ult, src + "_n.dds"), work)[..., 3]; t = read(os.path.join(tnn, src + "_n.dds"), work)
+        write(normal(t, ua, gain, nsize), name + "_n", "BC7_UNORM", out, work)
 
 
 if __name__ == "__main__":

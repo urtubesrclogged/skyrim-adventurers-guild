@@ -20,6 +20,6 @@ Event OnActivate(ObjectReference akActionRef)
 	ElseIf Target
 		Travel.GoInTo(Target)
 	Else
-		Debug.Trace("AGHallDoor: " + Self + " is an outside door with no Target: it leads nowhere")
+		AG_Native.Log("AGHallDoor: " + Self + " is an outside door with no Target: it leads nowhere")
 	EndIf
 EndEvent

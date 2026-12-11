@@ -11,6 +11,7 @@
 #include "Counter.h"
 #include "SteamVRAim.h"
 #include "ChoiceSwap.h"
+#include "JarlRequest.h"
 #include "Diag.h"
 #include "MemberCards.h"
 #include "Dungeons.h"
@@ -27,6 +28,7 @@
 #include "MissiveWatch.h"
 #include "NameHook.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "Papyrus.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
@@ -37,6 +39,14 @@
 #include "Wares.h"
 #include "Visitors.h"
 #include "Roads.h"
+#include "TavernChatter.h"
+#include "Challenge.h"
+#include "TagAlong.h"
+#include "AdvActions.h"
+#include "Recruit.h"
+#include "Rescue.h"
+#include "NamedParties.h"
+#include "Fallen.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -66,6 +76,7 @@ namespace
 		if (!dh) return;
 		if (auto* g = dh->LookupForm<RE::TESGlobal>(0xFDB, "AdventurersGuild.esp")) g->value = AG::MissiveWatch::Active() ? 1.0f : 0.0f;
 		if (auto* g = dh->LookupForm<RE::TESGlobal>(0xFDC, "AdventurersGuild.esp")) g->value = AG::NoticeWatch::Active() ? 1.0f : 0.0f;
+		if (auto* g = dh->LookupForm<RE::TESGlobal>(0xCFD, "AdventurersGuild.esp")) g->value = AG::PetitionWatch::On() ? 1.0f : 0.0f;  // townsfolk requests
 		if (auto* g = dh->LookupForm<RE::TESGlobal>(0x807, "AdventurersGuild.esp")) g->value = AG::GuildHall::Loaded() ? 1.0f : 0.0f;
 		// which hall (2.0, 2026-11-17): 0 none, 1 Riverwood, 2 Solitude, from the installed hall's layout, for the lines and the lore
 		// that name its place
@@ -90,6 +101,13 @@ namespace
 		AG::Wares::OnGameLoaded();
 		AG::Visitors::OnGameLoaded();  // visitors and road adventurers a save left behind: taken up again, or taken away
 		AG::Roads::OnGameLoaded();
+		AG::TavernChatter::OnGameLoaded();
+		AG::Challenge::OnGameLoaded();  // a challenge in the co-save goes on (after Visitors and Roads); else what it changed is put back
+		AG::TagAlong::OnGameLoaded();   // a tag-along in the save goes on from its aliases (after Visitors and Roads)
+		AG::Recruit::OnGameLoaded();    // the recruits' names, levels and temperaments put back from the co-save
+		AG::NamedParties::OnGameLoaded();  // the named parties' names and levels back on their records
+		AG::Rescue::OnGameLoaded();     // a party in trouble in the save goes on from its aliases (after Visitors and Roads)
+		AG::Fallen::OnGameLoaded();     // fallen adventurers' bodies near the player kept, the rest taken away
 		AG::GuildHall::SwitchVanillaLights();  // every load, so a save follows Light Limit Fix being added or removed
 		AG::GuildHall::SwitchWindowGlow();     // ... and Lux
 		// Taking a posted job down cannot be undone, and here it would be done on what the save said a moment ago.
@@ -138,6 +156,7 @@ namespace
 		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_e, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 		{
 			if (!a_e) return RE::BSEventNotifyControl::kContinue;
+			if (!a_e->opening && a_e->menuName == RE::LoadingMenu::MENU_NAME) AG::Visitors::LoadingDone();
 			if (a_e->opening && a_e->menuName == RE::MainMenu::MENU_NAME) g_started = false;
 			else if (!a_e->opening && a_e->menuName == RE::LoadingMenu::MENU_NAME && !g_started && !g_loading)
 				std::thread([] {
@@ -164,6 +183,13 @@ namespace
 			AG::Guild::LoadConfig();
 			AG::Party::LoadConfig();
 			AG::LeaderBoard::LoadConfig();
+			AG::Challenge::LoadConfig();
+			AG::TagAlong::LoadConfig();
+			AG::Recruit::LoadConfig();
+			AG::Rescue::LoadConfig();
+			AG::NamedParties::LoadConfig();
+			AG::Fallen::LoadConfig();
+			AG::TavernChatter::LoadConfig();
 			AG::Adventurers::Load();
 			AG::Shop::Load();
 			AG::Wares::Load();
@@ -172,10 +198,12 @@ namespace
 			AG::UiHost::Init();  // Prisma UI or Magelight UI, before any page is made
 			AG::PrismaToast::Install();
 			AG::LoadRaceRules();
+			AG::Visitors::ApplyElfVoices();  // before any adventurer is made: the High Elf kinds' voices
 			AG::Counter::Install();
 			AG::GuildHall::TuneLighting();
 			AG::GuildHall::ApplyLux();     // the hall's cells on Lux's house lighting when Lux is loaded
 			AG::GuildHall::ApplyHelios();  // the hall's windowed cells follow the sky when Helios is loaded
+			AG::GuildHall::KeepOutAmbientScenes();  // Goblands' ambient scenes take none of the hall's people
 			AG::GuildHall::BasementAcoustics();  // the basement hears no weather mod's rain; its reverb follows vanilla's stone cellar
 			AG::GuildHall::VanillaLighting();  // without Light Limit Fix: fewer lights, more ambient (after Lux's template)
 			AG::GuildHall::JoinVoiceLists();  // the hall folk's own voices on vanilla's follower and marriage voice lists
@@ -184,14 +212,22 @@ namespace
 			AG::LeaderBoard::Register();
 			AG::MemberCards::Install();  // the other adventurers' guild cards
 			AG::ChoiceSwap::Install();  // Show Guild Card: our choice in place of a vanilla one, with no vanilla record
+			AG::JarlRequest::Install();  // Before the Storm: Balgruuf sends word to the Guild Hall, not a detachment
 			AG::SteamVRAim::Install();  // native SteamVR: Prisma UI 1.5.1's lasers need aim poses nobody else gives it
 			AG::GuildCard::Install();
 			AG::MissiveWatch::Register();
 			AG::NoticeWatch::Register();
 			AG::BountyWatch::Register();
+			AG::PetitionWatch::Register();  // townsfolk requests, when SkyrimNet has quest leads
+			AG::AdvActions::Install();      // the random adventurers' SkyrimNet and CHIM actions: SkyrimNet's decorators
 			AG::Dungeons::Install();
 			AG::Kills::Register();
+			AG::Challenge::Install();  // the adventurers' challenge: the talk walked away from
+			AG::TagAlong::Install();   // tag along: the talk walked away from, the Boss's container opened
+			AG::Recruit::Install();    // recruiting: the recruit records, the names, the four voices' follower lists, the talk's fee and place
+			AG::Rescue::Install();     // a party in trouble: the player's side striking the attackers, the thanks' talk
 			AG::Party::Register();
+			AG::TavernChatter::Register();  // the Guild Hall's tavern chatter (2.0): idle without the hall's plugin
 			AG::SkyrimNetData::Install();
 			AG::Faces::OnDataLoaded();  // High Poly Head's heads on the Guild Hall's people, when it is loaded
 			AG::ChimData::Install();  // CHIM, when installed: the Guild's state to its server, the ledger's news to its NPCs
@@ -201,6 +237,7 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 			g_loading = true;
+			AG::TavernChatter::OnPreLoadGame();  // its sounds stopped while their handles are still its own
 			// the one line that tells a load that never ends from one that does: "Game loaded" follows it, or nothing does
 			SKSE::log::info("Loading a save");
 			break;

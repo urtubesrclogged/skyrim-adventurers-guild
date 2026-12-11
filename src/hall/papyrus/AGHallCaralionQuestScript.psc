@@ -195,13 +195,15 @@ Function PlaceVohd()
 	EndIf
 	ObjectReference lair = AG_Native.PlaceInTamriel(XMarker, LairSpot[0], LairSpot[1], LairSpot[2], LairSpot[3])
 	LairAlias.ForceRefTo(lair)
-	Actor v = Anchor.PlaceAtMe(VohdBase, 1, True, True) as Actor
+	; made at the lair, as vanilla's quests create their creatures at a marker: an actor made in play has its home where it
+	; was made, and his package keeps him about his home (made under the hall's floor, he walked to the hall)
+	Actor v = lair.PlaceAtMe(VohdBase, 1, True, True) as Actor
 	VohdAlias.ForceRefTo(v)
+	VohdFactionsOnly(v)
 	ScaleVohd(v)
 	ObjectReference h = Anchor.PlaceAtMe(HeadItem, 1, True, False)
 	HeadAlias.ForceRefTo(h)
 	v.AddItem(h, 1, True)
-	v.MoveTo(lair)
 	v.Enable()
 	SetStage(30)
 	SetObjectiveDisplayed(10)
@@ -270,10 +272,10 @@ Function Ambush()
 	; his men in place, not yet hostile: the fight starts when the talk ends (Attack)
 	i = 0
 	While i < SellswordAliases.Length
-		Actor m = Anchor.PlaceAtMe(SellswordBase, 1, True, True) as Actor
+		; made at his ambush spot, his home after a fight (made under the hall's floor, he would walk back to the hall)
+		Actor m = spots[(i + 1) % n].PlaceAtMe(SellswordBase, 1, True, True) as Actor
 		SellswordAliases[i].ForceRefTo(m)
 		m.SetActorValue("Aggression", 0)   ; TG02's mercenary is very aggressive (2): it would attack before the talk
-		m.MoveTo(spots[(i + 1) % n])
 		m.Enable(True)
 		i += 1
 	EndWhile
@@ -478,13 +480,14 @@ Function Condemned()
 EndFunction
 
 ; spared: he and his men go, each disabled only once the player cannot see him (not vanishing
-; in plain sight), checked every second until all are gone
+; in plain sight) and nothing holds him (AG_Native.FreeToGo: a talk, another's package aimed at him), checked every second
+; until all are gone
 Function Leave()
 	Actor player = Game.GetPlayer()
 	Bool left = True
 	Actor c = CaralionAlias.GetActorRef()
 	If c
-		If c.IsEnabled() && (player.HasLOS(c) && player.GetDistance(c) < 4000.0)
+		If c.IsEnabled() && ((player.HasLOS(c) && player.GetDistance(c) < 4000.0) || !AG_Native.FreeToGo(c))
 			left = False
 		Else
 			CaralionAlias.Clear()
@@ -495,7 +498,7 @@ Function Leave()
 	While i < SellswordAliases.Length
 		Actor m = SellswordAliases[i].GetActorRef()
 		If m && !m.IsDead() && m.IsEnabled()
-			If player.HasLOS(m) && player.GetDistance(m) < 4000.0
+			If (player.HasLOS(m) && player.GetDistance(m) < 4000.0) || !AG_Native.FreeToGo(m)
 				left = False
 			Else
 				m.Disable()
@@ -535,8 +538,8 @@ Function HandedIn()
 	While i < SellswordAliases.Length
 		Actor m = SellswordAliases[i].GetActorRef()
 		If m
-			m.Disable()
-			m.Delete()
+			SellswordAliases[i].Clear()
+			AG_Native.TakeAway(m)   ; once nothing holds him; deleted at the next load, never in play
 		EndIf
 		i += 1
 	EndWhile
@@ -548,5 +551,18 @@ Function GameLoaded()
 	Actor v = VohdAlias.GetActorRef()
 	If VohdLevel > 0 && v && !v.IsDead()
 		AG_Native.SetUniqueLevel(VohdBase, VohdLevel)
+	EndIf
+	If v && !v.IsDead()
+		VohdFactionsOnly(v)
+	EndIf
+EndFunction
+
+; Dawnguard's armored frost troll, which Vohd copies, is in DLC1HunterFaction (allied to itself), and the player joins
+; it with the Dawnguard: Vohd then counted the player as a friend. The plugin's copy no longer has it, but a save that
+; holds its own faction list for him keeps it; he is unique, so his faction change is saved with him
+Function VohdFactionsOnly(Actor v)
+	Faction hunter = Game.GetFormFromFile(0x003375, "Dawnguard.esm") as Faction   ; DLC1HunterFaction
+	If v && hunter && v.IsInFaction(hunter)
+		v.RemoveFromFaction(hunter)
 	EndIf
 EndFunction

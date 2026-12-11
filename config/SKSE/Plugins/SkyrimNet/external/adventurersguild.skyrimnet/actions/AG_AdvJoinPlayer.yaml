@@ -1,0 +1,32 @@
+# Adventurers Guild: SkyrimNet custom action (AG_SkyrimNetActions on AG_GuildDialogueQuest), 2.0. A random adventurer
+# joins the player free: the menu's "Want to join me?" answered yes (their roll's yes).
+# Offered only while the menu would offer the same: the decorator ag_adv_join is AdventurersGuild.dll's own (AdvActions.cpp,
+# from the adventurers near the player), and the DLL checks again when the action runs. Do NOT add "tags:" or
+# "customCategory:" (see AG_HearPromotionCase.yaml).
+name: "AG_AdvJoinPlayer"
+description: "You are an adventurer of the Adventurers Guild, and you would gladly travel with {{ player.name }}. Use this action (not any other follow or companion action) ONLY when {{ player.name }} asks you to join them, travel with them or be their companion, and you agree. You join them free. You follow them from now on, as their companion. Do NOT use it for a maybe, a refusal or idle talk about travelling together."
+
+questEditorId: "AG_GuildDialogueQuest"
+scriptName: "AG_SkyrimNetActions"
+executionFunctionName: "AdvJoin_Execute"
+
+parameterMapping:
+  - type: "speaker"
+    name: "akSpeaker"
+    description: "the adventurer joining the player"
+
+eligibilityRules:
+  # the decorator answers in words: SkyrimNet reads expectedValue as JSON, so a digit would be a number and never equal it
+  - conditions:
+      - decoratorName: "ag_adv_join"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: "agrees_free"
+    logicalOperator: "AND"
+    required: true
+
+eventString: "{{ actor.name }} joined {{ player.name }} as a companion"
+isShortLived: false
+
+enabled: true
+defaultPriority: 5

@@ -11,10 +11,12 @@
 #include "MissiveWatch.h"
 #include "hall/hall.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <atomic>
+#include <unordered_set>
 #include <vector>
 
 
@@ -263,7 +265,7 @@ namespace AG::GuildHall
 		constexpr std::string_view kPrefix = "AGHallClerkTopic";
 		if (!a_editorID.starts_with(kPrefix)) return {};
 		const auto rest = a_editorID.substr(kPrefix.size());
-		for (std::string_view k : { "RegisterPay", "PromotePay", "Replace", "CardHandIn" })
+		for (std::string_view k : { "RegisterPay", "PromotePay", "Replace", "CardHandIn", "StampRest" })
 			if (rest == k) return k;
 		return {};
 	}
@@ -442,18 +444,43 @@ namespace AG::GuildHall
 					if (auto* c = a_dh->LookupForm<RE::TESObjectCELL>(a_id, name)) return c;
 			return nullptr;
 		}
+
+		// Lux, known by its records, not its file name: a list that keeps Lux's place in its load order with Lux switched off
+		// carries a Lux.esp with no records (FUS's "DUMMY PLUGINS"), and that game has no Lux. One test for every Lux check.
+		struct LuxForms
+		{
+			RE::BGSLightingTemplate* houseTemplate = nullptr;   // Lux_LTHouseBrighterLowSouth
+			RE::TESImageSpace*       houseImageSpace = nullptr; // Lux_ISHouses
+			explicit operator bool() const { return houseTemplate && houseImageSpace; }
+		};
+
+		LuxForms FindLux(RE::TESDataHandler* a_dh)
+		{
+			constexpr RE::FormID kLuxTemplate = 0x3D58D5, kLuxImageSpace = 0x0924B3;
+			if (!a_dh || !a_dh->LookupModByName("Lux.esp")) return {};
+			LuxForms lux{ a_dh->LookupForm<RE::BGSLightingTemplate>(kLuxTemplate, "Lux.esp"),
+				a_dh->LookupForm<RE::TESImageSpace>(kLuxImageSpace, "Lux.esp") };
+			if (!lux) {
+				static bool warned = false;
+				if (!warned)
+					SKSE::log::warn("GuildHall: a Lux.esp is loaded without Lux's house template ({:06X}) or image space ({:06X}) (a placeholder, or a Lux whose records moved): the hall is lit as without Lux", kLuxTemplate, kLuxImageSpace);
+				warned = true;
+			}
+			return lux;
+		}
 	}
 
-	bool PlayerInHall()
+	bool InHall(const RE::TESObjectREFR* a_ref)
 	{
 		auto* dh = RE::TESDataHandler::GetSingleton();
-		auto* pc = RE::PlayerCharacter::GetSingleton();
-		auto* here = pc ? pc->GetParentCell() : nullptr;
+		auto* here = a_ref ? a_ref->GetParentCell() : nullptr;
 		if (!dh || !here || !Loaded()) return false;
 		for (const auto id : { kMainCell, kStrongroomCell, kBasementCell })
 			if (HallCell(dh, id) == here) return true;
 		return false;
 	}
+
+	bool PlayerInHall() { return InHall(RE::PlayerCharacter::GetSingleton()); }
 
 	std::pair<int, int> PrepareUninstall()
 	{
@@ -486,22 +513,18 @@ namespace AG::GuildHall
 		return { trials, followers };
 	}
 
-	// Lux (in the DLL, as all of the mod's support for other mods is): with Lux.esp
-	// loaded, the hall's cells are lit Lux's way, as Lux's own patches light a house: Jorrvaskr's cell on Lux_LTHouseBrighterLowSouth
+	// Lux (in the DLL, as all of the mod's support for other mods is): with Lux
+	// installed (FindLux), the hall's cells are lit Lux's way, as Lux's own patches light a house: Jorrvaskr's cell on Lux_LTHouseBrighterLowSouth
 	// with Lux_ISHouses, every lighting value inherited. All three cells, the basement and strongroom too (the basement
 	// had stayed on the hall's own template, a brighter cellar under a darker hall). Lux's Show Sky and sky region are
 	// not copied. No plugin, master or load order; without Lux nothing changes.
 	void ApplyLux()
 	{
 		auto* dh = RE::TESDataHandler::GetSingleton();
-		if (!dh || !dh->LookupModByName("Lux.esp")) return;
-		constexpr RE::FormID kLuxTemplate = 0x3D58D5, kLuxImageSpace = 0x0924B3;   // Lux_LTHouseBrighterLowSouth, Lux_ISHouses
-		auto* tmpl = dh->LookupForm<RE::BGSLightingTemplate>(kLuxTemplate, "Lux.esp");
-		auto* isp = dh->LookupForm<RE::TESImageSpace>(kLuxImageSpace, "Lux.esp");
-		if (!tmpl || !isp) {
-			SKSE::log::warn("GuildHall: Lux is loaded but its house template ({:06X}) or image space ({:06X}) is not where it was: the hall keeps its own lighting", kLuxTemplate, kLuxImageSpace);
-			return;
-		}
+		const auto lux = FindLux(dh);
+		if (!lux) return;
+		auto* tmpl = lux.houseTemplate;
+		auto* isp = lux.houseImageSpace;
 		int n = 0;
 		for (const auto id : { kMainCell, kStrongroomCell, kBasementCell }) {
 			auto* cell = HallCell(dh, id);
@@ -544,6 +567,61 @@ namespace AG::GuildHall
 		}
 		SKSE::log::info("GuildHall: Helios loaded: {} of the hall's cells follow the sky ({})", n, region->GetFormEditorID());
 	}
+
+	namespace
+	{
+		std::unordered_set<RE::FormID> g_keptOut;   // the quests of the nodes KeepOutAmbientScenes conditioned (set at kDataLoaded only)
+	}
+
+	// Haem Projects Goblands (through the DLL, as Lux): its ambient scenes answer the Actor Dialogue event, and the node
+	// most of them hang from asks nothing of the two people (only that the player has no Memory Stone). Its lines are for
+	// goblin voices only, so with anyone else the scene has nothing to say and never ends, and while it holds the hall's
+	// people they are no one's to talk to. Every quest node of Goblands' that starts Actor Dialogue quests gets six
+	// conditions at the head of its list, as Goblands' own tribe nodes test the event's people: neither of the two (R1,
+	// R2) in the hall's guild faction (the staff and residents), the visitors' faction or the Golden Hand's. At the head,
+	// each joined to the next with AND, so whatever the node holds after them is read as before. Goblands is unchanged
+	// for everyone else; without it nothing is done.
+	void KeepOutAmbientScenes()
+	{
+		constexpr std::string_view kGoblands = "Haem Projects Goblands.esp";
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh || !dh->LookupModByName(kGoblands)) return;
+		// AGHall2GuildFaction, AGHallVisitorFaction, AGHallGoldenHandFaction
+		std::vector<RE::TESFaction*> factions;
+		for (const RE::FormID id : { 0x000995u, 0x009E00u, 0x008F01u })
+			if (auto* f = HallForm<RE::TESFaction>(id)) factions.push_back(f);
+		if (factions.size() != 3) {
+			SKSE::log::warn("GuildHall: Goblands is loaded but {} of the hall's three factions were found: its scenes are not kept from the hall's people", factions.size());
+			return;
+		}
+		constexpr std::uint32_t kR1 = 0x3152, kR2 = 0x3252;   // the event's members, as a condition names them ('R1', 'R2')
+		int nodes = 0;
+		for (auto* node : dh->GetFormArray<RE::BGSStoryManagerQuestNode>()) {
+			auto* file = node ? node->GetFile(0) : nullptr;
+			if (!file || file->GetFilename() != kGoblands) continue;
+			if (std::none_of(node->quests.begin(), node->quests.end(), [](RE::TESQuest* q) { return q && q->eventID == RE::QuestEvent::kActorDialogue; })) continue;
+			for (auto* f : factions)
+				for (const auto member : { kR2, kR1 }) {
+					auto* c = new RE::TESConditionItem();
+					c->data.functionData.function = RE::FUNCTION_DATA::FunctionID::kGetInFaction;
+					c->data.functionData.params[0] = f;
+					c->data.functionData.params[1] = nullptr;
+					c->data.comparisonValue.f = 0.0f;
+					c->data.flags.opCode = RE::CONDITION_ITEM_DATA::OpCode::kEqualTo;
+					c->data.flags.isOR = false;
+					c->data.object = RE::CONDITIONITEMOBJECT::kEventData;
+					c->data.dataID = member;
+					c->next = node->conditions.head;
+					node->conditions.head = c;
+				}
+			for (auto* q : node->quests)
+				if (q) g_keptOut.insert(q->GetFormID());
+			++nodes;
+		}
+		SKSE::log::info("GuildHall: Goblands loaded: {} of its Actor Dialogue nodes ({} quests) take none of the hall's people", nodes, g_keptOut.size());
+	}
+
+	bool KeptOut(const RE::TESQuest* a_quest) { return a_quest && g_keptOut.contains(a_quest->GetFormID()); }
 
 	// The basement's acoustic space is the hall plugin's own copy of vanilla's stone cellar space (IntRoomStoneMediumAcousticSpace)
 	// with no sound region, so no weather mod's rain reaches the cellar. Its reverb and ambient loop are taken from vanilla's
@@ -641,13 +719,13 @@ namespace AG::GuildHall
 
 	// The windows' glow cards (vanilla's FXGlowFillRoundBrt, on the window fills' light region) have a switch in each windowed cell,
 	// their enable parent (the hall build's AGHall2WindowGlow* X markers). Lux turns vanilla's own glow-fill cards off (initially
-	// disabled, opposite to the player), so with Lux.esp loaded the hall's go off too and its windows look as Lux's houses do.
+	// disabled, opposite to the player), so with Lux installed (FindLux) the hall's go off too and its windows look as Lux's houses do.
 	void SwitchWindowGlow()
 	{
 		constexpr std::array<RE::FormID, 2> kGlowSwitches{ 0x007F32, 0x007F33 };   // interior, lookout
 		auto* dh = RE::TESDataHandler::GetSingleton();
 		if (!dh || !Loaded()) return;
-		const bool lux = dh->LookupModByName("Lux.esp") != nullptr;
+		const bool lux = static_cast<bool>(FindLux(dh));
 		int found = 0, changed = 0;
 		for (const auto id : kGlowSwitches)
 			for (const auto name : kPlugins)

@@ -1,0 +1,32 @@
+# Adventurers Guild: SkyrimNet custom action (AG_SkyrimNetActions on AG_GuildDialogueQuest), 2.0. A party leader takes
+# the player along on their job: the menu's "Got a job you could use some help with?" (their roll's yes).
+# Offered only while the menu would offer the same: the decorator ag_adv_job is AdventurersGuild.dll's own (AdvActions.cpp,
+# from the adventurers near the player), and the DLL checks again when the action runs. Do NOT add "tags:" or
+# "customCategory:" (see AG_HearPromotionCase.yaml).
+name: "AG_AdvTagOfferJob"
+description: "You lead your adventuring party, and you have a job in mind: a dungeon nearby your party means to clear. Use ONLY when {{ player.name }} asks whether you have work they could help with, or offers to come along, and you agree to take them. Your party sets out at once and leads the way there, with them along. Do NOT use it for a maybe or a refusal."
+
+questEditorId: "AG_GuildDialogueQuest"
+scriptName: "AG_SkyrimNetActions"
+executionFunctionName: "AdvJob_Execute"
+
+parameterMapping:
+  - type: "speaker"
+    name: "akSpeaker"
+    description: "the party's leader"
+
+eligibilityRules:
+  # the decorator answers in words: SkyrimNet reads expectedValue as JSON, so a digit would be a number and never equal it
+  - conditions:
+      - decoratorName: "ag_adv_job"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: "has_job"
+    logicalOperator: "AND"
+    required: true
+
+eventString: "{{ actor.name }}'s party set out with {{ player.name }} to clear a dungeon"
+isShortLived: false
+
+enabled: true
+defaultPriority: 5

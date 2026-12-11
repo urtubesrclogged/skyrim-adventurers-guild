@@ -143,6 +143,40 @@ have:
   `$AG_UI_GBoardNotRegHall` (only the hall signs adventurers up), `$AG_UI_GBoardNotRegAny` (the inns do too), `$AG_UI_GBoardBack`, `$AG_UI_GBoardRank` (`{0}` = the rank letter) and
   `$AG_UI_GBoardRowRankHold` (a bounty's line: `{0}` = the rank, `{1}` = the hold). And `$AG_Hud_BoardNoPrisma`, the
   message shown when PrismaUI is missing.
+* Random adventurers' parties (2.0) each go by a name drawn when they meet: a place and a band word ("the Rorikstead
+  Blades") or the leader's name and a band word ("Elphiron's Blades"). The band words are `$AG_Band_<Word>` (31 of
+  them, plural nouns). How they are put together: `$AG_BandName_Place` (`the {0} {1}`, `{0}` = the place, `{1}` = the
+  band word), `$AG_BandName_PlaceOwn` (`{0} {1}`, for a place whose own name carries its article: in English the Reach,
+  the Pale and the Rift), `$AG_BandName_Leader` (`{0}'s {1}`, `{0}` = the leader's name) and `$AG_BandName_LeaderS`
+  (`{0}' {1}`, a name ending in s). The places' names come from the game, in your language; reorder the placeholders
+  as your language needs (`les {1} de {0}`). The leader's rank label `$AG_Name_PartyLeader` (`, party leader`, as
+  `$AG_Name_Retired`), and on a member's guild card `$AG_UI_CardMember` (`Member of`, beside `$AG_UI_CardLeader`).
+* Crimes against the Guild's members (2.0) are reported to the Guild and cost Reputation as a hold's bounty does: the
+  reason shown, `$AG_Why_BountyGuild` (`a crime against the Guild`, beside `$AG_Why_BountyIn`).
+* Townsfolk Requests (2.0, with SkyrimNet): the Quests sub-tab `$AG_UI_Petitions`, a request's heading
+  `$AG_UI_Petition` (when it has no title of its own), `$AG_UI_PetitionMeta` (`{0}` = who asks, `{1}` = where they
+  live), `$AG_UI_PetitionMetaNoPlace` (`{0}` = who asks), both with "Unranked" (the Guild sets a request no rank), `$AG_UI_PetitionPlaceHold` (`{0}` = the place, `{1}` = its
+  hold, in the hall's list), `$AG_UI_PetitionHint` (the line under the list), `$AG_UI_ReadingPetition`,
+  `$AG_UI_ChooseHoldPetitions`, and the empty list: `$AG_UI_PetitionsEmpty` (`{0}` = the hold), `$AG_UI_PetitionsEmptyAll`
+  and `$AG_UI_PetitionsEmpty2`. The status lines `$AG_Petition_Taken`, `$AG_Petition_Gone`, `$AG_Petition_Full` (`{}` =
+  how many may be carried) and `$AG_Petition_Lost` (`{}` = the person); `$AG_Petition_Title` (`{}` = the person: a
+  request's title when none was written); the journal line `$AG_Petition_Objective` (`{}` = the request's title, then
+  the person); and the request seen through: `$AG_Toast_Petition`, `$AG_Hud_PetitionDone`, `$AG_Report_Petition` and
+  `$AG_Log_Petition` (`{}` = the rank, then the title). The requests themselves are written by SkyrimNet's AI from
+  the prompt `prompts/adventurersguild_petition.prompt` in the SkyrimNet folder, in English. To have them written in
+  your language, ask for it in that prompt (plain text), but keep its answer form exactly: the labels `REQUEST:`,
+  `TITLE:` and `NOTICE:` and the words `yes` and `no` stay English, or the requests cannot be read.
+* Guild Secrets (2.0, the hall's quest): its objective for a hold stamp not yet on the card says what the stamp still
+  needs. `$AG_Obj_StampClear` (`{}` = the city, then how many more dungeon reports), `$AG_Obj_StampClearOne` (the
+  same for one, `{}` = the city), and `$AG_Obj_StampAt` once it is earned (`{}` = the city, then the inn). The inns:
+  `$AG_Inn_Whiterun`, `$AG_Inn_Solitude`, `$AG_Inn_Windhelm`, `$AG_Inn_Riften`, `$AG_Inn_Markarth`, `$AG_Inn_Falkreath`,
+  `$AG_Inn_Morthal`, `$AG_Inn_Dawnstar` and `$AG_Inn_Winterhold` (`the Bannered Mare`; write the article your sentence
+  needs). A stamped hold's objective is the plugin's own text. A hold with no one left alive to stamp the card (its
+  counter's keeper and whoever took the inn over all dead) is no longer asked for: its objective, shown done, is
+  `$AG_Obj_StampNoOne` (`{}` = the city), and its stamp, once earned, is put on the card by the Guild Hall's clerks.
+  Handing in the report that earns it shows `$AG_Hud_StampEarnedHall` (`{}` = the city). In the hall's plugin, the
+  player's ask for it is the topic `AGHallClerkTopicStampRest` (`Can you stamp my card for the holds that can't?`); the
+  clerks answer with the game's own "Of course.".
 
 The Guild Hall has a plugin of its own, `AdventurersGuild - Guild Hall.esp` (a full plugin, localized like the main
 one): translate its Strings files, `Strings/AdventurersGuild - Guild Hall_<Language>.*`, with xTranslator the same way, and
@@ -214,6 +248,17 @@ another mod replaces some of those sounds, `$AG_MCM_Audio_Replaced_Text` / `_Hel
 replaces it.
 With the representatives' lines switched off they answer with the game's own "Of course.", which is the game's to
 translate, not ours: nothing new in the plugin's text.
+
+New keys for the MCM's Audio page (2.0), the Guild Hall's tavern chatter: the header `$AG_MCM_Audio_Hall_Header` and
+the switch `$AG_MCM_Audio_bTavernChatter_Text` / `_Help`.
+
+New keys for the MCM's NPC Adventurers page (2.0): the page `$AG_MCM_Adv`, its headers `$AG_MCM_Adv_Frequency_Header`
+and `$AG_MCM_Adv_Interactions_Header`, and the switches `$AG_MCM_Adv_bChallenges_Text`, `$AG_MCM_Adv_bRecruit_Text`,
+`$AG_MCM_Adv_bRescue_Text`, `$AG_MCM_Adv_bTagAlong_Text` and `$AG_MCM_Adv_bTrade_Text` (labels only, with no `_Help`).
+The earlier betas' `$AG_MCM_Adv_Encounters_Header` and their switches' `_Help` keys are gone.
+
+New keys for the MCM's Debug page (2.0): the button `$AG_MCM_Debug_LogStatus_Text` / `_Help`, and in the interface file
+`$AG_Debug_StatusWritten`, the message it shows.
 
 New keys in the interface file, all optional, for the other adventurers' guild cards:
 

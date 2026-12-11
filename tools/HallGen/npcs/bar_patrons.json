@@ -1,0 +1,9 @@
+{
+ "_comment": "Cassius's lines to visitors on the bar stools (npcgen: 'Cassius's bar', IDs 0x26C0-0x26FF): on his shift he turns his head to a visitor sitting on a bar stool and says one line; the visitor doesn't answer. One quest per line, in this order: a new line goes at the end, so the recorded lines keep their IDs. Held out of a build until every line has its voice file.",
+ "lines": {
+  "bar1": "Something to wash the road down? I have a fresh cask open.",
+  "bar2": "Tell me about your latest job? I'll trade you a story for it.",
+  "bar3": "Welcome back; glad to see you still in one piece.",
+  "bar4": "What can I pour for you, friend?"
+ }
+}

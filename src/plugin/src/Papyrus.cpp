@@ -26,9 +26,21 @@
 #include "PrismaToast.h"
 #include "RankCore.h"
 #include "Shop.h"
+#include "StaffLines.h"
 #include "Visitors.h"
 #include "Roads.h"
+#include "NamedParties.h"
+#include "Challenge.h"
+#include "TagAlong.h"
+#include "AdvActions.h"
+#include "Recruit.h"
+#include "Rescue.h"
+#include "Fallen.h"
+#include "TavernChatter.h"
 #include "Wares.h"
+
+#include <chrono>
+#include <thread>
 
 namespace AG
 {
@@ -99,6 +111,12 @@ namespace AG
 			// on the game thread, like the party's 5 s evaluation that reads the same tables (no overlap)
 			SKSE::GetTaskInterface()->AddTask([] { Party::LoadConfig(); });
 			LeaderBoard::LoadConfig();
+			Challenge::LoadConfig();
+			TagAlong::LoadConfig();
+			Recruit::LoadConfig();
+			Rescue::LoadConfig();
+			Fallen::LoadConfig();
+			TavernChatter::LoadConfig();
 			Adventurers::Load();
 			Shop::Load();
 		}
@@ -182,7 +200,8 @@ namespace AG
 		bool GetShowRankUpToast(Tag*) { return PrismaToast::Enabled(); }
 		void SetShowRankUpToast(Tag*, bool a_on) { PrismaToast::SetEnabled(a_on); }
 		// MCM > Audio: 1 NPC greetings, 2 NPC interactions, 3 the representatives' own lines, 4 follower comments. Each is
-		// a global of AdventurersGuild.esp that the lines themselves ask about, so the game does the switching.
+		// a global of AdventurersGuild.esp that the lines themselves ask about, so the game does the switching. 5 the Guild
+		// Hall's tavern chatter (2.0): the DLL's own, no global (nothing in the game asks about it).
 		RE::TESGlobal* AudioGlobal(std::int32_t a_which)
 		{
 			auto* dh = RE::TESDataHandler::GetSingleton();
@@ -191,11 +210,16 @@ namespace AG
 		}
 		bool GetAudioOption(Tag*, std::int32_t a_which)
 		{
+			if (a_which == 5) return TavernChatter::Enabled();
 			auto* g = AudioGlobal(a_which);
 			return !g || g->value != 0.0f;
 		}
 		void SetAudioOption(Tag*, std::int32_t a_which, bool a_on)
 		{
+			if (a_which == 5) {
+				TavernChatter::SetEnabled(a_on);
+				return;
+			}
 			auto* g = AudioGlobal(a_which);
 			if (!g) {
 				SKSE::log::warn("Papyrus: audio option {} has no global (AdventurersGuild.esp) - the MCM switch does nothing", a_which);
@@ -216,7 +240,83 @@ namespace AG
 		void SetFollowersByHand(Tag*, bool a_on) { GuildHall::SetFollowersByHand(a_on); }
 		// MCM > Guild Hall > Promotion Trials (2.0): on by default; without the hall's trial quests it changes nothing
 		void SetPromotionTrials(Tag*, bool a_on) { GuildHall::SetTrials(a_on); }
-		void SetVisitingAdventurers(Tag*, bool a_on) { Visitors::SetEnabled(a_on); }
+		// the NPC adventurer switches, in one line, said when it differs from the last (the MCM's Apply and a game's load set them
+		// all, from many places and over several frames): a second after the first, so one Apply is one line
+		std::string SwitchesLine()
+		{
+			return fmt::format("Random Adventurers {}%, parties {}%; rescues {}, tag-alongs {}, challenges {}, recruitment {}, trade {}", Visitors::Percent(),
+				Visitors::PartyPercent(), Rescue::On() ? "on" : "off", TagAlong::On() ? "on" : "off", Challenge::On() ? "on" : "off", Recruit::On() ? "on" : "off",
+				Visitors::TradeOn() ? "on" : "off");
+		}
+		void SwitchesChanged()
+		{
+			static std::atomic<bool> queued{ false };
+			if (queued.exchange(true)) return;
+			std::thread([] {
+				std::this_thread::sleep_for(std::chrono::seconds(1));
+				SKSE::GetTaskInterface()->AddTask([] {
+					queued = false;
+					static std::string said;
+					auto line = SwitchesLine();
+					if (line != said) SKSE::log::info("NPC adventurers (MCM): {}", line);
+					said = std::move(line);
+				});
+			}).detach();
+		}
+		// MCM > Debug > Write status to the log (and DevBench): what every NPC adventurer module and the hall's outdoor navmesh hold now (as
+		// the DevBench Describe natives give them), on the next frame
+		std::string LogStatus(Tag*)
+		{
+			SKSE::GetTaskInterface()->AddTask([] {
+				auto say = [](std::string_view a_what, const std::string& a_s) { SKSE::log::info("Status, {}: {}", a_what, a_s.empty() ? "-" : a_s); };
+				SKSE::log::info("---- status ----");
+				say("switches", SwitchesLine());
+				say("random adventurers", Visitors::DebugDescribe());
+				say("to take away", Visitors::DebugDoomed());
+				say("the road", Roads::Describe());
+				say("named parties", NamedParties::Describe());
+				say("rescue", Rescue::Describe());
+				say("tag-along", TagAlong::Describe());
+				say("challenge", Challenge::Describe());
+				say("recruits", Recruit::Describe());
+				say("fallen", Fallen::Describe());
+				say("AI actions", AdvActions::Describe());
+				say("tavern chatter", TavernChatter::Describe());
+				say("outdoor navmesh", Nav::OutdoorStatus());
+				SKSE::log::info("---- end of status ----");
+			});
+			return Loc::T("$AG_Debug_StatusWritten", "Written to AdventurersGuild.log (Documents/My Games/your Skyrim/SKSE).");
+		}
+		void SetVisitingAdventurers(Tag*, bool a_on)
+		{
+			Visitors::SetEnabled(a_on);
+			SwitchesChanged();
+		}
+		// MCM > NPC Adventurers > Random Adventurers (percent, 0-200) and Random Adventuring Parties (percent of the groups, 0-100)
+		void SetRandomAdventurers(Tag*, std::int32_t a_percent)
+		{
+			Visitors::SetPercent(a_percent);
+			SwitchesChanged();
+		}
+		void SetRandomParties(Tag*, std::int32_t a_percent)
+		{
+			Visitors::SetPartyPercent(a_percent);
+			SwitchesChanged();
+		}
+		// MCM > NPC Adventurers > Interactions (2.0): each on by default, and off everywhere (on the road and in the hall, started
+		// by the adventurer, the player or the AI): 0 rescues, 1 tag-alongs, 2 challenges, 3 recruitment, 4 trade
+		void SetAdvEncounter(Tag*, std::int32_t a_which, bool a_on)
+		{
+			switch (a_which) {
+			case 0: Rescue::SetOn(a_on); break;
+			case 1: TagAlong::SetOn(a_on); break;
+			case 2: Challenge::SetOn(a_on); break;
+			case 3: Recruit::SetOn(a_on); break;
+			case 4: Visitors::SetTradeOn(a_on); break;
+			default: break;
+			}
+			SwitchesChanged();
+		}
 		bool GetPromotionTrialsLoaded(Tag*) { return GuildHall::TrialQuest(1) != nullptr; }
 		// the promotion trial's last stage (AGHallTrialQuestScript.Promoted): the Guild Master passed the player, no fee
 		void TrialPromote(Tag*) { Guild::TrialPromote(); }
@@ -225,6 +325,7 @@ namespace AG
 		bool         IsHero(Tag*) { return Guild::IsHero(); }
 		void         MakeHero(Tag*) { Guild::MakeHero(); }
 		std::int32_t HoldStampMask(Tag*) { return GuildCard::HoldStampMask(); }
+		std::int32_t HoldNoStamperMask(Tag*) { return GuildCard::NoStamperMask(); }
 		// MCM > Audio > Notification sounds: 0 the Guild Drums, 1 the game's own, 2 none
 		std::int32_t GetNoticeSoundSet(Tag*) { return static_cast<std::int32_t>(PrismaToast::Sounds()); }
 		void         SetNoticeSoundSet(Tag*, std::int32_t a_set) { PrismaToast::SetSounds(static_cast<PrismaToast::SoundSet>(std::clamp(a_set, 0, 2))); }
@@ -243,39 +344,65 @@ namespace AG
 		std::string GetPlayerLedger(Tag*) { return Guild::LedgerJson(); }  // SkyrimNet: ag_player()
 		std::string GetPartyInfo(Tag*, RE::Actor* a_actor) { return Party::SkyrimNetJson(a_actor); }  // SkyrimNet: ag_party()
 		std::string GetPartyName(Tag*) { return Party::Name(); }
-		// SkyrimNet actions (AG_SkyrimNetActions)
-		std::string ActionOpenCounter(Tag*, RE::Actor* a_liaison)
+		// a script's line in the Guild's own log, in place of Debug.Trace (the Papyrus log is off on most installs)
+		void Log(Tag*, std::string a_line, bool a_detailed)
 		{
-			if (!Adventurers::IsLiaison(a_liaison) || !Guild::Registered()) return "refused";
-			Counter::OpenAfterDialogue(Adventurers::LiaisonCity(a_liaison));
-			return "opened";
+			if (a_detailed) SKSE::log::debug("{}", a_line);
+			else SKSE::log::info("{}", a_line);
 		}
-		std::string ActionRegister(Tag*, RE::Actor* a_liaison) { return Guild::ActionRegister(a_liaison); }
-		std::string ActionPromote(Tag*, RE::Actor* a_liaison) { return Guild::ActionPromote(a_liaison); }
-		std::string ActionReports(Tag*, RE::Actor* a_liaison) { return Guild::ActionReports(a_liaison); }
-		std::string ActionReplaceCard(Tag*, RE::Actor* a_liaison) { return Guild::ActionReplaceCard(a_liaison); }
-		std::string ActionJoinGuild(Tag*, RE::Actor* a_actor) { return Adventurers::Join(a_actor); }
+		// the Guild's seven actions (SkyrimNet's and CHIM's): what each did
+		std::string StaffAction(std::string_view a_what, RE::Actor* a_actor)
+		{
+			if (!a_actor) return "no one by that name is here";
+			if (a_what == "OpenCounter") {
+				if (!Adventurers::IsLiaison(a_actor)) return "refused: not one of the Guild's reps";
+				if (!Guild::Registered()) return "refused: the player not registered";
+				Counter::OpenAfterDialogue(Adventurers::LiaisonCity(a_actor));
+				return "opened";
+			}
+			if (a_what == "Register") return Guild::ActionRegister(a_actor);
+			if (a_what == "Promote") return Guild::ActionPromote(a_actor);
+			if (a_what == "Reports") return Guild::ActionReports(a_actor);
+			if (a_what == "ReplaceCard") return Guild::ActionReplaceCard(a_actor);
+			if (a_what == "ShowCard") return MemberCards::ShowCardOf(a_actor);
+			return Adventurers::Join(a_actor);
+		}
+		// SkyrimNet actions (AG_SkyrimNetActions; the counter's dialogue opens it the same way, AG_TIF_GuildBusiness): said in the log here
+		std::string SkyrimNetAction(std::string_view a_what, RE::Actor* a_actor)
+		{
+			auto result = StaffAction(a_what, a_actor);
+			SKSE::log::info("Staff action {} by {} ({:08X}): {}", a_what, a_actor ? a_actor->GetDisplayFullName() : "(no one)", a_actor ? a_actor->GetFormID() : 0,
+				result.empty() ? "done" : result);
+			return result;
+		}
+		std::string ActionOpenCounter(Tag*, RE::Actor* a_liaison) { return SkyrimNetAction("OpenCounter", a_liaison); }
+		std::string ActionRegister(Tag*, RE::Actor* a_liaison) { return SkyrimNetAction("Register", a_liaison); }
+		std::string ActionPromote(Tag*, RE::Actor* a_liaison) { return SkyrimNetAction("Promote", a_liaison); }
+		std::string ActionReports(Tag*, RE::Actor* a_liaison) { return SkyrimNetAction("Reports", a_liaison); }
+		std::string ActionReplaceCard(Tag*, RE::Actor* a_liaison) { return SkyrimNetAction("ReplaceCard", a_liaison); }
+		std::string ActionJoinGuild(Tag*, RE::Actor* a_actor) { return SkyrimNetAction("Join", a_actor); }
 		std::string JoinGuildByQuest(Tag*, RE::Actor* a_actor) { return Adventurers::JoinByQuest(a_actor); }
-		std::string ActionShowCard(Tag*, RE::Actor* a_actor) { return MemberCards::ShowCardOf(a_actor); }
+		std::string ActionShowCard(Tag*, RE::Actor* a_actor) { return SkyrimNetAction("ShowCard", a_actor); }
 		std::string GetJoinStatus(Tag*, RE::Actor* a_actor) { return Adventurers::JoinStatus(a_actor); }
 		// CHIM actions (AGChim, 1.6.0): the same seven, by their code in CHIM/adventurersguild_actions.csv; "" for a code that
-		// is not ours, so CHIM can pass it on
-		std::string ChimAction(Tag* a_tag, RE::Actor* a_actor, std::string a_command)
+		// is not ours, so CHIM can pass it on. The random adventurers' (2.0, AdvActions.cpp) by theirs: the four ways to join
+		// (yes or no, free or for a fee) are one action, as are the two job offers
+		std::string ChimAction(Tag*, RE::Actor* a_actor, std::string a_command)
 		{
 			if (const auto at = a_command.find('@'); at != std::string::npos) a_command.resize(at);
 			constexpr std::string_view prefix = "ExtCmdAGChim_";
 			if (!a_command.starts_with(prefix)) return {};
 			const auto what = a_command.substr(prefix.size());
+			static const std::unordered_map<std::string, std::string> adv{ { "AdvJoin", "Join" }, { "AdvJoinFee", "Join" }, { "AdvJoinReluctant", "Join" },
+				{ "AdvJoinFeeReluctant", "Join" }, { "AdvTrade", "Trade" }, { "AdvJob", "Offer" }, { "AdvJobReluctant", "Offer" }, { "AdvRejoin", "Rejoin" },
+				{ "AdvLead", "Lead" }, { "AdvAbandon", "Abandon" } };
+			if (const auto it = adv.find(what); it != adv.end()) {
+				const auto result = AdvActions::Act(a_actor, it->second);
+				SKSE::log::info("CHIM action {}: {}", what, result);
+				return result;
+			}
 			if (what != "OpenCounter" && what != "Register" && what != "Promote" && what != "Reports" && what != "ReplaceCard" && what != "ShowCard" && what != "Join") return {};
-			std::string result;
-			if (!a_actor) result = "no one by that name is here";
-			else if (what == "OpenCounter") result = ActionOpenCounter(a_tag, a_actor);
-			else if (what == "Register") result = ActionRegister(a_tag, a_actor);
-			else if (what == "Promote") result = ActionPromote(a_tag, a_actor);
-			else if (what == "Reports") result = ActionReports(a_tag, a_actor);
-			else if (what == "ReplaceCard") result = ActionReplaceCard(a_tag, a_actor);
-			else if (what == "ShowCard") result = ActionShowCard(a_tag, a_actor);
-			else result = ActionJoinGuild(a_tag, a_actor);
+			auto result = StaffAction(what, a_actor);
 			if (result.empty()) result = "done";
 			SKSE::log::info("CHIM action {} by {}: {}", what, a_actor ? a_actor->GetDisplayFullName() : "(no one)", result);
 			return result;
@@ -456,6 +583,72 @@ namespace AG
 		void         DebugVisitorsOut(Tag*) { Visitors::SendAllOut(); }
 		std::int32_t DebugRoad(Tag*, std::int32_t a_count) { return Roads::Meet(a_count); }
 		RE::BSFixedString DebugRoads(Tag*) { return Roads::Describe(); }
+		std::string       DebugTavernChatter(Tag*) { return TavernChatter::Describe(); }
+		std::string       DebugTavernToast(Tag*) { return TavernChatter::DebugToast(); }
+		std::string       DebugTavernChatterRestart(Tag*) { return TavernChatter::DebugRestart(); }
+		RE::BSFixedString DebugNamed(Tag*) { return NamedParties::Describe(); }
+		RE::BSFixedString DebugNamedMeet(Tag*, std::int32_t a_party, std::int32_t a_where) { return NamedParties::DebugMeet(a_party, a_where); }
+		// the adventurers expansion: temperaments (0 Friendly, 1 Coin-minded, 2 Arrogant, 3 Brute; -1 rolled / none)
+		void              DebugAdvForceTemper(Tag*, std::int32_t a_temper) { Visitors::DebugForceTemper(a_temper); }
+		void              DebugAdvSetTemper(Tag*, RE::Actor* a_actor, std::int32_t a_temper) { Visitors::DebugSetTemper(a_actor, a_temper); }
+		std::string       DebugAdvDescribe(Tag*) { return Visitors::DebugDescribe(); }
+		// the staff's lines to visitors (StaffLines.cpp): each set as it stands, and one line started now if any pair is free
+		std::string       DebugStaffLineNow(Tag*) { return StaffLines::DebugNow(); }
+		// taking away (Visitors.cpp): what a reference waits on before it may be disabled (only asked, never disabled), and the list
+		std::string DebugTakeAwayWaitsOn(Tag*, RE::TESObjectREFR* a_ref)
+		{
+			const auto on = Visitors::WaitsOn(a_ref);
+			return on.empty() ? std::string("free to go") : on;
+		}
+		std::string DebugTakeAwayList(Tag*) { return Visitors::DebugDoomed(); }
+		// the hall's quests (Caralion's, the trials', the followers' contracts) take their actors out of the world through the
+		// same gate: FreeToGo, nothing holds the actor now (the script holds it, so its cell unloaded is no reason to wait);
+		// TakeAway, one a script made in play (PlaceAtMe) goes through the list: disabled once nothing holds it, deleted at
+		// the next load, never deleted in play
+		bool FreeToGo(Tag*, RE::Actor* a_actor) { return a_actor && Visitors::WaitsOnHeld(a_actor).empty(); }
+		void TakeAway(Tag*, RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) return;
+			if (!a_ref->IsDynamicForm()) {
+				SKSE::log::warn("TakeAway: {:08X} was not made in play: not taken away", a_ref->GetFormID());
+				return;
+			}
+			Visitors::Discard(a_ref);
+		}
+		// the challenge: the replies' fragment (AGAdvChallengeTIF), and DevBench's way through each case
+		void              AdvChallengeChoice(Tag*, std::int32_t a_choice) { Challenge::Choose(a_choice); }
+		std::string       DebugAdvChallenge(Tag*, std::int32_t a_kind, std::int32_t a_temper) { return Challenge::DebugStart(a_kind, a_temper); }
+		std::string       DebugAdvChallengeMake(Tag*, std::int32_t a_kind, std::int32_t a_temper, std::int32_t a_rank) { return Challenge::DebugMake(a_kind, a_temper, a_rank); }
+		std::string       DebugAdvChallengeOutcome(Tag*, bool a_playerWins) { return Challenge::DebugOutcome(a_playerWins); }
+		std::string       DebugAdvChallengeEnd(Tag*) { return Challenge::DebugEnd(); }
+		std::string       DebugAdvChallengeDescribe(Tag*) { return Challenge::Describe(); }
+		// tag along: the talk's fragment (AGAdvTagTIF), and DevBench's way through each step
+		void              AdvTagChoice(Tag*, std::int32_t a_choice) { TagAlong::Choose(a_choice); }
+		std::string       DebugAdvTag(Tag*, std::int32_t a_count, std::int32_t a_temper) { return TagAlong::DebugStart(a_count, a_temper); }
+		std::string       DebugAdvTagJump(Tag*, std::int32_t a_state) { return TagAlong::DebugJump(a_state); }
+		std::string       DebugAdvTagEnd(Tag*) { return TagAlong::DebugEnd(); }
+		std::string       DebugAdvTagDescribe(Tag*) { return TagAlong::Describe(); }
+		// recruiting: the answers' fragment (AGAdvRecruitTIF), and DevBench's ways in
+		void              AdvRecruitChoice(Tag*, RE::Actor* a_speaker, std::int32_t a_choice) { Recruit::Choose(a_speaker, a_choice); }
+		std::string       DebugAdvRecruitMake(Tag*, std::int32_t a_temper, std::int32_t a_rank) { return Recruit::DebugMake(a_temper, a_rank); }
+		std::string       DebugAdvRecruitForce(Tag*, std::int32_t a_outcome) { return Recruit::DebugForceRoll(a_outcome); }
+		std::string       DebugAdvRecruitNearest(Tag*, bool a_paid) { return Recruit::DebugRecruitNearest(a_paid); }
+		std::string       DebugAdvRecruitDismiss(Tag*) { return Recruit::DebugDismiss(); }
+		std::string       DebugAdvRecruitAge(Tag*, float a_days) { return Recruit::DebugAge(a_days); }
+		std::string       DebugAdvRecruitDescribe(Tag*) { return Recruit::Describe(); }
+		// the random adventurers' SkyrimNet actions (AG_SkyrimNetActions: "Join", "Trade", "Offer", "Rejoin", "Lead", "Abandon")
+		std::string       ActionAdv(Tag*, RE::Actor* a_actor, std::string a_what) { return AdvActions::Act(a_actor, a_what); }
+		std::string       DebugAdvActions(Tag*) { return AdvActions::Describe(); }
+		// a party in trouble and fallen adventurers (Rescue.cpp, Fallen.cpp)
+		void              AdvRescueThanks(Tag*, RE::Actor* a_speaker) { Rescue::Thanked(a_speaker); }
+		void              AdvRescueJoin(Tag*, RE::Actor* a_speaker) { Rescue::Join(a_speaker); }
+		std::string       DebugAdvRescue(Tag*, std::int32_t a_kind, std::int32_t a_rank, std::int32_t a_size) { return Rescue::DebugStart(a_kind, a_rank, a_size); }
+		std::string       DebugAdvRescueWin(Tag*) { return Rescue::DebugWin(); }
+		std::string       DebugAdvRescueEnd(Tag*) { return Rescue::DebugEnd(); }
+		std::string       DebugAdvRescueDescribe(Tag*) { return Rescue::Describe(); }
+		std::string       DebugAdvFallenRoad(Tag*) { return Fallen::DebugRoad(); }
+		std::string       DebugAdvFallenDungeon(Tag*) { return Fallen::DebugDungeon(); }
+		std::string       DebugAdvFallenDescribe(Tag*) { return Fallen::Describe(); }
 		void         DebugAddMerit(Tag*, std::int32_t a_n) { Guild::AddReward(a_n, a_n, "debug"); }  // both currencies
 		void         DebugAddRep(Tag*, std::int32_t a_n) { Guild::AddReputation(static_cast<float>(a_n), "debug"); }
 		std::string  DebugThreat(Tag*) { return Kills::DebugThreat(); }
@@ -561,11 +754,15 @@ namespace AG
 		REG(SetHallOnly);
 		REG(SetPromotionTrials);
 		REG(SetVisitingAdventurers);
+		REG(SetRandomAdventurers);
+		REG(SetRandomParties);
+		REG(SetAdvEncounter);
 		REG(GetPromotionTrialsLoaded);
 		REG(TrialPromote);
 		REG(IsHero);
 		REG(MakeHero);
 		REG(HoldStampMask);
+		REG(HoldNoStamperMask);
 		REG(GetGuildHallLoaded);
 		REG(SetFollowersByHand);
 		REG(GetNoticeSoundSet);
@@ -593,6 +790,8 @@ namespace AG
 		REG(ChimAction);
 		REG(GetPartyInfo);
 		REG(GetPartyName);
+		REG(Log);
+		REG(LogStatus);
 		REG(GetJoinStatus);
 		REG(DebugDump);
 		REG(DebugMapMarker);
@@ -623,6 +822,48 @@ namespace AG
 		REG(DebugVisitorsOut);
 		REG(DebugRoad);
 		REG(DebugRoads);
+		REG(DebugTavernChatter);
+		REG(DebugTavernToast);
+		REG(DebugTavernChatterRestart);
+		REG(DebugNamed);
+		REG(DebugNamedMeet);
+		REG(DebugAdvForceTemper);
+		REG(DebugAdvSetTemper);
+		REG(DebugAdvDescribe);
+		REG(DebugStaffLineNow);
+		REG(DebugTakeAwayWaitsOn);
+		REG(DebugTakeAwayList);
+		REG(FreeToGo);
+		REG(TakeAway);
+		REG(AdvChallengeChoice);
+		REG(DebugAdvChallenge);
+		REG(DebugAdvChallengeMake);
+		REG(DebugAdvChallengeOutcome);
+		REG(DebugAdvChallengeEnd);
+		REG(DebugAdvChallengeDescribe);
+		REG(AdvTagChoice);
+		REG(DebugAdvTag);
+		REG(DebugAdvTagJump);
+		REG(DebugAdvTagEnd);
+		REG(DebugAdvTagDescribe);
+		REG(AdvRecruitChoice);
+		REG(DebugAdvRecruitMake);
+		REG(DebugAdvRecruitForce);
+		REG(DebugAdvRecruitNearest);
+		REG(DebugAdvRecruitDismiss);
+		REG(DebugAdvRecruitAge);
+		REG(DebugAdvRecruitDescribe);
+		REG(ActionAdv);
+		REG(DebugAdvActions);
+		REG(AdvRescueThanks);
+		REG(AdvRescueJoin);
+		REG(DebugAdvRescue);
+		REG(DebugAdvRescueWin);
+		REG(DebugAdvRescueEnd);
+		REG(DebugAdvRescueDescribe);
+		REG(DebugAdvFallenRoad);
+		REG(DebugAdvFallenDungeon);
+		REG(DebugAdvFallenDescribe);
 		REG(DebugAddMerit);
 		REG(DebugAddRep);
 		REG(DebugThreat);

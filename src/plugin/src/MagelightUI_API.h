@@ -105,7 +105,10 @@ struct ID3D11ShaderResourceView;
 
 namespace MAGELIGHT_API {
 
-    using ViewId = std::uint64_t;  // 0 = invalid
+    // The handle of a view (CreateView, CreateViewEx, FindView, ...); 0 = invalid. ViewHandle (1.10.1) is the same type under a
+    // name that cannot be mistaken for a view's name; use either.
+    using ViewId = std::uint64_t;
+    using ViewHandle = ViewId;
     using ImageId = std::uint32_t; // 0 = invalid
     using JsListenerFn = void (*)(const char* argument);
     using DomReadyFn = void (*)(ViewId view);
@@ -205,7 +208,10 @@ namespace MAGELIGHT_API {
     // (the consumer then no-ops — never fail hard). hostVersionNumber at the
     // end of the struct is the running host's packed version.
 
-    using ModId = std::uint32_t;   // 0 = invalid
+    // The handle RegisterMod returns, which every per-mod call takes; 0 = invalid. Not the mod's name: that is
+    // ModDesc::modId, a string. ModHandle (1.10.1) is the same type under a name that cannot be mistaken for it.
+    using ModId = std::uint32_t;
+    using ModHandle = ModId;
 
     enum class Result : std::int32_t {
         Ok = 0,
@@ -236,7 +242,8 @@ namespace MAGELIGHT_API {
     enum class Anchor : std::uint8_t { TopLeft = 0, TopRight = 1, BottomLeft = 2, BottomRight = 3 };
     // 0.28.2: what a mod's pages may reach over the network (SetNetworkPolicy).
     // File reads come from the Data\Magelight tree, the registered page folders
-    // and the host runtime dir (no per-mod isolation). FileOnly (the default
+    // (each absolute page's own folder, and every AddPageRoot folder) and the
+    // host runtime dir (no per-mod isolation). FileOnly (the default
     // since 0.30.0): nothing over the network. LoopbackOnly: also http(s) and
     // ws(s) to this machine (localhost, 127.0.0.1 - since 0.31.5 the policy is
     // a Content-Security-Policy written into each page, which cannot name
@@ -257,7 +264,9 @@ namespace MAGELIGHT_API {
         ViewReloaded = 2,     // the page was replaced: a ReloadView/Navigate landed, a RebuildViewAtScale, or (1.8.0)
                               // the next load of a view the low-memory guard released (DOM ready again; re-send state)
         ViewDestroyed = 3,    // DestroyView completed on the render thread
-        UIModeEntered = 4,    // view = the UI-mode view; detail "switched" when you retargeted an active mode
+        UIModeEntered = 4,    // view = the UI-mode view. Also sent, with no detail, when the mode moved to it from
+                              // another of your views or a reclaim kept it. Not sent when nothing moved: see
+                              // RequestUIMode
         UIModeExited = 5,     // every exit path (programmatic, Escape, key, load boundary, render-death)
         FocusDenied = 6,      // another mod asked for UI mode while you own it; detail = its modId
         DisplayResized = 7,   // x = width, y = height (backbuffer pixels)
@@ -272,6 +281,12 @@ namespace MAGELIGHT_API {
         HostShutdown = 10,    // reserved
         UIModeRefused = 11,   // your RequestUIMode was not entered (a lost race, or the host refused it on the game
                               // thread); detail = why ("low memory" since 1.8.0, see docs/CPP.md)
+        KeyFocusGained = 12,  // (1.9.0, SetViewFocusSharing) your view has the keyboard now, UI mode going on: a
+                              // click on it, or it holds UI mode and the keyboard came back from a view it was shared
+                              // with. x = the view that had it; detail = that view's modId ("" for none)
+        KeyFocusLost = 13,    // (1.9.0) your view no longer has the keyboard (a click elsewhere took it, or it had it
+                              // by a share that ended). x = the view that has it now, 0 when UI mode ended; detail =
+                              // that view's modId ("" for none)
     };
 
     struct EventData {
@@ -290,6 +305,9 @@ namespace MAGELIGHT_API {
     using JsResultFn = void (*)(ViewId view, const char* result, const char* exception, void* user);
     // PostGameTask (0.30.1): runs once, on the game thread, with the user pointer it was posted with.
     using GameTaskFn = void (*)(void* user);
+    // SetAccessibilityListener (1.10.0): one message of the page core's accessibility reader, a JSON object (see the
+    // call); valid for the call only. Its text is the page's: parse it as untrusted input.
+    using AccessibilityFn = void (*)(ViewId view, const char* json, void* user);
 
     struct ModDesc {
         std::uint32_t size;              // = sizeof(ModDesc) — forward-compat
@@ -343,7 +361,7 @@ namespace MAGELIGHT_API {
                                                             // withdraw it and keep the mode (retargeted to this
                                                             // view and pause) instead of losing it to that exit.
                                                             // No UIModeExited for the withdrawn release, and a
-                                                            // UIModeEntered ("switched") confirms the reclaim,
+                                                            // UIModeEntered confirms the reclaim,
                                                             // the same view included. Re-show a view you hid with
                                                             // the release. Ignored before 1.1.0 (gate on
                                                             // "uiModeCancel").
@@ -353,6 +371,17 @@ namespace MAGELIGHT_API {
                                                             // PolledKeysConfig for a narrower rule). A switch to
                                                             // another of your views takes the new request's flag.
                                                             // Ignored before 1.8.0 (gate on "polledKeys").
+
+    // Flags for SetViewFocusSharing (1.9.0).
+    inline constexpr std::uint32_t kFocusShareGive = 1;   // while this view holds UI mode, a click on a view that
+                                                            // takes moves the keyboard there
+    inline constexpr std::uint32_t kFocusShareTake = 2;   // a click on this view takes the keyboard from a view
+                                                            // that holds UI mode and gives
+
+    // Modes for SetViewHitTest (1.9.2).
+    inline constexpr std::uint32_t kHitTestRect = 0;      // the view's whole rectangle takes the pointer (the default)
+    inline constexpr std::uint32_t kHitTestContent = 1;   // only where its page has an element; elsewhere the pointer
+                                                            // goes to the view below
 
     // ── VR (0.18.0) ────────────────────────────────────────────────────────
     // Per-view placement in the headset. mode: 0 HeadLocked (glued to the head
@@ -401,6 +430,22 @@ namespace MAGELIGHT_API {
         std::uint32_t modifier;          // kVRButton* held alongside; kVRButtonNone = bare
         std::uint32_t action;            // kHotkeyAction*
         std::uint8_t  hand;              // 0 either, 1 left, 2 right
+    };
+
+    // ── The mod list (1.11.0, SetViewLauncherEntry) ────────────────────────
+    // kLauncherFlagPause: the game pauses while a view the host opens from the list holds UI mode (ignored with an
+    // `open` callback, which opens the view itself).
+    inline constexpr std::uint32_t kLauncherFlagPause = 1;
+    // The player picked your row. Game thread, after the list has closed and let go of UI mode.
+    using LauncherOpenFn = void (*)(ViewId view, void* user);
+    struct LauncherEntryDesc {
+        std::uint32_t size;      // = sizeof(LauncherEntryDesc)
+        std::uint32_t flags;     // kLauncherFlag*
+        const char* title;       // UTF-8, shown on at most two lines, 48 characters kept; nullptr or "" = your mod's displayName
+        const char* iconPath;    // UTF-8 absolute path of a .png or .jpg, at most 256 KB, in your mod's folder under
+                                 // Data\Magelight or a folder you gave AddPageRoot; nullptr or "" = a drawn letter
+        LauncherOpenFn open;     // nullptr = the host opens the view as a BindHotkey toggle would
+        void* user;
     };
 
     // ── Per-view cursors (0.31.0) ──────────────────────────────────────────
@@ -597,7 +642,12 @@ namespace MAGELIGHT_API {
                                                             // UIModeRefused says it was not entered. Busy → the
                                                             // holder hears FocusDenied. Hud/click-through → Denied.
                                                             // While YOU hold UI mode, another of your views
-                                                            // switches in place (UIModeEntered, detail "switched")
+                                                            // switches in place (UIModeEntered or UIModeRefused).
+                                                            // The view that already holds it: Ok and NO event,
+                                                            // whatever the flags (kUIModeFlagPause and
+                                                            // kUIModeFlagPassPolledKeys are applied in place);
+                                                            // only a kUIModeFlagReclaim that withdrew a release
+                                                            // is answered, by UIModeEntered or UIModeRefused
         Result (*ReleaseUIMode)(ModId mod);                 // only the owner may release
         ModId  (*GetUIModeOwner)();                         // 0 = none
         Result (*RaiseView)(ViewId view);                   // to the top of its layer
@@ -634,7 +684,15 @@ namespace MAGELIGHT_API {
                                                             // turn 0 for the session when the renderer starts,
                                                             // never back; see the threading contract; 0 in VR),
                                                             // "mainMenu" (1.7.1: follows "pageThread"),
-                                                            // "polledKeys" (1.8.0). The
+                                                            // "polledKeys" (1.8.0), "focusShare" (1.9.0),
+                                                            // "hitTest" (1.9.2), "pageRoot" (1.9.2),
+                                                            // "loadingScreen" (1.10.0: follows "pageThread",
+                                                            // 0 with Magelight.json "loadingScreenPages" false), "a11y",
+                                                            // "uiModeView" (1.10.0), "launcher" (1.11.0:
+                                                            // the mod list, manifest "launcher" and
+                                                            // SetViewLauncherEntry; 0 when
+                                                            // Magelight.json turned the list off, or
+                                                            // left nothing that opens it). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
                                                             // (SDK: host.can) and the SDK mock carry this same
                                                             // set under the camelCase spellings shown (the page
@@ -649,7 +707,9 @@ namespace MAGELIGHT_API {
         Result (*BindHotkey)(ViewId view, std::uint32_t dxScancode, std::uint32_t action);  // kHotkeyAction*; Busy names
                                                             // the mod holding the key, Denied = the host's toggle key.
                                                             // Fires on key-down outside engine menus/console/text entry;
-                                                            // while a page has key focus only ITS OWN key fires (close)
+                                                            // while a page has key focus only ITS OWN key fires (close),
+                                                            // and not even that while it has shared the keyboard
+                                                            // (1.9.0); a ToggleVisible binding fires either way
         Result (*RegisterTextureImageEx)(ModId mod, const char* name, ID3D11ShaderResourceView* srv,
                                          std::uint32_t width, std::uint32_t height, ImageId* out);
 
@@ -669,7 +729,10 @@ namespace MAGELIGHT_API {
         Result (*SetViewHibernate)(ViewId view, std::uint32_t idleMs);   // hidden this long -> the View and its
                                                             // texture are released; ShowView(true) reloads the page,
                                                             // calls sent meanwhile land after DOM ready, and your
-                                                            // onDomReady/ViewDomReady fire again. 0 = never, but
+                                                            // onDomReady/ViewDomReady fire again. From 1.10.0 a view
+                                                            // never shown is released too, idleMs after its page's
+                                                            // DOM ready, unless it prepaints (docs/CPP.md).
+                                                            // 0 = never, but
                                                             // while the game is low on memory (1.8.0) every hidden
                                                             // view is released whatever idleMs is (docs/CPP.md)
 
@@ -750,6 +813,8 @@ namespace MAGELIGHT_API {
         // key (keydown/keyup) and does NOT leave UI mode — for a modal or an
         // editing control that closes itself. Clear it to hand Escape back.
         // A page can do the same without C++: magelight.send('__escapecapture','1'|'0').
+        // From 1.9.0 the keyboard's Escape asks the view that has the keyboard
+        // (SetViewFocusSharing); the gamepad's B asks the view holding UI mode.
         Result (*SetEscapeCapture)(ViewId view, bool capture);
         // Host the Web Inspector for a page (needs the runtime's inspector assets).
         Result (*ShowInspector)(ViewId view, bool show);
@@ -868,8 +933,9 @@ namespace MAGELIGHT_API {
         Result (*RebuildViewAtScale)(ViewId view, float scale);
         // ── appended in 0.31.9 — gate on hostVersionNumber >= 3109 and QueryCapability("keyboardtheme") ──
         // Magelight's own VR keyboard in your colours (see KeyboardTheme)
-        // whenever it is raised while this view holds UI mode; another view
-        // in UI mode shows its own theme or the host's look. Kept until
+        // whenever it is raised while this view has the keyboard (it holds UI
+        // mode, or from 1.9.0 the keyboard was shared with it); another view
+        // shows its own theme or the host's look. Kept until
         // changed or the view is destroyed (hibernation and RebuildViewAtScale
         // keep it); nullptr gives the host's look back. A page can set the same
         // slot with magelight.hostTheme(). The keyboard shows only on VR
@@ -956,6 +1022,118 @@ namespace MAGELIGHT_API {
         // is empty, a path or not a .dll, or a key outside 1-254
         // (GetLastErrorMessage says which). Nothing changes on a failure.
         Result (*SetViewPolledKeys)(ViewId view, const PolledKeysConfig* config);
+
+        // ── appended in 1.9.0 — gate on hostVersionNumber >= 10900 and QueryCapability("focusShare") ──
+        // The keyboard shared between views while one holds UI mode, both opting in. kFocusShareGive on the view
+        // that holds UI mode lets a left click (or a VR trigger) on a view that set kFocusShareTake, any mod's, move
+        // the keyboard there: keys, typed text, the IME, the keyboard's Escape and the page's focus go to that view,
+        // while UI mode itself (the cursor, the pause, the gamepad and its keys, which plugins may read keys, who owns
+        // it) stays the holder's. A click on the holder's view, or on another view that takes, moves the keyboard
+        // again. It goes back to the holder's view when the holder stops giving, or the view that has it stops
+        // taking, is hidden, destroyed or rebuilt (RebuildViewAtScale), and the share ends when UI mode starts, moves
+        // or ends. Escape still closes UI mode unless the page that has the keyboard captured it (SetEscapeCapture).
+        // While the keyboard is shared no UI-mode hotkey fires, the holder's close included (a VR binding still
+        // does); a ToggleVisible binding fires either way. Each move sends KeyFocusGained and KeyFocusLost to the
+        // views' mods. Kept across reloads, hibernation and RebuildViewAtScale, ended by DestroyView; manifest
+        // "shareFocus" and "acceptFocus" set it too. 0 turns both off (the default). Any thread. InvalidView for a
+        // view that is gone or an inspector; InvalidArgument for another bit.
+        Result (*SetViewFocusSharing)(ViewId view, std::uint32_t flags);
+
+        // ── appended in 1.9.2 — gate on hostVersionNumber >= 10902 and QueryCapability("hitTest") ──
+        // Where the pointer takes this view. kHitTestRect (the default): anywhere in its rectangle, so a fullscreen
+        // view covers every view below it. kHitTestContent: only where its page has an element, so its empty parts
+        // let the pointer through to the next view down (a drawer or a few panels on a fullscreen page). The host
+        // asks the page document.elementFromPoint at the point: nothing, <html> and <body> are empty, and an element
+        // with CSS pointer-events: none is not found, so the page marks what passes with pointer-events (none on a
+        // fullscreen wrapper, auto on its panels). An <iframe> is an element whatever it shows. Moves, presses, the
+        // wheel, hover, the cursor and a click's keyboard move (SetViewFocusSharing) all go to the view that takes
+        // the pointer; a press begun on this view still keeps its moves and release, as in a browser. Where no view
+        // takes the pointer it goes to the UI-mode view, as outside every view. A page that has not reached DOM
+        // ready takes the pointer as a rectangle. On VR the laser asks the page of the panel it hits and goes on to
+        // the panel behind. The page can set the same itself: magelight.send('__hittest', 'content') or 'rect';
+        // manifest "hitTest" sets it too. Kept across reloads, hibernation and RebuildViewAtScale. Any thread.
+        // InvalidView for a view that is gone or an inspector; InvalidArgument for another mode.
+        Result (*SetViewHitTest)(ViewId view, std::uint32_t mode);
+
+        // ── also 1.9.2 — gate on hostVersionNumber >= 10902 and QueryCapability("pageRoot") ──
+        // A folder this mod's pages may read from, for pages that share files above their own folder (a page in
+        // views\Hud\ that loads ../Scripts/Global.js). An absolute page outside Data\Magelight otherwise reads
+        // only its own folder and what lies under it. Call it before CreateViewEx: a view whose page lies under the
+        // folder takes it as its own (relative cursor images resolve against it, devMode watches all of it); a view
+        // made earlier can read it too, since every page reads every registered folder. Your pages keep your mod's
+        // network policy (SetNetworkPolicy), as before. The folder must exist and lie inside the game's
+        // Data folder, below it, outside Data\Magelight (served already) and outside Magelight's own folder and the
+        // folders that hold it; UTF-8. Adding a folder again does nothing; a folder stays readable for the session,
+        // UnregisterMod included. Any thread. InvalidArgument (GetLastErrorMessage says why) for a folder it
+        // refuses.
+        Result (*AddPageRoot)(ModId mod, const char* folder);
+
+        // ── appended in 1.10.0 — gate on hostVersionNumber >= 11000 and QueryCapability("loadingScreen") ──
+        // Lets this view draw while the game's loading screen is up, over the loading screen the game draws (its art and
+        // 3D model stay; hide the game's own text with your own means if you replace it). Off by default: before
+        // 1.10.0, and for every view that does not ask, loading screens show no page. With it on the view's page loads
+        // ahead of the world, as a main-menu page's does (and Ultralight starts at the main menu for it), and a shown
+        // view draws whenever the Loading Menu is open, the first load from the main menu included, as well as where it
+        // would draw anyway (in game). Show it when the Loading Menu opens, or before the load, and hide it when that
+        // menu closes (MenuOpenCloseEvent), or it stays up in game. While the game loads:
+        // - Its main thread is busy loading: game tasks (PostGameTask, SKSE tasks) and Papyrus wait for the load to end.
+        //   Read the game state you show (the player, the date, a quest) before the load starts and send it to the page
+        //   then (InvokeJS, InteropCall, EvalJS): the page thread delivers it and keeps the page painting through the
+        //   load, so scripts, requestAnimationFrame and CSS animations run.
+        // - The page takes no input: no UI mode, cursor, keys or gamepad. Make the view click-through.
+        // - A slow page shows its last finished frame: the loading screen never waits for a page.
+        // Flat with the page thread only: on VR, with Magelight.json "pageThread": false or "loadingScreenPages": false,
+        // or once the page thread is refused at render init, the call succeeds and nothing draws on loading screens
+        // (QueryCapability("loadingScreen") is 0 there). Not drawn in engine mode ("composite": "engine") or behind a
+        // swapchain that refused its device, where loading screens show no page.
+        // Kept until DestroyView or a call with false. Any thread. InvalidView for a view that is gone or an inspector.
+        Result (*SetViewLoadingScreen)(ViewId view, bool on);
+
+        // ── also 1.10.0 — gate on hostVersionNumber >= 11000 and QueryCapability("a11y") ──
+        // What a screen reader would say about every mod's pages, for an assistive plugin that speaks it (through
+        // NVDA or another screen reader). While at least one mod has a listener, the page core in every page reads
+        // its own page and sends one message per change: a JSON object {"v":1,"type":...} whose type is "focus" (the
+        // focused element: name, role, states, value, description, level, position, setSize, shortcut, active for
+        // its active descendant), "active" (a composite's active item changed: aria-activedescendant, aria-selected or
+        // aria-current), "state" (a state or value of the focused element changed), "edit" (a text field's value
+        // changed: name, value), "announce" (live-region text once the region settles, or the page's own
+        // magelight.a11y.announce: text, politeness "polite" or "assertive", role, name, source "page"), "dialog" (a
+        // dialog opened: name, role, description) or "page" (sent when UI mode enters a view, and when you register
+        // while a view holds it: title, focus, dialog). A password field's value is never sent, only secret: true
+        // and length. Fields may be absent; ignore keys you do not know, as later hosts add some. Only a shown
+        // page's messages are delivered, at most 20 a second per view after a burst of 40 (the rest are dropped).
+        // A page keeps an element and what it holds out with data-ml-a11y="off", the whole page on <html>.
+        // docs/CPP.md "Screen readers" has the details and docs/SDK.md the page side. fn runs on your
+        // ModDesc.callbackThread: GameThread as an SKSE task, RenderThread inline on Magelight's render thread
+        // inside the page's own script (the page thread with "pageThread"): no game state there, and never
+        // block. One listener per mod; nullptr removes it, as UnregisterMod does. Pages stop reading once the
+        // last listener goes. Any thread. InvalidMod for a mod that is not registered.
+        Result (*SetAccessibilityListener)(ModId mod, AccessibilityFn fn, void* user);
+
+        // ── also 1.10.0 — gate on hostVersionNumber >= 11000 and QueryCapability("uiModeView") ──
+        // The view that holds UI mode (the page the cursor and the pause belong to), any mod's; 0 when UI mode is
+        // off. GetUIModeOwner gives its mod. Any thread.
+        ViewId (*GetUIModeView)();
+
+        // ── appended in 1.11.0 — gate on hostVersionNumber >= 11100 ──
+        // Lists this view in the mod list: one page of the host's own that the player opens with the host's toggle
+        // key (PageUp unless Magelight.json changed it) while no page holds UI mode, so a mod's page can be reached
+        // without a key of its own. A manifest view's "launcher" key does the same. With desc->open null the host
+        // opens the picked view as a BindHotkey toggle would (RequestUIMode, paused with kLauncherFlagPause), and
+        // you see the usual UIModeEntered. With desc->open set the host only closes the list and calls open(view,
+        // user) on the game thread once UI mode is free: open your page your own way there (the form for a mod whose
+        // open does more than show a view). Open it then or not at all; if another page took UI mode meanwhile your
+        // RequestUIMode answers Busy as always. The call replaces the view's entry; desc == nullptr removes it.
+        // title and iconPath are copied. QueryCapability("launcher") is 0 when the player turned the list off, or
+        // turned the toggle key off and set no chord for the list: the entry is kept and nothing shows it, so keep
+        // your own key or power as well. On VR and on a gamepad the list opens only with a chord the player set in
+        // Magelight.json; over the main menu it shows only views that are main-menu pages (SetViewMainMenu). Kept
+        // across reloads, hibernation and RebuildViewAtScale, ended
+        // by DestroyView. Any thread. InvalidView for a view that is gone; Denied for a Hud or click-through view;
+        // InvalidArgument for a short size, another flag, or an iconPath that is not absolute or not a .png or .jpg
+        // (GetLastErrorMessage says which). An icon that is missing, too large or outside the folders pages read is
+        // not an error: the row shows a drawn letter.
+        Result (*SetViewLauncherEntry)(ViewId view, const LauncherEntryDesc* desc);
     };
 
     inline constexpr std::uint32_t PackVersion(std::uint32_t major, std::uint32_t minor, std::uint32_t patch)

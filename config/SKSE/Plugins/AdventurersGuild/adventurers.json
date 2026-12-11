@@ -109,14 +109,10 @@
 		{ "_who": "The Guild Hall's staff (2.0: they refuse to join a party; Nessa until her quest)", "npcs": ["AdventurersGuild - Guild Hall.esp|0x008032"], "note": "The Guild Hall's assistant to the Guild Master, who keeps its books and letters: she does not join adventuring parties or travel with adventurers. She welcomes each new member to the hall once and shows them around; the bunk just inside the attic door, by the window, and its chest belong to the player." }
 	],
 
-	"_wanderers": "Adventurers met on the road. They are Guild members with a rank from their level. npcPrefix: the game's own wandering adventurers, every NPC whose editor ID starts so (tools/EspGen lists them). npcMatch (1.5.0): regular expressions on editor IDs, for the adventurers the game leaves dead in its dungeons (dunRebelsCairnAdventurer and the like): fallen members, whose bodies carry their card. names: any other mod's generic (not unique) person whose name has one of these words is one too (Immersive Encounters, Extended Encounters, Wyrmstooth ...), unless it also has one of notNames or they are in one of the 'not' factions. note: the line every wandering adventurer gets in their SkyrimNet bio. Mercenaries, sellswords and hired thugs are deliberately not here: Skyrim has those too.",
+	"_wanderers": "Adventurers met on the road or in a dungeon. They are Guild members with a rank from their level. The road's are the Guild's own (2.0): the hall's visitors and road adventurers, known by their faction (AGHallVisitorFaction), not listed here. The game's own roadside adventurers (the WEAdventurer encounters) and other mods' generic adventurers are not members (2.0), and neither are mercenaries, sellswords or hired thugs. npcMatch (1.5.0): regular expressions on editor IDs (tools/EspGen lists the NPCs), for the adventurers the game places in its dungeons, nearly all dead (dunRebelsCairnAdventurer and the like; Harmugstahl's is alive): fallen members, whose bodies carry their card. npcPrefix: editor ID prefixes, the same way (none since 2.0). names / notNames / not (none since 2.0): a generic person whose shown or record name has one of names is one too, unless it has one of notNames or is in a 'not' faction. note: the line every wandering adventurer gets in their SkyrimNet bio.",
 	"wanderers": {
 		"note": "On the road between jobs, as a working adventurer of the Guild: takes Guild Missives from the hold boards, hands in reports and sells trophies at the inn counters, and carries a guild card. Talks shop readily with other adventurers (ranks, jobs, roads, what is paying) and measures them by rank: easy with an equal, respectful toward a higher rank, a little superior toward a lower one.",
-		"npcPrefix": ["WEAdventurer"],
-		"npcMatch": ["^(DLC\\d)?dun.*Adventurer\\d*$", "^DLC1ArkngthamzAdventurer$"],
-		"names": ["Adventurer"],
-		"notNames": ["Ghost", "Fallen", "Dead", "Spirit"],
-		"not": { "factions": ["BanditFaction"] }
+		"npcMatch": ["^(DLC\\d)?dun.*Adventurer\\d*$", "^DLC1ArkngthamzAdventurer$"]
 	},
 
 	"_questCompanions": "People a quest brings along as the player's teammate for that quest only (Erandur in Waking Nightmare, a Companion on a radiant job, Nessa on her own quest). While the quest runs and they fill the alias, being a teammate does not make them an adventurer, whatever MCM > Guild Hall says about registering followers, and a counter will not register them by hand. A SkyrimNet or CHIM NPC can still be talked into joining. quest: an editor ID (or \"Plugin.esp|0x123456\" for a plugin that cannot be a master here); aliases: the alias names, checked against the quest at build time. The vanilla list is every quest whose scripts make a story companion a teammate (SetPlayerTeammate), surveyed 2026-11-18, except Serana (the RNPC alias of Dawnguard's DLC1VQ04, 05, 07 and 08): she travels at the player's side through most of the Dawnguard questline and can be registered then. Real followers, pets, summons and charmed creatures are not here.",
@@ -160,11 +156,10 @@
 		{ "id": "robber", "percent": 5, "factions": ["BanditFaction", "ThalmorFaction"] }
 	],
 
-	"_chance": "Random world NPCs. The roll is a hash of the reference's FormID, so the same NPC always gets the same answer (no save data). kind: member = '(C)', retired = '(C, retired)', hidden = rank kept secret (only high Appraisal reveals it). First matching group wins.",
+	"_chance": "Random world NPCs. The roll is a hash of the reference's FormID, so the same NPC always gets the same answer (no save data). kind: member = '(C)', retired = '(C, retired)', hidden = rank kept secret (only high Appraisal reveals it). First matching group wins. Roadside mercenaries (bounty hunters, caravan guards, bodyguards) are not members since 2.0.",
 	"chance": [
 		{ "id": "assassin",  "kind": "hidden",  "percent": 30, "factions": ["DarkBrotherhoodFaction", "DLC2MoragTongFaction"] },
 		{ "id": "hunter",    "kind": "member",  "percent": 20, "factions": ["HunterFaction", "WEServicesHunterFaction", "DLC2HunterFaction"] },
-		{ "id": "mercenary", "kind": "member",  "percent": 60, "factions": ["WEBountyHunter", "CaravanGuard", "WERoad02BodyguardFaction"] },
 		{ "id": "guard",     "kind": "retired", "percent": 15, "factions": ["IsGuardFaction"] },
 		{ "id": "soldier",   "kind": "retired", "percent": 10, "factions": ["CWImperialFaction", "CWSonsFaction"] }
 	]

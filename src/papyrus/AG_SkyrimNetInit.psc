@@ -38,6 +38,7 @@ Function Initialize()
 	RegisterForModEvent("AG_PartyMemberLeft", "OnPartyMemberLeft")
 	RegisterForModEvent("AG_PartyMemberFell", "OnPartyMemberFell")
 	RegisterForModEvent("AG_PartyBondTier", "OnPartyBondTier")
+	RegisterForModEvent("AG_LeaderBoard_News", "OnLeaderBoardNews")
 EndFunction
 
 ; A plain Function, not an Event: RegisterForModEvent dispatches by (script, function) name, and
@@ -188,4 +189,25 @@ EndFunction
 
 Function OnIntelBought(String eventName, String strArg, Float numArg, Form sender)
 	Mention("intel", "bought the Adventurers Guild's intel on " + strArg + " (" + RankPhrase(RankWord(numArg)) + " place).")
+EndFunction
+
+; The party leader board's news (AdventurersGuild.dll, LeaderBoard::TellNews), sent once each: strArg the line, numArg which
+; (0 passed the Golden Hand, 1 among the first three, 2 first). World knowledge, not an event: an event reaches only the
+; people there when it happens, world knowledge any NPC it is meant for, and only when the talk turns to it (semantic
+; search, never always injected), so no prompt grows. Meant for the Guild's people (a rank or a retired one, a party tie,
+; a counter, the hall's own) and only while this save's board globals hold it: an earlier save reloaded does not know it.
+Function OnLeaderBoardNews(String eventName, String strArg, Float numArg, Form sender)
+	String guild = "((get_faction_rank(actorUUID, \"AG_SkyrimNetStandingFaction\") >= 0 and get_faction_rank(actorUUID, \"AG_SkyrimNetStandingFaction\") <= 15) or get_faction_rank(actorUUID, \"AG_SkyrimNetPartyFaction\") >= 0 or is_in_faction(actorUUID, \"AG_GuildLiaisonFaction\") or is_in_faction(actorUUID, \"AGHall2GuildFaction\"))"
+	String holds
+	Int k = numArg as Int
+	If k == 0
+		holds = "get_global_value(\"AG_LB_PassedRival\") == 1"
+	ElseIf k == 1
+		holds = "get_global_value(\"AG_LB_PlayerPlaceGlobal\") >= 1 and get_global_value(\"AG_LB_PlayerPlaceGlobal\") <= 3"
+	ElseIf k == 2
+		holds = "get_global_value(\"AG_LB_PlayerPlaceGlobal\") == 1"
+	Else
+		Return
+	EndIf
+	SkyrimNetApi.AddWorldKnowledge(strArg, holds + " and " + guild, False, 0.7, "Adventurers Guild: party leader board")
 EndFunction

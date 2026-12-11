@@ -8,6 +8,7 @@
 #include <xbyak/xbyak.h>
 
 #include <filesystem>
+#include <set>
 #include <span>
 #include <unordered_map>
 
@@ -199,7 +200,6 @@ namespace AG::Faces
 	void InstallTint()
 	{
 		const auto sites = Find();
-		LogBytes(sites, "at load");
 		const auto ver = REL::Module::get().version().string(".");
 		std::error_code ec;
 		const bool fdfFile = std::filesystem::exists("Data/SKSE/Plugins/FaceGenFixes.dll", ec);
@@ -216,6 +216,7 @@ namespace AG::Faces
 			                     "The Guild Hall's people will have dark faces",
 				site, Runtime(), ver, fdf);
 			SKSE::log::critical("tint fix {}", g_tint);
+			LogBytes(sites, "at load");
 			return;
 		}
 		if (fdfFile || fdfLoaded) SKSE::log::info("tint fix: {}, the game not patched yet: AG's own fix goes in", fdf);
@@ -254,20 +255,21 @@ namespace AG::Faces
 		if (patch.getSize() > room) {
 			g_tint = std::format("partly installed: the data-load guard is {} bytes, room for {}", patch.getSize(), room);
 			SKSE::log::critical("tint fix {}", g_tint);
+			LogBytes(sites, "after");
 		} else {
 			REL::safe_fill(sites.dataload, REL::NOP, room);
 			REL::safe_write(sites.dataload, patch.getCode(), patch.getSize());
 			g_tint = "installed";
 		}
-		LogBytes(sites, "after");
 		SKSE::log::info("tint fix {} on {} {}", g_tint, Runtime(), REL::Module::get().version().string("."));
 	}
 
 	void LogTint()
 	{
 		const auto sites = Find();
+		if (Patched(sites)) return;   // as it should be: nothing to say
+		SKSE::log::warn("tint sites after every plugin loaded: NOT patched");
 		LogBytes(sites, "after every plugin loaded");
-		SKSE::log::info("tint sites after every plugin loaded: {}", Patched(sites) ? "patched" : "NOT patched");
 	}
 
 
@@ -281,17 +283,18 @@ namespace AG::Faces
 		// Whether the tint fix worked, read from the records themselves: without it the game drops an NPC's tint layers as it
 		// reads them, and a face built at run time comes out dark.
 		int kept = 0;
-		std::string each;
+		std::string none;   // those with no layers, by name (the rest are as they should be)
 		for (auto* npc : ours) {
 			const auto n = npc->tintLayers ? npc->tintLayers->size() : 0;
 			kept += n > 0;
-			const auto& q = npc->bodyTintColor;
-			each += std::format("{}{} {} (skin {},{},{})", each.empty() ? "" : "; ", npc->GetName(), n, q.red, q.green, q.blue);
+			if (n == 0) {
+				const char* name = npc->GetName();
+				none += std::format("{}{} {:08X}", none.empty() ? "" : ", ", name && *name ? name : "(no name)", npc->GetFormID());
+			}
 		}
 		if (!ours.empty()) {
-			if (kept) SKSE::log::info("tint layers kept by {} of {} hall NPC(s) (tint fix: {})", kept, ours.size(), g_tint);
+			if (kept) SKSE::log::info("tint layers kept by {} of {} hall NPC(s) (tint fix: {}){}{}", kept, ours.size(), g_tint, none.empty() ? "" : "; none on: ", none);
 			else SKSE::log::critical("tint layers kept by NONE of {} hall NPC(s): their faces will be dark (tint fix: {})", ours.size(), g_tint);
-			SKSE::log::info("tint layers: {}", each);
 		}
 
 		if (!dh->LookupModByName(kHph)) {
@@ -308,6 +311,7 @@ namespace AG::Faces
 		}
 
 		int swapped = 0, missing = 0;
+		std::set<std::string> noTwin;   // each head part with no High Poly twin, once
 		for (auto* npc : ours) {
 			std::vector<RE::BGSHeadPart*> parts(npc->headParts, npc->headParts + std::max<std::int8_t>(npc->numHeadParts, 0));
 			std::string log;
@@ -318,6 +322,7 @@ namespace AG::Faces
 				const auto twin = twins.find(Name(cur));
 				if (twin == twins.end()) {
 					++missing;
+					noTwin.insert(Name(cur));
 					log += std::format(" {} {} (no twin)", TypeName(type), Name(cur));
 					continue;
 				}
@@ -331,10 +336,15 @@ namespace AG::Faces
 			npc->headParts = arr;
 			npc->numHeadParts = static_cast<std::int8_t>(parts.size());
 			++swapped;
-			SKSE::log::info("heads: {:08X} {}:{}", npc->GetFormID(), npc->GetName(), log);
+			SKSE::log::debug("heads: {:08X} {}:{}", npc->GetFormID(), npc->GetName(), log);
 		}
 		g_heads = std::format("High Poly Head loaded: {} NPC(s) given its heads, {} part(s) with no twin", swapped, missing);
-		SKSE::log::info("heads: {}", g_heads);
+		std::string parts;
+		std::size_t listed = 0;
+		for (const auto& n : noTwin)
+			if (++listed <= 20) parts += (parts.empty() ? "" : ", ") + n;
+		if (noTwin.size() > 20) parts += std::format(" and {} more (the detailed log names each NPC's)", noTwin.size() - 20);
+		SKSE::log::info("heads: {}{}{}", g_heads, parts.empty() ? "" : " (with no twin, kept as they were: ", parts.empty() ? std::string{} : parts + ")");
 	}
 
 

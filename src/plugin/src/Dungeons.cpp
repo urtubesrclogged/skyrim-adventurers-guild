@@ -8,11 +8,13 @@
 
 #include "Adventurers.h"
 #include "Counter.h"
+#include "Fallen.h"
 #include "Guild.h"
 #include "GuildCard.h"
 #include "GuildHall.h"
 #include "hall/hall.h"
 #include "Party.h"
+#include "TagAlong.h"
 #include "Loc.h"
 #include "PluginRefs.h"
 #include "PrismaToast.h"
@@ -684,13 +686,21 @@ namespace AG::Dungeons
 			}
 			const auto name = Name(a_dungeon);
 			if (member) {
-				const int gold = Guild::DungeonGold(rank), merit = Guild::DungeonMerit(rank), rep = Guild::DungeonRep(rank);
+				// a tag-along's job (TagAlong.cpp): the clear's gold and Merit are the party's; the report pays its Reputation only
+				const bool tagJob = TagAlong::JobAt(a_dungeon);
+				const int  gold = tagJob ? 0 : Guild::DungeonGold(rank), merit = tagJob ? 0 : Guild::DungeonMerit(rank), rep = Guild::DungeonRep(rank);
 				Guild::AddReport("dungeon", Loc::F("$AG_Report_Cleared", "Cleared {}", name), Loc::F("$AG_Report_DungeonDetail", "Threat Rank {} dungeon", Letter(rank)), gold, merit, rep, key);
-				// a member is always told to report it; the rank (and its badge) only with Appraisal
+				// a member is always told to report it; the rank (and its badge) only with Appraisal. A tag-along's job there
+				// (TagAlong.cpp): its share on the same toast, one toast not two (2026-12-02)
+				const auto share = TagAlong::ClearedLine(a_dungeon, rank);
+				const std::vector<std::string> lines = share.empty() ? std::vector<std::string>{} : std::vector<std::string>{ share };
 				if (Guild::AppraisalLevel() >= 1)
-					Toast(Loc::T("$AG_Toast_Cleared", "DUNGEON CLEARED"), Loc::F("$AG_Toast_ClearedReport", "{} · Rank {} · report to the Guild for your reward", name, Letter(rank)), rank, PrismaToast::Priority::kImportant, PrismaToast::Cue::kComplete);
+					PrismaToast::Show(Loc::T("$AG_Toast_Cleared", "DUNGEON CLEARED"), Loc::F("$AG_Toast_ClearedReport", "{} · Rank {} · report to the Guild for your reward", name, Letter(rank)),
+						std::format("tex/rank_{}.png", Letter(rank)), PrismaToast::Priority::kImportant, PrismaToast::Cue::kComplete, lines);
 				else
-					Toast(Loc::T("$AG_Toast_Cleared", "DUNGEON CLEARED"), Loc::F("$AG_Toast_ClearedReportPlain", "{} · report to the Guild for your reward", name), -1, PrismaToast::Priority::kImportant, PrismaToast::Cue::kComplete);
+					PrismaToast::Show(Loc::T("$AG_Toast_Cleared", "DUNGEON CLEARED"), Loc::F("$AG_Toast_ClearedReportPlain", "{} · report to the Guild for your reward", name), {},
+						PrismaToast::Priority::kImportant, PrismaToast::Cue::kComplete, lines);
+				if (!share.empty()) RE::SendHUDMessage::ShowHUDMessage(share.c_str());
 				Guild::Notify("AG_DungeonCleared", name, static_cast<float>(rank));
 				// an outdoor camp pays the party less Renown than a dungeon: the game's own
 				// location types mark them
@@ -725,7 +735,10 @@ namespace AG::Dungeons
 			auto* d = DungeonOf(pc ? pc->GetCurrentLocation() : nullptr);
 			if (d == g_current) return;
 			g_current = d;
-			if (d) OnEntered(d);
+			if (d) {
+				OnEntered(d);
+				Fallen::OnDungeonEntered(d);  // now and then a fresh adventurer's body inside
+			}
 		}
 
 		class Sink :
@@ -847,6 +860,18 @@ namespace AG::Dungeons
 	}
 
 	std::string CityOf(RE::BGSLocation* a_loc) { return CounterCityOf(a_loc); }
+
+	const std::vector<std::pair<std::string, RE::FormID>>& CounterHolds()
+	{
+		static const auto holds = [] {
+			std::vector<std::pair<std::string, RE::FormID>> out;
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			for (auto& h : kCounterHolds)
+				if (auto* loc = dh ? dh->LookupForm<RE::BGSLocation>(h.id, h.plugin) : nullptr) out.emplace_back(h.city, loc->GetFormID());
+			return out;
+		}();
+		return holds;
+	}
 
 	int RankOf(const RE::BGSLocation* a_loc)
 	{

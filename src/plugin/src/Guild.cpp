@@ -19,6 +19,7 @@
 #include "hall/hall.h"
 #include "MissiveWatch.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "QuestBoard.h"
 #include "Loc.h"
 #include "PrismaToast.h"
@@ -27,6 +28,11 @@
 #include "SkyrimNetData.h"
 #include "ChimData.h"
 #include "Wares.h"
+#include "Recruit.h"
+#include "Challenge.h"
+#include "Rescue.h"
+#include "NamedParties.h"
+#include "Visitors.h"
 
 #include <SimpleIni.h>
 #include <chrono>
@@ -171,7 +177,7 @@ namespace AG::Guild
 		// happened. The same file on another 1.6.1170 game found them all: the cause is in that install, unknown and not
 		// ours to find. So nothing here depends on that moment any more: the line's own ID is taken apart when the game
 		// reports it (RoleOfLine), and a line that is not at our IDs is recognised by its topic and kind.
-		enum class Role { kNone, kRegister, kPromote, kBusiness, kReplace, kStamp, kCardHandIn, kRankings };
+		enum class Role { kNone, kRegister, kPromote, kBusiness, kReplace, kStamp, kCardHandIn, kRankings, kStampHall };
 		RE::TESFaction*                         g_stampEarnedFaction = nullptr;  // on a liaison whose hold's stamp is earned
 		RE::TESFaction*                         g_stampDueFaction = nullptr;     // on a stamp keeper who owes the player a stamp
 		RE::BGSPerk*                            g_stampPerk = nullptr;           // buy prices x0.85 while g_gStampDiscount is 1
@@ -413,12 +419,21 @@ namespace AG::Guild
 			return list;
 		}
 
+		// Those, and the Guild's own (2.0): a crime against a member is reported to the Guild (the hall plugin's
+		// AGHall2GuildFaction: no jail, no guards), and costs Reputation and is paid at a counter as a hold's bounty is
+		std::vector<RE::TESFaction*> CrimeFactions()
+		{
+			auto out = PayableFactions();
+			if (g_hallFaction && g_hallFaction->TracksCrimes() && std::ranges::find(out, g_hallFaction) == out.end()) out.push_back(g_hallFaction);
+			return out;
+		}
+
 		// Every payable bounty the player has now: (faction, gold), and the total
 		std::vector<std::pair<RE::TESFaction*, int>> Bounties(int& a_total)
 		{
 			std::vector<std::pair<RE::TESFaction*, int>> out;
 			a_total = 0;
-			for (auto* f : PayableFactions())
+			for (auto* f : CrimeFactions())
 				if (const int g = f->GetCrimeGold(); g > 0) {
 					out.emplace_back(f, g);
 					a_total += g;
@@ -568,6 +583,7 @@ namespace AG::Guild
 				if (clerk == "PromotePay") return bye ? Role::kPromote : Role::kNone;
 				if (clerk == "Replace") return !bye && GoldCount() >= g_cfg.cardFee ? Role::kReplace : Role::kNone;
 				if (clerk == "CardHandIn") return Role::kCardHandIn;
+				if (clerk == "StampRest") return Role::kStampHall;  // its lines' own conditions say a stamp is due (AGHallStampRestGlobal)
 				return Role::kNone;
 			}
 			if (!name || std::strncmp(name, "AG_Topic", 8) != 0) return Role::kNone;
@@ -682,6 +698,14 @@ namespace AG::Guild
 					});
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				if (role == Role::kStampHall) {
+					// the hall clerk's "Of course.": the stamps of holds with no one left to stamp the card
+					SKSE::GetTaskInterface()->AddTask([] {
+						GuildCard::StampAtHall();
+						SyncStampMarks();
+					});
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				if (role == Role::kCardHandIn) {
 					// other adventurers' guild cards, handed in at this counter
 					if (!a_e->speakerRef) return RE::BSEventNotifyControl::kContinue;
@@ -775,10 +799,17 @@ namespace AG::Guild
 			j["dungeons"] = Dungeons::Save();
 			j["boards"] = MissiveWatch::Save();
 			j["notices"] = NoticeWatch::Save();
+			j["petitions"] = PetitionWatch::Save();
 			j["memberCards"] = MemberCards::Save();
 			j["recruitedDays"] = Adventurers::SaveRecruitedDays();
 			j["parties"] = Party::Save();
 			j["leaderBoard"] = LeaderBoard::Save();
+			j["recruits"] = Recruit::Save();
+			j["challenge"] = Challenge::Save();   // the challenge under way (null with none)
+			j["rescue"] = Rescue::Save();
+			j["namedParties"] = NamedParties::Save();
+			j["bands"] = Visitors::SaveBands();   // the random parties' names and leaders
+			j["doomed"] = Visitors::SaveDoomed();  // what is being taken away: its actors deleted at the next load
 			const auto s = j.dump();
 			a->WriteRecord(kRec, 2, s.data(), static_cast<std::uint32_t>(s.size()));
 			Hall::Save(a);  // the Guild Hall's outside: what it placed and hid (its own record, only with the hall installed)
@@ -827,9 +858,16 @@ namespace AG::Guild
 			Dungeons::Revert();
 			MissiveWatch::Revert();
 			NoticeWatch::Revert();
+			PetitionWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();
+			Recruit::Revert();
+			Challenge::Revert();
+			Rescue::Revert();
+			NamedParties::Revert();
+			Visitors::RevertBands();
+			Visitors::RevertDoomed();
 			SetSLevel(DefaultSLevel());  // a save this mod has never been in: as a new game
 			g_repScale = kRepScaleDefault;
 			g_workAbove = WorkAboveIni();
@@ -917,10 +955,17 @@ namespace AG::Guild
 					Dungeons::Load(j.value("dungeons", nlohmann::json::object()));
 					MissiveWatch::Load(j.value("boards", nlohmann::json::object()));
 					NoticeWatch::Load(j.value("notices", nlohmann::json::object()));  // absent before 2.0: each counts from this load
+					PetitionWatch::Load(j.value("petitions", nlohmann::json::object()));  // townsfolk requests (with SkyrimNet)
 					MemberCards::Load(j.value("memberCards", nlohmann::json::object()));
 					Adventurers::LoadRecruitedDays(j.value("recruitedDays", nlohmann::json::object()));  // after "recruited", which clears them
 					Party::Load(j.value("parties", nlohmann::json::array()));
 					LeaderBoard::Load(j.value("leaderBoard", nlohmann::json::object()));
+					Recruit::Load(j.value("recruits", nlohmann::json::object()));  // absent before 2.0's recruiting: none
+					Challenge::Load(j.value("challenge", nlohmann::json()));      // absent or null: no challenge under way
+					Rescue::Load(j.value("rescue", nlohmann::json::object()));
+					NamedParties::Load(j.value("namedParties", nlohmann::json::object()));  // absent before the named parties: none placed yet
+					Visitors::LoadBands(j.value("bands", nlohmann::json()));   // absent before 2026-12-02: none (each party's name forgotten, as before)
+					Visitors::LoadDoomed(j.value("doomed", nlohmann::json()));  // absent before 2026-12-05: none
 					g_saveData = SaveData::kClean;
 				} catch (const std::exception& e) {
 					SKSE::log::error("Guild: co-save parse error: {}; this session takes no posted job down", e.what());
@@ -942,9 +987,16 @@ namespace AG::Guild
 			Dungeons::Revert();
 			MissiveWatch::Revert();
 			NoticeWatch::Revert();
+			PetitionWatch::Revert();
 			MemberCards::Revert();
 			Party::Revert();
 			LeaderBoard::Revert();
+			Recruit::Revert();
+			Challenge::Revert();
+			Rescue::Revert();
+			NamedParties::Revert();
+			Visitors::RevertBands();
+			Visitors::RevertDoomed();
 			SetSLevel(DefaultSLevel());
 			g_repScale = kRepScaleDefault;
 			g_workAbove = WorkAboveIni();
@@ -1268,6 +1320,17 @@ namespace AG::Guild
 			auto* actor = h.get().get();
 			if (!actor || actor->IsPlayerRef() || actor->IsDead()) continue;
 			const bool wanderer = Adventurers::IsWanderer(actor), named = !wanderer && g_rankFaction && Adventurers::IsNamed(actor);
+			// a recruit (one of the hall's recruit records): in the rank faction at their Guild rank, as a named member, which
+			// SkyrimNet's AG_ShowGuildCard reads; no promotion notice (a recruit record is used again by later recruits)
+			if (!wanderer && !named && g_rankFaction && Recruit::IsRecruit(actor)) {
+				const auto info = Adventurers::Of(actor);
+				const auto rank = static_cast<std::int8_t>(info.kind == Adventurers::Kind::kMember ? std::clamp(info.rank, 0, 5) : -1);
+				if (actor->GetFactionRank(g_rankFaction, false) != rank) actor->AddToFaction(g_rankFaction, rank);
+				continue;
+			}
+			// no longer a wanderer (2.0: the game's own roadside adventurers and other mods' are not members): a rank a save
+			// gave them before is taken back
+			if (!wanderer && actor->GetFactionRank(g_wandererFaction, false) >= 0) actor->AddToFaction(g_wandererFaction, -1);
 			if (!wanderer && !named) continue;
 			const auto info = Adventurers::Of(actor);
 			if (info.kind != Adventurers::Kind::kMember) {
@@ -1318,7 +1381,7 @@ namespace AG::Guild
 			if (g_gStampWanted) g_gStampWanted->value = member && !here.empty() && on == 0.0f ? 1.0f : 0.0f;
 			if (g_gStampDiscount->value != on) {
 				g_gStampDiscount->value = on;
-				SKSE::log::info("Guild: hold stamp standing {} ({})", on > 0.0f ? "applies here" : "does not apply here", here.empty() ? "no hold" : here);
+				SKSE::log::debug("Guild: hold stamp standing {} ({})", on > 0.0f ? "applies here" : "does not apply here", here.empty() ? "no hold" : here);
 			}
 		}
 		// a_rank: the rank to hold in the faction when in it (a keeper's is 1 while her hold has never stamped a card)
@@ -1338,11 +1401,14 @@ namespace AG::Guild
 			set(actor, g_stampDueFaction, member && !hold.empty() && GuildCard::Has() && Dungeons::ClearedIn(hold) >= StampDungeons() &&
 				std::find(onCard.begin(), onCard.end(), hold) == onCard.end(), GuildCard::EverStamped(hold) ? 0 : 1);
 		}
+		// holds with no one left to stamp the card: the hall clerks' choice, and Guild Secrets, follow them
+		GuildCard::WatchNoStampers();
 	}
 
 	void ConductTick()
 	{
 		SkyrimNetData::Tick();
+		PetitionWatch::Tick();  // townsfolk requests: posted, followed and reported on this beat
 		ChimData::Tick();
 		SyncWanderers();
 		SyncSuccessors();
@@ -1351,15 +1417,21 @@ namespace AG::Guild
 		AugmentTick();
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		if (!pc || !pc->Is3DLoaded() || Dormant()) return;
-		std::vector<std::pair<std::string, int>> rises;  // hold name, gold
-		bool                                     any = false, was;
+		struct Rise
+		{
+			std::string hold;    // the crime faction's name
+			int         gold;
+			bool        guild;   // the Guild's own bounty: a crime against a member
+		};
+		std::vector<Rise> rises;
+		bool              any = false, was;
 		{
 			std::lock_guard l(g_lock);
 			if (!g_registered) return;
 			std::map<std::string, int> now;
 			// asked of the game itself, faction by faction (what a guard's dialogue and Papyrus read): the player's own
 			// bounty table read directly came back empty on SE 1.5.97
-			const auto& crimeFactions = PayableFactions();
+			const auto  crimeFactions = CrimeFactions();
 			std::string where;
 			for (auto* faction : crimeFactions) {
 				const int bounty = faction->GetCrimeGold();
@@ -1375,7 +1447,7 @@ namespace AG::Guild
 				const int  before = seen == g_bountySeen.end() ? 0 : seen->second;
 				if (g_bountyKnown && bounty > before) {
 					const char* n = faction->GetName();
-					rises.emplace_back(n && *n ? n : "", bounty - before);
+					rises.push_back({ n && *n ? n : "", bounty - before, faction == g_hallFaction });
 				}
 			}
 			g_bountySeen = std::move(now);
@@ -1383,7 +1455,7 @@ namespace AG::Guild
 			was = g_bountyActive.exchange(any);
 			g_bountyWhere = where;
 		}
-		for (auto& [hold, gold] : rises) {
+		for (auto& [hold, gold, guild] : rises) {
 			// exactly the share of the bounty, however it was run up: a small rise that is not yet worth a point is
 			// carried to the next one, so a hundred petty thefts cost what one theft of the same total does
 			int loss;
@@ -1393,7 +1465,10 @@ namespace AG::Guild
 				loss = static_cast<int>(std::floor(g_bountyCarry + 1e-6));
 				g_bountyCarry -= loss;
 			}
-			if (loss > 0) LoseReputation(loss, hold.empty() ? Loc::T("$AG_Why_Bounty", "a bounty on your head") : Loc::F("$AG_Why_BountyIn", "a bounty in {}", hold));
+			if (loss > 0)
+				LoseReputation(loss, guild          ? Loc::T("$AG_Why_BountyGuild", "a crime against the Guild")
+				                     : hold.empty() ? Loc::T("$AG_Why_Bounty", "a bounty on your head")
+				                                    : Loc::F("$AG_Why_BountyIn", "a bounty in {}", hold));
 		}
 		if (was != any) {
 			bool blocked;
@@ -1493,6 +1568,23 @@ namespace AG::Guild
 		Hud(Loc::T("$AG_Hud_NoticeDone", "Notice complete. Submit your report at any guild counter."));
 	}
 
+	// A townsperson's request (PetitionWatch), seen through: the person's own quest, ranked by the most dangerous place it
+	// took the player to. Worth what a missive of that rank is, and counted with them. The person pays their own reward.
+	void OnPetitionCompleted(int a_rank, std::string_view a_title)
+	{
+		const int merit = MissiveMerit(a_rank), rep = MissiveRep(a_rank);
+		{
+			std::lock_guard l(g_lock);
+			if (!g_registered) return;
+			if (a_rank >= 0 && a_rank < kRankCount) ++g_missives[a_rank];
+			LogLocked(Loc::F("$AG_Log_Petition", "Saw a Rank {} request through: {}.", Letter(a_rank), a_title));
+		}
+		Party::OnMissiveCompleted(a_rank);
+		AddReport("petition", std::string(a_title), Loc::F("$AG_Report_Petition", "Rank {} request from the townsfolk, seen through", Letter(a_rank)), 0, merit, rep);
+		SendModEvent("AG_MissiveCompleted", std::string(a_title), static_cast<float>(a_rank));
+		Hud(Loc::T("$AG_Hud_PetitionDone", "Request seen through. Submit your report at any guild counter."));
+	}
+
 	// A Jarl's bounty (the game's own radiant bounty quests), once the hold has paid its gold: worth what a missive of
 	// its rank is, and counted with them. The hold pays the gold; the Guild pays Merit and Reputation and no gold.
 	void OnBountyCompleted(int a_rank, std::string_view a_title)
@@ -1553,6 +1645,12 @@ namespace AG::Guild
 		for (auto& city : Dungeons::HandIn(dungeons)) {
 			SKSE::log::info("Guild: the {} stamp is earned ({} dungeon reports from the hold handed in)", city, StampDungeons());
 			if (city == a_city && GuildCard::CollectHoldStamp(city)) continue;
+			// no one left in the hold to stamp it: the Guild Hall's clerks do (nothing to say without the hall)
+			if (Adventurers::NoOneToStamp(city)) {
+				if (GuildHall::Loaded())
+					Hud(Loc::F("$AG_Hud_StampEarnedHall", "No one in {} can stamp your guild card now. Ask at the Guild Hall counter.", CityName(city)));
+				continue;
+			}
 			if (const auto keeper = Adventurers::StampKeeperName(city); !keeper.empty())
 				Hud(Loc::F("$AG_Hud_StampEarnedKeeper", "{} in {} keeps the hold's stamp for your guild card.", keeper, CityName(city)));
 			else
@@ -1561,6 +1659,7 @@ namespace AG::Guild
 		if (!dungeons.empty()) {
 			Counter::Refresh();
 			SyncStampMarks();
+			GuildCard::SyncSecretsObjectives();  // Guild Secrets' stamp objectives count the reports still needed
 		}
 		const auto plural = n == 1 ? "" : "s";
 		return gold > 0 ? std::format("Submitted {} report{}: {} gold, {} Merit and {} Reputation.", n, plural, gold, merit, rep)
@@ -2043,6 +2142,7 @@ namespace AG::Guild
 			if (perk && pc->HasPerk(perk)) pc->RemovePerk(perk);
 		const int companions = Party::StripForUninstall();
 		BountyWatch::StopHallBounties();  // the Guild Hall's own bounties: their holds would stay marked as taken without us
+		PetitionWatch::PrepareUninstall();  // the "speak with" pointers and their quest
 		MissiveWatch::PrepareUninstallHall();  // the Guild Hall's Missives board, and what is posted on it
 		int items = 0;
 		for (auto& [obj, data] : pc->GetInventory([](RE::TESBoundObject& o) { return Ours(&o); })) {

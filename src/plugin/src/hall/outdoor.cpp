@@ -46,6 +46,22 @@ namespace
 
 	std::string Hex(std::uint32_t a_v) { return std::format("{:08X}", a_v); }
 
+	// a redo (the game swapped its own navmesh in behind a copy): the fit's lines in the Detailed log only, the redo's own line
+	// and its "in by swap" said; the first fit after a load or a cell load says them in full
+	bool        g_redoing = false;
+	bool        g_fitQuiet = false;   // the log only: this fit is a redo (g_redoing, or the game swapped one in during the last fit)
+	std::string g_redoWhy;            // a redo's cause, said with its "in by swap"
+	void FitInfo(const std::string& a_line)
+	{
+		if (g_fitQuiet) SKSE::log::debug("{}", a_line);
+		else SKSE::log::info("{}", a_line);
+	}
+	void FitWarn(const std::string& a_line)   // (a redo finds what the first fit warned of: the Detailed log)
+	{
+		if (g_fitQuiet) SKSE::log::debug("{}", a_line);
+		else SKSE::log::warn("{}", a_line);
+	}
+
 	struct Ours
 	{
 		std::vector<RE::NiPoint3>          verts;
@@ -65,9 +81,8 @@ namespace
 
 	std::mutex g_oursLock;   // (Load runs on the main thread for the fit, and on a Papyrus thread for StairFoot)
 
-	void Load()
+	void LoadFile()   // g_oursLock held
 	{
-		std::scoped_lock l(g_oursLock);
 		if (g_ours.ok) return;
 		std::ifstream in(kFile);
 		if (!in) { g_ours.why = std::format("no {}", kFile); return; }
@@ -107,6 +122,13 @@ namespace
 		} catch (const std::exception& e) {
 			g_ours.why = std::format("unreadable: {}", e.what());
 		}
+	}
+	void Load()
+	{
+		std::scoped_lock l(g_oursLock);
+		LoadFile();
+		static bool said = false;   // (Load is asked again on every try: once a session)
+		if (!g_ours.ok && !std::exchange(said, true)) SKSE::log::warn("outdoor navmesh file: {}: the hall gets no outdoor navmesh", g_ours.why);
 	}
 
 	// is a world point inside the outline (the hall's footprint or ours: even-odd over the rings)?
@@ -598,6 +620,52 @@ namespace
 					if (auto* pd = info->connectedDoorsArray[i].get(); IsPathingDoorFor(pd, a_door)) return pd;
 		return nullptr;
 	}
+	// (2026-12-04) each inside door's entry, kept once found: a way out taken off its info's list (HideWaysOut) is still what the
+	// builder makes its outside door's entry from, after every fit
+	std::map<RE::FormID, DoorPtr> g_insideEntries;
+	RE::BSPathingDoor* InsideEntry(RE::FormID a_door)
+	{
+		if (const auto it = g_insideEntries.find(a_door); it != g_insideEntries.end()) return it->second.get();
+		auto* pd = EntryOf(a_door);
+		if (pd) g_insideEntries.emplace(a_door, DoorPtr(pd));
+		return pd;
+	}
+	// (2026-12-04: NPCs to leave by the front door; a tag-along's leader went out by the back door, upstairs, and
+	// came out into the wall beside it) the hall's other ways out taken off the door lists that hold them (the interior's NAVI),
+	// so the engine's path search out of the hall finds the front door alone. The way in through them is the outdoor infos'
+	// own entries (LinkDoors) and stays. Copy-on-write as LinkDoors does; for the session (the NAVI's infos are the game's from
+	// its data load, not a cell's). Returns what was taken off, empty when nothing was listed (already off)
+	std::string HideWaysOut(const std::vector<RE::FormID>& a_insides)
+	{
+		auto* map = RE::TES::GetSingleton()->GetRuntimeData2().navMeshInfoMap;
+		if (!map || a_insides.empty()) return {};
+		for (auto d : a_insides) InsideEntry(d);   // (kept before they go: LinkDoors builds from them)
+		std::string line;
+		RE::BSTArray<RE::BSNavmeshInfo*> all;
+		map->GetAllNavMeshInfo(all);
+		for (auto* info : all) {
+			if (!info || !info->connectedDoorCount) continue;
+			std::vector<std::uint16_t> keep;
+			std::string                gone;
+			for (std::uint16_t i = 0; i < info->connectedDoorCount; ++i) {
+				const auto hit = std::ranges::find_if(a_insides, [&](RE::FormID d) { return IsPathingDoorFor(info->connectedDoorsArray[i].get(), d); });
+				if (hit == a_insides.end()) keep.push_back(i);
+				else gone += std::format("{}{}", gone.empty() ? "" : ", ", Hex(*hit));
+			}
+			if (gone.empty()) continue;
+			const auto n = static_cast<std::uint16_t>(keep.size());
+			auto* raw = static_cast<std::uint64_t*>(RE::malloc(sizeof(std::uint64_t) + sizeof(DoorPtr) * std::max<std::size_t>(n, 1)));
+			if (!raw) { line += std::format("{} NOT taken off {}'s list: out of memory; ", gone, Hex(info->navMeshID)); continue; }
+			raw[0] = n;
+			auto* arr = reinterpret_cast<DoorPtr*>(raw + 1);
+			for (std::uint16_t k = 0; k < n; ++k) new (&arr[k]) DoorPtr(info->connectedDoorsArray[keep[k]]);
+			map->mapLock.LockForWrite();
+			info->connectedDoorsArray = arr; info->connectedDoorCount = n;
+			map->mapLock.UnlockForWrite();
+			line += std::format("{} taken off {}'s door list ({} way(s) out left); ", gone, Hex(info->navMeshID), n);
+		}
+		return line;
+	}
 	void UnlinkDoors()
 	{
 		if (g_app.doors.empty()) return;
@@ -628,7 +696,7 @@ namespace
 				if (host) break;
 			}
 			auto* info = host ? InfoOf(host) : nullptr;
-			auto* entry = info ? EntryOf(d.inside) : nullptr;
+			auto* entry = info ? InsideEntry(d.inside) : nullptr;
 			if (!host) why = "no triangle of ours under its landing";
 			else if (!info) why = std::format("no navmesh info for {}", Hex(host));
 			else if (InfoListsDoor(info, d.outside)) { line += std::format("{} already in {}; ", Hex(d.outside), Hex(host)); continue; }
@@ -654,7 +722,12 @@ namespace
 			++linked;
 			line += std::format("{} in {}'s door list (from {}); ", Hex(d.outside), Hex(host), Hex(d.inside));
 		}
-		SKSE::log::info("outdoor navmesh doors ({}): {} of {} outside door(s) linked: {}", a_why, linked, g_doorLinks.size(), line);
+		// (every fit links them again: said when the result differs from the last)
+		static std::string said;
+		auto               msg = std::format("{} of {} outside door(s) linked: {}", linked, g_doorLinks.size(), line);
+		if (std::cmp_less(linked, g_doorLinks.size())) FitWarn(std::format("outdoor navmesh doors ({}): {}", a_why, msg));
+		else if (msg != said) SKSE::log::info("outdoor navmesh doors ({}): {}", a_why, msg);
+		said = std::move(msg);
 	}
 
 	// the fit's own check, in the log: can the ground at each stair foot path to each door's landing, and back? Over the links and
@@ -676,16 +749,19 @@ namespace
 				} else if (nb < m.triangles.size()) a_visit(Node{ n.first, nb });
 			}
 		};
-		auto reach = [&](const std::vector<Node>& a_from, const std::set<Node>& a_to) {
+		// "yes", "NO", or "cap" (the search stopped at kCap triangles without an answer: no proof either way)
+		constexpr std::size_t kCap = 200000;
+		auto reach = [&](const std::vector<Node>& a_from, const std::set<Node>& a_to) -> const char* {
 			std::set<Node>    seen(a_from.begin(), a_from.end());
 			std::vector<Node> q(a_from.begin(), a_from.end());
-			for (std::size_t h = 0; h < q.size() && q.size() < 200000; ++h) {
-				if (a_to.contains(q[h])) return true;
+			for (std::size_t h = 0; h < q.size(); ++h) {
+				if (a_to.contains(q[h])) return "yes";
+				if (q.size() >= kCap) return "cap";
 				next(q[h], [&](const Node& x) {
 					if (!x.first->m->triangles[x.second].triangleFlags.any(TriFlag::kDeleted) && seen.insert(x).second) q.push_back(x);
 				});
 			}
-			return false;
+			return "NO";
 		};
 		auto at = [&](const RE::NiPoint3& p, double r, bool ours) {   // the triangles near a point (ours, or the ground's own)
 			std::vector<Node> out;
@@ -705,6 +781,7 @@ namespace
 			return out;
 		};
 		std::string line;
+		int         pairs = 0, bad = 0;
 		for (std::size_t d = 0; d < g_ours.anchors.size(); ++d) {
 			const auto door = at(g_ours.anchors[d], 60, true);
 			const std::set<Node> doorSet(door.begin(), door.end());
@@ -714,11 +791,19 @@ namespace
 				auto ground = at(F, ft[3] + 200, false);
 				std::erase_if(ground, [&](const Node& n) { return std::hypot(Centre(*n.first->m, n.first->m->triangles[n.second]).x - F.x, Centre(*n.first->m, n.first->m->triangles[n.second]).y - F.y) < ft[3]; });   // a ring beyond the foot
 				const std::set<Node> groundSet(ground.begin(), ground.end());
-				line += std::format("door {} <- foot {}: {}, -> {}; ", d, f, door.empty() || ground.empty() ? "?" : (reach(ground, doorSet) ? "yes" : "NO"),
-					door.empty() || ground.empty() ? "?" : (reach(door, groundSet) ? "yes" : "NO"));
+				// ("?": no triangle found at the door's landing or round the foot)
+				const char* in = door.empty() || ground.empty() ? "?" : reach(ground, doorSet);
+				const char* out = door.empty() || ground.empty() ? "?" : reach(door, groundSet);
+				pairs += 2;
+				bad += (std::string_view(in) != "yes") + (std::string_view(out) != "yes");
+				line += std::format("door {} <- foot {}: {}, -> {}; ", d, f, in, out);
 			}
 		}
-		SKSE::log::info("outdoor navmesh reach (the ground round each stair foot to each door's landing, and back): {}", line.empty() ? "no anchors" : line);
+		if (line.empty()) FitWarn("outdoor navmesh reach: no anchors in outdoor_nav.json: not checked");
+		else if (bad)
+			FitWarn(std::format("outdoor navmesh reach (the ground round each stair foot to each door's landing, and back): {} of {} not proven (NO: no path in "
+			                    "the graph; cap: search stopped at {} triangles; ?: no triangle there): {}", bad, pairs, kCap, line));
+		else FitInfo(std::format("outdoor navmesh reach: all {} foot-door pairs yes, both ways", pairs));
 	}
 
 	void DoApply()
@@ -1157,8 +1242,8 @@ namespace
 			}
 		}
 		if (!touched.empty())
-			SKSE::log::info("outdoor navmesh carve: {} ground triangle(s) carved, {} re-triangulated beside them; {} part(s) kept, {} dropped",
-				touched.size(), res.size() - touched.size(), keptParts, dropped);
+			FitInfo(std::format("outdoor navmesh carve: {} ground triangle(s) carved, {} re-triangulated beside them; {} part(s) kept, {} dropped",
+				touched.size(), res.size() - touched.size(), keptParts, dropped));
 
 		// ---- 1c. the cell borders joined again. Where the carve re-cut the triangles on BOTH sides of a cell border (two navmeshes),
 		//      each side's portal named the other's old triangle, which the carve had replaced, and both were let go: the road under
@@ -1342,14 +1427,27 @@ namespace
 				o.used = true;
 				++oneWay;
 			}
+			// (only the edges the fit opened: a part the carve appended, or an edge that was linked before the fit; the game's own
+			// navmeshes have open border edges of their own, counted only)
+			auto opened = [&](const Open& o) {
+				for (const auto& h : g_app.hosts)
+					if (h.nm == o.mm->nm && o.t >= h.nt) return true;
+				for (const auto& te : g_app.tris)
+					if (te.nm == o.mm->nm && te.idx == o.t) return te.was.triangles[o.e] != kNone;
+				return false;
+			};
 			std::string left;
+			int         vanillaOpen = 0;
 			for (const auto& o : open)
-				if (!o.used && std::hypot(o.a.x - o.b.x, o.a.y - o.b.y) >= 32.0f && !blocked((o.a + o.b) * 0.5f))
+				if (!o.used && std::hypot(o.a.x - o.b.x, o.a.y - o.b.y) >= 32.0f && !blocked((o.a + o.b) * 0.5f)) {
+					if (!opened(o)) { ++vanillaOpen; continue; }
 					left += std::format("{}{} #{} ({:.0f}, {:.0f})-({:.0f}, {:.0f})", left.empty() ? "" : "; ", Hex(o.mm->id), o.t, o.a.x, o.a.y, o.b.x, o.b.y);
-			SKSE::log::info("outdoor navmesh: {} cell-border edge pair(s) the carve had let go joined again{}{}{}", rejoined,
+				}
+			if (!left.empty()) FitWarn(std::format("outdoor navmesh: border edge(s) the fit opened and could not join again: {}", left));
+			FitInfo(std::format("outdoor navmesh: {} cell-border edge pair(s) the carve had let go joined again{}{}{}", rejoined,
 				split ? std::format(" ({} of them after {} split(s) where the two sides did not meet end to end)", rejoinedSplit, split) : std::string(),
 				oneWay ? std::format("; {} more given a portal to the edge across, whose own link stays as it was", oneWay) : std::string(),
-				left.empty() ? std::string() : "; still open on a border outside the outline: " + left);
+				vanillaOpen ? std::format("; {} border edge(s) open in the game's own navmesh, as they were", vanillaOpen) : std::string()));
 		}
 
 		// ---- 2. hosts: one per cell
@@ -1484,7 +1582,7 @@ namespace
 			link(gm, gtri, ge, hostOf[i], local[i], v.second.second);
 			++backs; ++backsAt[FootOf(g_ours.verts[g_ours.tris[i][v.second.second]])];
 		}
-		SKSE::log::info("outdoor navmesh: {} edge(s) of ours joined to the ground at the stair feet, {} joined back", bridged, backs);
+		FitInfo(std::format("outdoor navmesh: {} edge(s) of ours joined to the ground at the stair feet, {} joined back", bridged, backs));
 
 		// ---- 3b. a foot the ground could not be joined back to (the back stair, 2026-11-13: its bottom step lands across two large
 		//      ground triangles, every edge of them joined to more ground): the step's edge made the ground's too, its two ends
@@ -1525,7 +1623,7 @@ namespace
 					best = { len, static_cast<int>(i), e, ma, ta, tb };
 				}
 			}
-			if (!best.gm) { SKSE::log::info("outdoor navmesh: foot {}: no ground under our foot's edges to split - joined one way only", f); continue; }
+			if (!best.gm) { FitInfo(std::format("outdoor navmesh: foot {}: no ground under our foot's edges to split - joined one way only", f)); continue; }
 			auto& m = *best.gm->m;
 			if (m.triangles.size() + 6 >= kNone) continue;
 			const auto&        t = g_ours.tris[best.i];
@@ -1649,8 +1747,8 @@ namespace
 				}
 			}
 			++splits;
-			SKSE::log::info("outdoor navmesh: foot {}: ground {} triangle(s) {}{} rebuilt round our edge ({:.0f} long) as {}, joined both ways: {}", f, Hex(best.gm->id), best.g1,
-				region.size() > 1 ? std::format(" and {}", best.g2) : std::string(), best.len, parts.size(), joinedAb);
+			FitInfo(std::format("outdoor navmesh: foot {}: ground {} triangle(s) {}{} rebuilt round our edge ({:.0f} long) as {}, joined both ways: {}", f, Hex(best.gm->id), best.g1,
+				region.size() > 1 ? std::format(" and {}", best.g2) : std::string(), best.len, parts.size(), joinedAb));
 		}
 
 		// ---- 4. the info map: the pairs our portals join become neighbours
@@ -1673,7 +1771,8 @@ namespace
 		for (auto& [h, mem] : members) hs += std::format("{} {}, ", Hex(h->id), mem.size());
 		g_app.summary = std::format("outdoor navmesh in: {} ground triangle(s) cut in {} navmesh(es); ours in {}{} edge(s) joined at the feet ({} back, {} split); {} portal pair(s); {} info neighbour(s) added",
 			cut.size(), cutCount.size(), hs, bridged, backs, splits, joined.size(), added);
-		SKSE::log::info("{} ({} ms)", g_app.summary, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+		// (the swap's "in by swap" line says it again, with the copies: this one the Detailed log only)
+		SKSE::log::debug("{} ({} ms)", g_app.summary, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 		{   // the obstacle check must have looked at everything the fit changed
 			std::string missed;
 			for (auto* nm : FitChanged())
@@ -1799,7 +1898,6 @@ namespace
 	constexpr int                               kSettleRedos = 20;   // (10 until 2026-11-21)
 	std::chrono::steady_clock::time_point       g_settleUntil{};
 	int                                         g_settleRedos = 0;
-	bool                                        g_redoing = false;
 	std::map<RE::FormID, std::pair<int, int>>   g_touched;   // every navmesh id the swap has stood behind this session, and its cell
 
 	// The hall taken away (HallRemove): every entry the swap stood behind goes back to its cell's own navmesh as the plugin loaded
@@ -1953,8 +2051,12 @@ namespace
 		UnlinkDoors();
 		// our hold on each source let go: no entry points at one unless its cell still lists it (and so holds it too)
 		for (const auto& e : g_swap) static_cast<RE::BSNavmesh*>(e.src)->DecRef();
-		SKSE::log::info("outdoor navmesh out ({}): {} entr(ies) pointed back, {} to their cell's current navmesh, {} left to the game's own navmesh{}", a_why,
+		// (a redo's own taking out: the Detailed log only, its "in by swap, redone" line says it)
+		const bool redo = std::string_view(a_why) == "redo" || std::string_view(a_why) == "the game swapped a navmesh during the fit";
+		const auto out = std::format("outdoor navmesh out ({}): {} entr(ies) pointed back, {} to their cell's current navmesh, {} left to the game's own navmesh{}", a_why,
 			back, toCell, gameOwned, kept ? std::format(", {} left on our copy until the game loads the navmesh again ({})", kept, keptIds) : std::string());
+		if (redo) SKSE::log::debug("{}", out);
+		else SKSE::log::info("{}", out);
 		g_swap.clear();
 		g_app = Applied{};
 	}
@@ -1967,8 +2069,12 @@ namespace
 	int              g_retries = 0;
 	std::atomic_bool g_retryQueued{ false };
 	const char*      RetryNote() { return g_retries < kRetries ? "tried again in a minute, or when a cell loads" : "tried again when a cell loads"; }
+	bool             g_outOfRetries = false;   // said once a load
 	void             RetryLater()
 	{
+		g_fitQuiet = false;   // (a redo given up or left out: the next try is a fit of its own, said in full)
+		if (g_retries >= kRetries && !std::exchange(g_outOfRetries, true))
+			SKSE::log::warn("outdoor navmesh: still left out after {} tries a minute apart: none round the hall until a cell loads", kRetries);
 		if (g_retries >= kRetries || g_retryQueued.exchange(true)) return;
 		std::thread([] {
 			std::this_thread::sleep_for(kRetryEvery);
@@ -2011,6 +2117,7 @@ namespace
 		if (gone) {
 			SwapTeardown(goneWhy.c_str());
 			g_redoing = false;
+			g_fitQuiet = false;
 			SwapApply();   // (waits for the hall's cells; a cell load also brings it back)
 			return;
 		}
@@ -2023,16 +2130,18 @@ namespace
 				if (std::cmp_greater_equal(g_redos.size(), kRedoCap)) {
 					SwapTeardown("the game kept swapping its own navmesh in");
 					g_swapGaveUp = true;
-					SKSE::log::info("outdoor navmesh: given up for now, {} (the game swapped {} in more than {} times a minute)", RetryNote(), which, kRedoCap);
+					SKSE::log::warn("outdoor navmesh: given up for now, {} (the game swapped {} in more than {} times a minute)", RetryNote(), which, kRedoCap);
 					RetryLater();
 					return;
 				}
 				g_redos.push_back(now);
 			}
-			SKSE::log::info("outdoor navmesh: the game swapped its own navmesh in behind {}: redone from it{}", which,
-				settling ? std::format(" (settling after a load: {} of {})", g_settleRedos, kSettleRedos) : std::string());
+			g_redoWhy = std::format("redone: the game swapped its own navmesh in behind {}{}", which,
+				settling ? std::format(", settling after a load ({} of {})", g_settleRedos, kSettleRedos) : std::string());
+			SKSE::log::debug("outdoor navmesh: {}", g_redoWhy);
 			SwapTeardown("redo");
 			g_redoing = true;
+			g_fitQuiet = true;
 			SwapApply();
 			return;
 		}
@@ -2167,12 +2276,14 @@ namespace
 				while (!g_redos.empty() && now - g_redos.front() > std::chrono::seconds(60)) g_redos.pop_front();
 				if (std::cmp_greater_equal(g_redos.size(), kRedoCap)) {
 					g_swapGaveUp = true;
-					SKSE::log::info("outdoor navmesh: given up for now, {} (the game kept swapping its own navmeshes in during the fit)", RetryNote());
+					SKSE::log::warn("outdoor navmesh: given up for now, {} (the game kept swapping its own navmeshes in during the fit)", RetryNote());
 					RetryLater();
 					return;
 				}
 				g_redos.push_back(now);
 			}
+			g_fitQuiet = true;
+			g_redoWhy = "redone: the game swapped a navmesh in during the fit";
 			SwapApply();
 			return;
 		}
@@ -2181,11 +2292,15 @@ namespace
 			g_settleRedos = 0;
 		}
 		g_redoing = false;
+		const bool redo = std::exchange(g_fitQuiet, false);
 		std::string ids;
 		for (const auto& e : g_swap) ids += std::format("{}{}", ids.empty() ? "" : ", ", Hex(e.id));
 		g_swapSummary = std::format("{} (copies behind {}{})", g_app.summary, ids, unchanged.empty() ? std::string() : "; left as they are: " + unchanged);
-		SKSE::log::info("outdoor navmesh in by swap: {} ({} ms)", g_swapSummary, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+		if (redo) SKSE::log::info("outdoor navmesh in by swap, {} ({} ms)", g_redoWhy, ms);   // (the fit's figures: as the first fit's, in the Detailed log)
+		else SKSE::log::info("outdoor navmesh in by swap: {} ({} ms)", g_swapSummary, ms);
 		g_retries = 0;
+		g_outOfRetries = false;
 		SchedulePoll();
 	}
 
@@ -2194,23 +2309,29 @@ namespace
 namespace Nav
 {
 	// (a cell load: a swap that gave up gets a fresh try)
-	static void SwapApplyGuarded()   // (no objects with destructors beside a __try)
+	static bool SwapApplyGuarded()   // (no objects with destructors beside a __try); false: an access fault
 	{
-		__try { SwapApply(); } __except (EXCEPTION_EXECUTE_HANDLER) { g_app.summary = "access fault while fitting the outdoor navmesh"; }
+		__try { SwapApply(); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+		return true;
 	}
 	void OutdoorApply()
 	{
 		HallPassTimer timer("outdoor navmesh");
-		g_swapGaveUp = false;
-		SwapApplyGuarded();
+		g_swapGaveUp = false;   // (g_fitQuiet stays: a redo waiting for the hall's cells or the obstacle work goes on from here)
+		if (!SwapApplyGuarded()) {
+			g_app.summary = "access fault while fitting the outdoor navmesh";
+			SKSE::log::warn("outdoor navmesh: an access fault while fitting it, caught; the fit's state: {} copies in, {} redo(s) this minute{}", g_swap.size(), g_redos.size(),
+				g_fitQuiet ? std::format(", in a redo ({})", g_redoWhy) : std::string());
+		}
 	}
 	void OutdoorRevert()
 	{
 		SwapTeardown("the hall removed");
 		g_redoing = false;
+		g_fitQuiet = false;
 		RestoreGround();
 	}
-	void OutdoorPreLoad() { SwapTeardown("loading a save"); g_swapGaveUp = false; g_redos.clear(); g_redoing = false; g_retries = 0; }
+	void OutdoorPreLoad() { SwapTeardown("loading a save"); g_swapGaveUp = false; g_redos.clear(); g_redoing = false; g_fitQuiet = false; g_retries = 0; g_outOfRetries = false; }
 	void OutdoorGroundChanged()
 	{
 		g_quietUntil = std::chrono::steady_clock::now() + kQuiet;
@@ -2228,6 +2349,80 @@ namespace Nav
 	{
 		g_doorLinks = a_doors;
 		LinkDoors("the hall's doors given");   // (a fit already in: linked now; otherwise the next fit links them)
+	}
+	void OutdoorFrontDoorOnly(const std::vector<RE::FormID>& a_otherInsides)
+	{
+		if (const auto line = HideWaysOut(a_otherInsides); !line.empty())
+			SKSE::log::info("outdoor navmesh doors: NPCs leave the hall by the front door only: {}", line);
+	}
+
+	// Inside the outline (the hall's footprint and ours) the ground's own navmesh is wrong: it runs under the terrace and landings
+	// and through the building. Whenever our mesh is not fitted (the hall's cells not loaded, or loaded and not yet fitted) the
+	// engine places and walks actors on that ground navmesh, so one who went out of a door while the player was inside stands under
+	// a deck or in the walls once the cells load. In the outline, the only places to stand are on our mesh: a point at least
+	// kDepth in (the outline reaches 12 past the walls; the ground's navmesh ends at its edge) with no triangle of ours within
+	// kAcross across (the generator erodes our surfaces by 16 from their edges, so a real standing spot is at most that off) and
+	// kUpDown up or down is off it. The answer is the nearest point of ours (by 3D distance), kPullIn in toward its triangle's middle.
+	// Read from the file alone: it holds whether or not the fit is in. Checked over the whole outline offline: no spot on our
+	// surfaces or within 20 past an edge is off; every spot under a deck or in the building is, and goes to a mesh with a door
+	bool OutdoorIn() { return !g_swap.empty() || g_app.in; }
+	std::optional<RE::NiPoint3> OffHallNavmesh(const RE::NiPoint3& a_p)
+	{
+		constexpr double kAcross = 28.0, kUpDown = 100.0, kDepth = 24.0, kPullIn = 24.0;
+		Load();
+		std::scoped_lock l(g_oursLock);
+		if (!g_ours.ok || g_ours.tris.empty() || !InBlocked(a_p.x, a_p.y)) return std::nullopt;
+		double edge = 1e18;   // how far in: to the outline's nearest edge
+		for (const auto& r : g_ours.blocked)
+			for (std::size_t i = 0; i < r.size(); ++i) {
+				const auto& a = r[i == 0 ? r.size() - 1 : i - 1];
+				const auto& b = r[i];
+				const double dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+				const double u = L > 0 ? std::clamp(((a_p.x - a.x) * dx + (a_p.y - a.y) * dy) / L, 0.0, 1.0) : 0.0;
+				edge = std::min(edge, std::hypot(a_p.x - a.x - u * dx, a_p.y - a.y - u * dy));
+			}
+		if (edge < kDepth) return std::nullopt;
+		struct Near { double d3 = 1e18; std::size_t tri = 0; double x = 0, y = 0; };
+		Near best;
+		for (std::size_t ti = 0; ti < g_ours.tris.size(); ++ti) {
+			const auto& t = g_ours.tris[ti];
+			const auto& A = g_ours.verts[t[0]];
+			const auto& B = g_ours.verts[t[1]];
+			const auto& C = g_ours.verts[t[2]];
+			const double det = double(B.y - C.y) * (A.x - C.x) + double(C.x - B.x) * (A.y - C.y);
+			if (std::abs(det) < 1e-9) continue;
+			auto bary = [&](double x, double y, double& u, double& v) {
+				u = (double(B.y - C.y) * (x - C.x) + double(C.x - B.x) * (y - C.y)) / det;
+				v = (double(C.y - A.y) * (x - C.x) + double(A.x - C.x) * (y - C.y)) / det;
+			};
+			double u, v;
+			bary(a_p.x, a_p.y, u, v);
+			double qx = a_p.x, qy = a_p.y;
+			if (u < 0 || v < 0 || 1 - u - v < 0) {   // outside it across: the nearest point of its edges
+				double bd = 1e18;
+				const RE::NiPoint3* P[3] = { &A, &B, &C };
+				for (int e = 0; e < 3; ++e) {
+					const auto& a = *P[e]; const auto& b = *P[(e + 1) % 3];
+					const double dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+					const double s = L > 0 ? std::clamp(((a_p.x - a.x) * dx + (a_p.y - a.y) * dy) / L, 0.0, 1.0) : 0.0;
+					const double ex = a.x + s * dx, ey = a.y + s * dy, d = std::hypot(a_p.x - ex, a_p.y - ey);
+					if (d < bd) bd = d, qx = ex, qy = ey;
+				}
+				bary(qx, qy, u, v);
+			}
+			const double z = u * A.z + v * B.z + (1 - u - v) * C.z, across = std::hypot(a_p.x - qx, a_p.y - qy);
+			if (across <= kAcross && std::abs(z - a_p.z) < kUpDown) return std::nullopt;   // on ours
+			if (const double d3 = std::hypot(across, z - a_p.z); d3 < best.d3) best = { d3, ti, qx, qy };
+		}
+		const auto& t = g_ours.tris[best.tri];
+		const auto& A = g_ours.verts[t[0]];
+		const auto& B = g_ours.verts[t[1]];
+		const auto& C = g_ours.verts[t[2]];
+		const double cx = (A.x + B.x + C.x) / 3.0, cy = (A.y + B.y + C.y) / 3.0, dx = cx - best.x, dy = cy - best.y, L = std::hypot(dx, dy);
+		const double s = L > 0 ? std::min(kPullIn, L) / L : 0.0, x = best.x + dx * s, y = best.y + dy * s;
+		const double det = double(B.y - C.y) * (A.x - C.x) + double(C.x - B.x) * (A.y - C.y);
+		const double u = (double(B.y - C.y) * (x - C.x) + double(C.x - B.x) * (y - C.y)) / det, v = (double(C.y - A.y) * (x - C.x) + double(A.x - C.x) * (y - C.y)) / det;
+		return RE::NiPoint3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(u * A.z + v * B.z + (1 - u - v) * C.z));
 	}
 
 	// The stair foot a door's landing leads down to: our mesh walked from the triangle at the landing nearest a_out (the

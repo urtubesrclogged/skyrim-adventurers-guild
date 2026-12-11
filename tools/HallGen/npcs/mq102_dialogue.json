@@ -1,0 +1,11 @@
+{
+ "_comment": "Before the Storm (MQ102): the Guild is asked to protect Riverwood. jarlOrder replaces Balgruuf's council line 'Irileth, send a detachment to Riverwood at once.' (MQ102DragonsreachScene2, phase 7) at run time; it is spoken in a voice made from Balgruuf's own vanilla lines, under his voice type MaleNord. jarlWord is Willem's greeting once, the first time the player talks to him after Balgruuf has said jarlOrder, member or not. Each list is the spoken parts in order: an approved line split at its sentences into vanilla's 150-character responses, word for word.",
+ "jarlOrder": [
+  "Irileth, send word to the Adventurers Guild hall next to Riverwood.",
+  "I'm confident the guild would protect the residents and provide shelter if need be.",
+  "They take no side in this war, so Falkreath can make nothing of it."
+ ],
+ "jarlWord": [
+  "Whiterun's asked us to keep Riverwood safe while there's a dragon about. Thirty years at this trade, and that's a new one."
+ ]
+}

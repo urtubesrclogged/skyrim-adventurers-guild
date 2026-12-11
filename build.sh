@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Builds Adventurers Guild with its Guild Hall and deploys them to the test installs: one command, the same for every session.
-#   bash build.sh [--package] [--no-deploy] [--ag-only | --hall-only] [--force] [<install> ...]   build the newest commit, deploy
+#   bash build.sh [--package] [--hall-4k] [--no-deploy] [--ag-only | --hall-only] [--force] [<install> ...]   build the newest commit, deploy
 #   bash build.sh --check [<file> ...]                                                          build and gate only, no lock
+#   AG_BUILD_REF=<branch> bash build.sh [...]   the newest commit of that branch instead of this checkout's, e.g. a feature kept off
+#              v2.0.0 for testing; built, gated and deployed the same way. The next plain build deploys this checkout's again.
 # (no install: every one in HALL_INSTALLS, local.env)
 #   --package  the release too, in the same build: everything built fresh plus the Solitude hall, every gate, then package.sh's zip
 #              and installer check from that one commit, then the deploy.
+#   --hall-4k  the hall's 4K texture pack too (off by default): every hall texture that has a larger source, made at that size by
+#              tools/HallGen/textures/make_4k_pack.py from ${HALL_4K_SRC:-build/hall-work/materials/4k-src} into build/hall-work/hall-4k,
+#              and checked against what this build ships. Made again only when its sources or scripts changed, or the hall's own
+#              textures did. Deployed to each install's "<mod folder> - Hall 4K" folder (left enabled or disabled as it is); with
+#              --package, zipped beside the release as "Adventurers Guild <label> - Hall 4K Textures.zip". Every hall deploy, with or
+#              without it, says when an install's 4K folder no longer matches the hall's textures.
 #   --check    the newest commit, plus the named files as they are in this checkout (uncommitted work), built and run through every
 #              gate in this session's own folder (build/check-<AG_SESSION>): no lock, nothing deployed, the shared build untouched.
 #              Only with a stated reason, AG_CHECK_REASON="...": another session's build is running (validate without waiting for it),
@@ -25,10 +33,18 @@
 # A failed build or gate stops before anything is deployed. Set AG_SESSION to name yourself on the status page.
 set -uo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && { pwd -W 2>/dev/null || pwd; })"; source "$R/tools/HallGen/env.sh"
-deploy=1; ag=1; hall=1; force=0; pkg=0; check=0; args=()
-for a in "$@"; do case "$a" in --no-deploy) deploy=0 ;; --ag-only) hall=0 ;; --hall-only) ag=0 ;; --force) force=1 ;; --package) pkg=1; force=1 ;;
+deploy=1; ag=1; hall=1; force=0; pkg=0; check=0; h4k=0; args=()
+for a in "$@"; do case "$a" in --no-deploy) deploy=0 ;; --ag-only) hall=0 ;; --hall-only) ag=0 ;; --force) force=1 ;; --package) pkg=1; force=1 ;; --hall-4k) h4k=1 ;;
   --check) check=1; deploy=0; force=1 ;; -*) echo "unknown option $a"; exit 2 ;; *) args+=("$a") ;; esac; done
+[ $h4k -eq 1 ] && { [ $hall -eq 0 ] || [ $check -eq 1 ]; } && { echo "build.sh: --hall-4k is made from the hall's build; not with --ag-only or --check" >&2; exit 2; }
 [ $pkg -eq 1 ] && { [ $ag -eq 0 ] || [ $hall -eq 0 ] || [ $check -eq 1 ]; } && { echo "build.sh: --package builds everything; not with --ag-only, --hall-only or --check" >&2; exit 2; }
+# the branch built: this checkout's HEAD, or AG_BUILD_REF's newest commit (not with --check, which adds this checkout's files, or --package)
+REF="${AG_BUILD_REF:-HEAD}"
+if [ "$REF" != HEAD ]; then
+  { [ $check -eq 1 ] || [ $pkg -eq 1 ]; } && { echo "build.sh: AG_BUILD_REF is not for --check or --package" >&2; exit 2; }
+  git -C "$R" rev-parse --verify --quiet "$REF^{commit}" > /dev/null || { echo "build.sh: AG_BUILD_REF=$REF is not a branch or commit here" >&2; exit 2; }
+fi
+tip() { git -C "$R" rev-parse "$@" "$REF^{commit}"; }
 # a --check costs 5-10 minutes for nothing a build would not give: it needs a stated reason, and
 # the reason is shown with the session's name on the status page
 if [ $check -eq 1 ]; then
@@ -75,16 +91,16 @@ else
   export HALL_STATUS_DIR="$R/build/status" HALL_BUILD="$R/build/hall$([ "${HALL_SITE:-riverwood}" != riverwood ] && echo "-$HALL_SITE")" HALL_WORK="$R/build/hall-work" HALL_PRIVATE="$R/tools/hall-private"
   S="$R/build/build-src"   # (its ignored folders are junctions into this checkout: never delete it with rm -r, which would follow them; git worktree remove)
   source "$R/tools/HallGen/lock.sh"
-  if [ $# -eq 0 ] && h_="$(build_running)"; then
+  if [ $# -eq 0 ] && [ "$REF" = HEAD ] && h_="$(build_running)"; then
     echo "== a build is already running ($h_): it builds and deploys the newest commit before it ends, so this one's is in it"; exit 0
   fi
-  build_lock "build.sh $*"
+  build_lock "build.sh $*$([ "$REF" != HEAD ] && echo " AG_BUILD_REF=$REF")"
   # (2026-11-18: a stopped build's gates ran on and failed the next build against its fresh export) what is left of an earlier build,
   # anything running from the build's snapshot or on its export, is stopped before this one starts
   [ "${AG_PACKAGE_BUILD:-}" = 1 ] || powershell -NoProfile -ExecutionPolicy Bypass -File "$(w "$R/tools/HallGen/leftovers.ps1")" "$(echo "$S/" | tr 'A-Z' 'a-z')" "$(echo "$HALL_WORK/export" | tr 'A-Z' 'a-z')"
 fi
 ST() { python "$R/tools/HallGen/status/status.py" "$@" > /dev/null 2>&1 || true; }
-source "$R/tools/HallGen/status/hook.sh"; status_step "build.sh" "${*:-everything}"
+source "$R/tools/HallGen/status/hook.sh"; status_step "build.sh" "${*:-everything}$([ "$REF" != HEAD ] && echo " ($REF)")"
 if [ $check -eq 1 ]; then trap 'status_end' EXIT; else trap 'status_end; build_unlock' EXIT; fi
 L="$HALL_WORK/logs"; mkdir -p "$L"
 
@@ -106,15 +122,15 @@ AG_IN=("$R/config/Sound" "$R/config/textures" "$R/config/PrismaUI/views/Adventur
 # (of the NPCs' build folder only what the merge takes in: the voices and the compiled scripts; the build writes the rest there (its
 # *_lines.json too, npcgen's own), and fingerprinting those rebuilt the hall every time)
 HALL_IN=("$HALL_PRIVATE/prebuilt" "$HALL_PRIVATE/papyrus" "$HALL_PRIVATE/npcs/hair" "$HALL_PRIVATE/site" "$HALL_PRIVATE/assets" "$R/tools/HallGen/npcs/build/Sound" "$R/tools/HallGen/npcs/build/Scripts")
-moved() { [ "$(git -C "$R" rev-parse HEAD)" != "$commit" ] || [ "$(fp "${AG_IN[@]}")" != "$ag_fp" ] || [ "$(fp "${HALL_IN[@]}")" != "$hall_fp" ]; }
+moved() { [ "$(tip)" != "$commit" ] || [ "$(fp "${AG_IN[@]}")" != "$ag_fp" ] || [ "$(fp "${HALL_IN[@]}")" != "$hall_fp" ]; }
 
 # ---- build (and deploy) the newest commit, again while the checkout moves on, at most 5 times
 for pass in 1 2 3 4 5; do
-commit="$(git -C "$R" rev-parse HEAD)"; short="${commit:0:7}"
-echo "== building $short $(git -C "$R" log -1 --format=%s | cut -c1-80)"
+commit="$(tip)"; short="${commit:0:7}"
+echo "== building $short $([ "$REF" != HEAD ] && echo "($REF) ")$(git -C "$R" log -1 --format=%s "$commit" | cut -c1-80)"
 n="$(git -C "$R" status --porcelain --untracked-files=no | wc -l)"
 if [ $check -eq 1 ]; then echo "   with ${#paths[@]} file(s) from this checkout: ${paths[*]:-none}"
-elif [ "$n" -gt 0 ]; then echo "   ($n changed files in this checkout are not committed: they are not in this build)"; fi
+elif [ "$n" -gt 0 ] && [ "$REF" = HEAD ]; then echo "   ($n changed files in this checkout are not committed: they are not in this build)"; fi
 
 # the snapshot: a checkout of the commit, its ignored inputs linked in from here
 if [ ! -e "$S/.git" ]; then git -C "$R" worktree add --detach "$S" "$commit" > "$L/build-src.log" 2>&1 || { tail -3 "$L/build-src.log"; echo "BUILD STOPPED: the snapshot checkout"; exit 1; }
@@ -145,6 +161,11 @@ if [ $do_ag -eq 1 ]; then
   powershell -NoProfile -ExecutionPolicy Bypass -File "$S/build.ps1" > "$L/ag_build.log" 2>&1 || { tail -5 "$L/ag_build.log"; echo "BUILD STOPPED: AG's build (log: $L/ag_build.log)"; exit 1; }
   ST built ag="$commit" ag_fp="$ag_fp" root="$S"
 elif [ $ag -eq 1 ]; then echo "== AG: unchanged since $(state ag | cut -c1-7)"; fi
+# the translation file is generated into a tracked path, which the snapshot's checkout above resets to the committed copy: made again
+# on every pass, AG built or not, so deploy.sh never ships a committed copy older than the keys in the code
+if [ $ag -eq 1 ] && [ -f "$S/tools/make_translations.py" ]; then
+  python "$S/tools/make_translations.py" > "$L/lang.log" 2>&1 || { tail -5 "$L/lang.log"; echo "BUILD STOPPED: the translation file (log: $L/lang.log)"; exit 1; }
+fi
 agesp="$S/build/esp/AdventurersGuild.esp"; agesp_h="$(md5sum "$agesp" 2>/dev/null | cut -c1-32)"
 if [ $hall -eq 1 ]; then
   { changed "$HP" "$hall_fp" tools/HallGen src/hall src/papyrus config/dialogue.json || [ "$(state ${HP}_agesp)" != "$agesp_h" ]; } && do_hall=1
@@ -156,17 +177,36 @@ if [ $do_hall -eq 1 ]; then
   ST built "$HP=$commit" "${HP}_fp=$hall_fp" "${HP}_agesp=$agesp_h" root="$S"
 elif [ $hall -eq 1 ]; then echo "== hall ($HALL_SITE): unchanged since $(state $HP | cut -c1-7)"; fi
 [ $check -eq 1 ] && { echo "CHECK OK: $short with ${paths[*]:-no other files}: built, every gate passed, nothing deployed"; exit 0; }
-[ $deploy -eq 1 ] && [ "$pass" -lt 5 ] && moved && { echo "== $(git -C "$R" rev-parse --short HEAD) came in while building: building it before deploying"; continue; }
+[ $deploy -eq 1 ] && [ "$pass" -lt 5 ] && moved && { echo "== $(tip --short) came in while building: building it before deploying"; continue; }
+# ---- (--hall-4k) the hall's 4K texture pack, checked against this build's textures; made again only if its inputs or those changed
+K4="$HALL_WORK/hall-4k"; K4PY="$S/tools/HallGen/textures/make_4k_pack.py"; K4REC="docs/Adventurers Guild/Hall 4K.json"
+if [ $h4k -eq 1 ]; then
+  k4src="${HALL_4K_SRC:-$HALL_WORK/materials/4k-src}"; [ -d "$k4src/ult" ] || { echo "BUILD STOPPED: no 4K sources in $k4src (HALL_4K_SRC)"; exit 1; }
+  k4_fp="$(fp "$k4src")"
+  if changed hall4k "$k4_fp" tools/HallGen/textures tools/HallGen/board/board_textures.py \
+     || ! python "$K4PY" --stale "$K4" "$HALL_BUILD/textures/AdventurersGuild" > "$L/hall4k_stale.log" 2>&1; then
+    echo "== hall 4K: making the pack"
+    rm -rf "$K4.new"
+    python "$K4PY" "$k4src" "$HALL_BUILD/textures/AdventurersGuild" "$K4.new/textures/AdventurersGuild" commit="$commit" > "$L/hall4k.log" 2>&1 \
+      || { tail -12 "$L/hall4k.log"; rm -rf "$K4.new"; echo "BUILD STOPPED: the 4K pack (log: $L/hall4k.log)"; exit 1; }
+    rm -rf "$K4"; mv "$K4.new" "$K4"; ST built hall4k="$commit" hall4k_fp="$k4_fp"
+    echo "   $(tail -1 "$L/hall4k.log")"
+  else echo "== hall 4K: unchanged since $(state hall4k | cut -c1-7), and it matches this build's textures"; fi
+  # (its stamp: the version and commit it goes with, rewritten every build; the pack itself is what the record says)
+  num_="$(sed -n 's/^project(AdventurersGuild VERSION \([0-9.]*\).*/\1/p' "$S/src/plugin/CMakeLists.txt")"
+  pre_="$(sed -n 's/^set(AG_VERSION_LABEL "\(.*\)")$/\1/p' "$S/src/plugin/CMakeLists.txt")"
+  sed "s/{label}/$num_$pre_/; s/{commit}/$short/" "$S/packaging/hall-4k.txt" > "$K4/docs/Adventurers Guild/Hall 4K Textures.txt"
+fi
 if [ $pkg -eq 1 ]; then   # (the release from this build's commit: the Solitude hall, then package.sh's staging, zip and installer check)
   echo "== hall (solitude): building for the release"
   env -u HALL_BUILD HALL_SITE=solitude AG_PACKAGE_BUILD=1 bash "$R/build.sh" --no-deploy --force --hall-only | sed 's/^/   /' || { echo "BUILD STOPPED: the Solitude hall's build or a gate (nothing deployed, nothing packaged)"; exit 1; }
-  AG_PACKAGE_SKIP_BUILD=1 bash "$R/package.sh" || { echo "BUILD STOPPED: packaging (nothing deployed)"; exit 1; }
+  AG_PACKAGE_SKIP_BUILD=1 AG_HALL4K_DIR="$([ $h4k -eq 1 ] && echo "$K4")" bash "$R/package.sh" || { echo "BUILD STOPPED: packaging (nothing deployed)"; exit 1; }
   pkg=0   # (a pass after this one, for a commit come in meanwhile, deploys it without another release)
 fi
 [ $deploy -eq 1 ] || { echo "BUILT $short (not deployed)"; exit 0; }
 
 # ---- deploy: each install as soon as its own game is closed
-ESP="AdventurersGuild - Guild Hall.esp"; parts="$([ $ag -eq 1 ] && echo ag)$([ $ag -eq 1 ] && [ $hall -eq 1 ] && echo +)$([ $hall -eq 1 ] && echo hall)"
+ESP="AdventurersGuild - Guild Hall.esp"; parts="$([ $ag -eq 1 ] && echo ag)$([ $ag -eq 1 ] && [ $hall -eq 1 ] && echo +)$([ $hall -eq 1 ] && echo hall)$([ $h4k -eq 1 ] && echo +4k)"
 pending=("${targets[@]}"); said=()
 for round in $(seq 1 960); do
   left=()
@@ -186,6 +226,20 @@ for round in $(seq 1 960); do
       # gives a piece, and its renumbering gate (RefDiff) stops on any that would name another piece (the ledger had stood at
       # 2026-11-04's plugin, so each build numbered every piece added since by list order, and the lived-in pass shifted dozens)
       cp "$HALL_BUILD/$ESP.unmerged" "$HALL_WORK/ledger/$ESP" || { echo "DEPLOY STOPPED: refreshing the ID ledger"; exit 1; }
+      # the 4K folder beside the install's mod folder: the pack mirrored in (--hall-4k), then, flag or not, checked against the hall's
+      # textures, so a pack left from an older build is named rather than quietly showing older textures over newer ones
+      d4="$d - Hall 4K"
+      if [ $h4k -eq 1 ]; then
+        mkdir -p "$d4"
+        MSYS2_ARG_CONV_EXCL='*' robocopy "$(w "$K4")" "$(w "$d4")" /MIR /XF meta.ini /NFL /NDL /NJH /NJS /NP /R:1 /W:1 > /dev/null; [ $? -lt 8 ] || { echo "DEPLOY STOPPED: the 4K pack to $t"; exit 1; }
+        cmp -s "$K4/$K4REC" "$d4/$K4REC" && [ "$(cd "$K4" && find . -type f | sort | xargs -d '\n' md5sum)" = "$(cd "$d4" && find . -type f ! -name meta.ini | sort | xargs -d '\n' md5sum)" ] \
+          || { echo "DEPLOY STOPPED: $t's 4K folder differs from the pack after its copy"; exit 1; }
+      fi
+      if [ -d "$d4" ]; then
+        python "$S/tools/HallGen/textures/make_4k_pack.py" --stale "$d4" "$HALL_BUILD/textures/AdventurersGuild" > "$L/hall4k_$t.log" 2>&1
+        case $? in 0) ;; 2) echo "$t: its Hall 4K folder has no record (made before --hall-4k): bash build.sh --hall-4k replaces it" ;;
+          *) echo "$t: WARNING its Hall 4K folder no longer matches the hall's textures ($(head -1 "$L/hall4k_$t.log" | cut -c1-90)): bash build.sh --hall-4k" ;; esac
+      fi
     fi
     ST deployed "$t" "$commit" "$parts"; echo "$t: $parts in ($short)"
   done
@@ -194,12 +248,12 @@ for round in $(seq 1 960); do
 done
 [ ${#pending[@]} -eq 0 ] || { echo "NOT DEPLOYED to ${pending[*]}: its game stayed open"; exit 1; }
 echo "DEPLOYED $short to ${targets[*]}"
-[ "$pass" -lt 5 ] && moved && { echo "== $(git -C "$R" rev-parse --short HEAD) came in while deploying: building and deploying it too"; continue; }
+[ "$pass" -lt 5 ] && moved && { echo "== $(tip --short) came in while deploying: building and deploying it too"; continue; }
 break
 done
 # (the lock is let go on exit; a commit made in the moment between the check above and then would have found the lock held and left
 # its build to this one: one more look after letting go, and a new build if so)
 if [ $deploy -eq 1 ] && [ "${AG_PACKAGE_BUILD:-}" != 1 ] && [ ${#args[@]} -eq 0 ]; then
   build_unlock; trap 'status_end' EXIT
-  [ "$(git -C "$R" rev-parse HEAD)" = "$commit" ] || { echo "== $(git -C "$R" rev-parse --short HEAD) came in as this build ended: building it"; exec bash "$R/build.sh"; }
+  [ "$(tip)" = "$commit" ] || { echo "== $(tip --short) came in as this build ended: building it"; exec bash "$R/build.sh"; }
 fi

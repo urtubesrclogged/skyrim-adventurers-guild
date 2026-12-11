@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.0.0-beta.4
+
+**New**
+- More randomly generated NPC adventurers and parties - more visit the guild hall and more out on the roads.  
+- New NPC adventurer interactions:
+ - Recruit: they may turn you down based on your rank & speech skill, their temperament, and whether they're willing to leave their own party if they're in one.
+ - Assist: adventurers or parties may be found fighting a battle out in the wilds; help them for a reward.
+ - Tag-along: join another party for a job.
+ - Challenge:  More rarely, some adventurers may challenge you to a fight.
+ - Trade: Fellow adventurers may be willing to trade items and sell/buy adventuring gear.
+- SkyrimNet & CHIM: New actions with NPC adventurers: Ask them to join you, trade, or if they have a job you can tag along on (or back out of one).
+- New named parties on the Leader Board.  You can also find and meet all the active parties on the board now.
+- More lively tavern with new dialog, idles, and sounds.
+- New MCM menu page for the NPC Adventurer features
+- Magelight UI: the Guild Card is listed in Magelight's Mods panel while you carry it (reqs Magelight UI 1.11+).
+- Townsfolk Requests (reqs SkyrimNet 1.4+): a new tab on the counter's Quests page lists people in each hold who have work for an adventurer (vanilla side quests with some extra flair and guild rewards). - thanks to Min!
+- The jarl of Whiterun now recognizes the guild hall in Riverwood during the main quest.
+- Installer: the hall's own textures or your own texture mods.  New 4k texture pack too.
+- Crimes against the guild now work... killing a fellow adventurer in front of everyone in the guild hall now plays out as you'd expect.
+
+**Fixes & Improvements**
+- The Guild Hall's exterior gets some Nordic touches so it doesn't look out of place as much in Skyrim.
+- City Missives boards should no longer empty out after a visit to the Guild Hall.
+- Hall windows no longer glare.
+- NPCs leave the hall properly and no longer get stuck on the decks or the basement stair.
+- Vampire missives point the right way after Dawnguard. (in-mod patch for Missives bug)
+- Miraak can now join the guild if you have a mod that turns them into a follower.
+- The rank C trial's armored troll now fights you if you're in the Dawnguard (Vohd in Caralion's quest too).
+- Trial creatures and Vohd now stay near their spot instead of wandering off.
+- The hall's barkeeper counts as an innkeeper for other mods that look for it (by request)
+- Other mods' decorations that clipped with the hall are now properly hidden. For example, Ancient Land's Snow Elf archway no longer clips with the Riverwood hall.
+- Vanilla's roadside adventurers no longer count as Guild members (since the mod now has its own).
+- Number of dungeons left to clear and report now shown in Guild Secrets quest.
+- Cleaned-up logging.
+- Misc. stability improvements.
+
 ## 2.0.0-beta.3
 
 **Fixes & Improvements**

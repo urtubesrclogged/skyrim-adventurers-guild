@@ -135,13 +135,18 @@ Sub-tabs, paged (VR: never scroll): Party | Recruit | Affinity | Analysis | Hist
   dated line.
 - Its parties: the player's (every one in the ledger), the Guild's old ones at the scores they ended on (from the
   Frostbitten's 698 down; spaced along a typical player's Renown, so the top falls near the end of a 100-hour
-  playthrough; "Disbanded (Great War)", "Disbanded (Civil War)", MIA, KIA), two active parties the player never meets
-  (guild.json `leaderBoard.unseen`), and the rival, Caralion's Golden Hand (`leaderBoard.rival`). The three climb with
-  the player's own party, not the calendar: each starts where it is, gains a share of what the player's best party
-  gains (none moves before the player has a party), and stops at a cap below the top three. The Golden Hand's share is
-  set by `catchAt`: the player catches him at exactly that Renown (300), whatever their pace. When his quest ends him
-  his Renown freezes: struck out, "dishonored", after his treachery (1 he fell, 2 he left Skyrim); "disbanded" if he
-  died before it (3). The co-save keeps whether the player passed him, and his end and frozen score.
+  playthrough; "Disbanded (Great War)", "Disbanded (Civil War)", MIA, KIA), the seven named parties with their
+  leaders (guild.json `leaderBoard.named`: Stormbringers, the Iron Oath, the Grey Lanterns, Ashfall Company, Mead and
+  Steel, the Torn Page, the Skeever Kings), and the rival, Caralion's Golden Hand (`leaderBoard.rival`). These climb
+  with the player's own party, not the calendar (none moves before the player has a party): each eases from its start
+  into its peak along a curve, start + (peak - start) x (1 - (1 - P / levelsAt)^2) for the player's best party's Renown
+  P below `levelsAt`, then the peak. The Stormbringers reach second; the Golden Hand never enters the top three. His
+  `levelsAt` is set by `catchAt`: the player catches him at exactly that Renown (300), whatever their pace. He starts
+  11th (180), the last row of the hall's painted sheet, where the strike piece (AGLeaderStrike.nif) lies. When his
+  quest ends him his Renown freezes: struck out, "dishonored", after his treachery (1 he fell, 2 he left Skyrim);
+  "disbanded" if he died before it (3). A named party whose leader dies (LeaderBoard::Disband) freezes the same way
+  and reads "Disbanded (MIA)" until the leader's card is handed in, then "Disbanded (KIA)". The co-save keeps
+  whether the player passed him, his end and frozen score, and the named parties disbanded.
 - For Caralion's quest: AG_LB_PassedRival (AdventurersGuild.esp 0xFDD) goes to 1 for good, with the mod event
   `AG_LeaderBoard_PassedRival`, the first time the player's active party ranks above the Golden Hand;
   AG_Native.LeaderBoardRank(), LeaderBoardRivalRank(), LeaderBoardEndRival(1 / 2 / 3), DebugLeaderBoard().

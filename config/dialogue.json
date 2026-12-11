@@ -608,7 +608,7 @@
   ],
   "whiterun": [
    "Adventurers Guild? Let's see your card, then.",
-   "Stamped and sealed. Beg your pardon, adventurer. My orders are to keep strangers out, not the Adventurers Guild. Go on in."
+   "Stamped and sealed. Beg your pardon, adventurer. My orders are to keep strangers out, but since the guild vouches for you, you can go on in."
   ],
   "robber": {
    "prompt": "You're robbing a ranked adventurer of the Adventurers Guild. Walk away.",

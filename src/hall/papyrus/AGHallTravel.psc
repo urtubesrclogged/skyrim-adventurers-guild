@@ -47,7 +47,7 @@ Function Travel(ObjectReference akTarget)
 		party[j].MoveTo(akTarget, RotX(lx, ly, ang), RotY(lx, ly, ang), 0.0)
 		j += 1
 	EndWhile
-	Debug.Trace("AGHallTravel: moved the player and " + n + " teammate(s) to " + akTarget + " (" + found.Length + " found; moved:" + moved + " waiting:" + waiting + ")")
+	AG_Native.Log("AGHallTravel: moved the player and " + n + " teammate(s) to " + akTarget + " (" + found.Length + " found; moved:" + moved + " waiting:" + waiting + ")", True)
 EndFunction
 
 Function GoInTo(ObjectReference akTarget)
@@ -140,6 +140,6 @@ ObjectReference Function WaitForDoor(Form akDoorBase)
 		Utility.Wait(0.25)
 		i += 1
 	EndWhile
-	Debug.Trace("AGHallTravel: " + akDoorBase + " was not placed within 10 s of reaching its stair foot")
+	AG_Native.Log("AGHallTravel: " + akDoorBase + " was not placed within 10 s of reaching its stair foot")
 	Return None
 EndFunction

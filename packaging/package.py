@@ -8,13 +8,23 @@
   3. Privacy: every compiled script's header (.pex) names where, by whom and on which computer it was compiled; each gets neutral
      names. Then every file but images, audio and fonts is searched for this machine's paths and the words in PRIVATE_WORDS
      (local.env); any hit refuses.
-  4. The archive's hall folders: "01 Guild Hall Shared", what the two halls hold alike (the same path, the same bytes: nearly all of
-     each, the textures, voices and most meshes), and each hall's own, "02 Guild Hall Riverwood" and "03 Guild Hall Solitude" (its
-     plugin, layout, navmesh, the meshes shaped to its site). Worked out from the files, so it follows whatever the halls hold; it
-     refuses unless the shared folder and each hall's own make up that whole hall exactly, sharing no file.
+  3b. The installer's "Vanilla/Default Textures" choice (vanilla_textures.json): each hall again, staged as "yours/<site>", its meshes that
+     wear a texture with a vanilla original copied with that texture pointed back at the original (retarget_nif.py changes only the
+     paths) and those textures left out, so the player's own replacers show on the hall. The gable heads' necks (AGH2XNeck, a
+     picture of Whiterun's neck carving with the plait grown into it) are first mapped back onto that carving (neck_uv.py), so the
+     player's carving runs from the crossing into the head. Refuses a hall texture the JSON names in
+     neither list, an original the game's texture archives (SKYRIM_DATA) lack or of another aspect than ours, a copy still naming
+     one of ours, and another kind of file naming one of the textures left out.
+  4. The archive's hall folders, three layers each split the same way: what the two halls hold alike (the same path, the same
+     bytes) once, and each hall's own beside it. The base, "01 Guild Hall Shared" with "02 Guild Hall Riverwood" and "03 Guild Hall
+     Solitude": all of a hall but what the texture choice swaps (a hall's own: its plugin, layout, navmesh, the meshes shaped to
+     its site). The hall's own look, "04/05/06 Guild Hall Textures ...": those meshes and their textures as built. "Your texture
+     mods", "07/08/09 Your Textures ...": the retargeted copies of those meshes. Worked out from the files, so it follows whatever
+     the halls hold; it refuses unless the base with either texture layer is that whole hall exactly (no file in two folders), and
+     if any of the nine folders is empty (the installer names each).
   5. docs/ and fomod/ (info.xml with the version filled in), then the zip.
 """
-import argparse, hashlib, os, re, shutil, struct, sys, zipfile
+import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, zipfile
 
 BUILD_ONLY = re.compile(r"(\.esp\.unmerged$|(^|/)hall-owners\.json$)", re.I)
 DOCS = [("docs/TRANSLATING.md", "TRANSLATING.md"), ("LICENSE", "LICENSE.txt"), ("EXCEPTIONS.md", "EXCEPTIONS.md"),
@@ -23,6 +33,43 @@ DOCS = [("docs/TRANSLATING.md", "TRANSLATING.md"), ("LICENSE", "LICENSE.txt"), (
 NOT_SCANNED = (".dds", ".png", ".jpg", ".jpeg", ".fuz", ".wav", ".xwm", ".lip", ".ttf", ".otf", ".woff", ".woff2")
 SHARED = "01 Guild Hall Shared"
 OWN = {"Riverwood": "02 Guild Hall Riverwood", "Solitude": "03 Guild Hall Solitude"}
+LOOK = ("04 Guild Hall Textures Shared", {"Riverwood": "05 Guild Hall Textures Riverwood", "Solitude": "06 Guild Hall Textures Solitude"})
+YOURS = ("07 Your Textures Shared", {"Riverwood": "08 Your Textures Riverwood", "Solitude": "09 Your Textures Solitude"})
+VANILLA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vanilla_textures.json")
+BS = "\\"
+# a texture path in a mesh (a BSShaderTextureSet's strings), with or without its leading textures\
+TEXREF = re.compile(rb"(?i)(?:textures[\\/])?adventurersguild[\\/][\w\\/ .-]*?\.dds|textures[\\/][\w\\/ .-]*?\.dds")
+
+
+def texrefs(p):
+    out = set()
+    for m in TEXREF.finditer(open(p, "rb").read()):
+        t = m.group().decode("latin1").lower().replace("/", BS)
+        out.add(t if t.startswith("textures" + BS) else "textures" + BS + t)
+    return out
+
+
+def vanilla_map():
+    """vanilla_textures.json: (our texture path -> its original's, the names of ours that have none)"""
+    vt = json.load(open(VANILLA, encoding="utf-8"))
+    rmap = {}
+    for k, v in vt["originals"].items():
+        for s in ("", "_n"):
+            rmap[("textures" + BS + "adventurersguild" + BS + "hall2" + BS + k + s + ".dds").lower()] = "textures" + BS + v.replace("/", BS) + s + ".dds"
+    return rmap, {k.lower() for k in vt["originals"]}, {k.lower() for k in vt["ours"]}
+
+
+def dds_aspect(b):
+    h, w = struct.unpack("<II", b[12:20])
+    return w / h
+
+
+def split(riv, sol, shared_top, own_tops):
+    """the two halls' files alike once (the same path, the same bytes), each hall's own beside them"""
+    same = {k for k in riv.keys() & sol.keys() if digest(riv[k]) == digest(sol[k])}
+    return {shared_top: {k: riv[k] for k in same},
+            own_tops["Riverwood"]: {k: p for k, p in riv.items() if k not in same},
+            own_tops["Solitude"]: {k: p for k, p in sol.items() if k not in same}}
 
 
 def files(root):
@@ -135,35 +182,126 @@ def main():
         sys.exit(1)
     print(f"privacy: {len(pex)} compiled scripts given neutral headers; {scanned} files searched, nothing private")
 
-    # 4. the archive's hall folders: the two halls' files alike once, each hall's own beside them (after 3: the scripts' headers
-    # are neutral in the whole halls, and these are copies of them)
+    # 3b. "Vanilla/Default Textures": each hall with its meshes' textures pointed back at their vanilla originals (after 3: copies of the
+    # whole halls, whose scripts' headers are neutral now)
+    rmap, originals, ours = vanilla_map()
+    retarget = os.path.join(a.src, "tools", "HallGen", "blender", "retarget_nif.py")
+    neck_uv = os.path.join(a.src, "tools", "HallGen", "blender", "neck_uv.py")
+    NECK = "textures" + BS + "adventurersguild" + BS + "hall2" + BS + "agh2xneck.dds"
+    data = os.environ.get("SKYRIM_DATA")
+    if not data or not os.path.isdir(data):
+        sys.exit("REFUSED - SKYRIM_DATA (local.env) is not the game's Data folder: the vanilla originals cannot be checked")
+    sys.path.insert(0, os.path.dirname(retarget))
+    import bsa                                             # (tools/HallGen/blender/bsa.py: read-only)
+    vanilla = {}
+    for p in sorted(os.listdir(data)):
+        if re.match(r"(?i)skyrim - textures\d*\.bsa$", p):
+            f, ver, cd, emb, ix = bsa.read_index(os.path.join(data, p))
+            vanilla.update({k: (f, ver, cd, emb, v) for k, v in ix.items()})
+    if not vanilla:
+        sys.exit(f"REFUSED - no Skyrim - Textures*.bsa read in {data}")
+    mf = os.path.join(a.stage, "vanilla_textures.map.json")
+    json.dump(rmap, open(mf, "w", encoding="utf-8"))
+    bad, swapped, checked = [], {}, set()
+    for top, _, _, site in HALLS:
+        hall = halls[top]
+        refs = {k: texrefs(p) for k, p in hall.items() if k.lower().endswith(".nif")}
+        for k, rs in refs.items():
+            for t in rs:
+                if not t.startswith("textures" + BS + "adventurersguild" + BS):
+                    continue
+                name = re.sub(r"_n$", "", os.path.basename(t)[:-4])
+                if name not in originals and name not in ours:
+                    bad.append(f"{site}: {k} wears {t}, which vanilla_textures.json names neither an original's copy nor ours")
+                if t in rmap and t not in checked:     # (the original is in the game's archives, of our copy's aspect)
+                    checked.add(t)
+                    o = vanilla.get(rmap[t].lower())
+                    mine = next((p for r, p in hall.items() if r.replace("/", BS).lower() == t), None)
+                    if o is None:
+                        bad.append(f"{rmap[t]} (the original of {t}) is in none of the game's texture archives")
+                    elif mine is None:
+                        bad.append(f"{site}: {k} wears {t}, which the hall does not hold")
+                    elif abs(dds_aspect(bsa.extract(*o[:4], *o[4])[:20]) - dds_aspect(open(mine, "rb").read(20))) > 1e-6:
+                        bad.append(f"{t} and its original {rmap[t]} are not the same shape: the mesh's UVs fit one of them")
+        swap = {k for k, rs in refs.items() if rs & rmap.keys()}
+        gone = {k for k in hall if k.replace("/", BS).lower() in rmap}
+        # (a texture left out must be named by none of the hall's other files: the plugin, its scripts and data)
+        names = [t.split(BS, 1)[1].encode() for t in rmap if any(r.replace("/", BS).lower() == t for r in gone)]
+        for k, p in hall.items():
+            if not k.lower().endswith(NOT_SCANNED + (".nif",)) and names:
+                b = open(p, "rb").read().lower()
+                bad += [f"{site}: {k} names {n.decode()}, a texture the 'Vanilla/Default Textures' choice leaves out" for n in names if n in b.replace(b"/", b"\\")]
+        out = os.path.join(a.stage, "yours", site)
+        for k, p in hall.items():
+            if k in gone:
+                continue
+            dst = os.path.join(out, k)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if k in swap:
+                if NECK in refs[k] and NECK in rmap:          # (the necks onto the carving first; only their UV and tangent bytes)
+                    n_ = subprocess.run([sys.executable, neck_uv, p, dst + ".neck"], capture_output=True, text=True)
+                    if n_.returncode:
+                        bad.append(f"{site}: {k}'s necks did not map onto the carving: {(n_.stdout + n_.stderr).strip()[-200:]}")
+                        continue
+                    r = subprocess.run([sys.executable, retarget, dst + ".neck", dst, mf], capture_output=True, text=True)
+                    os.unlink(dst + ".neck")
+                else:
+                    r = subprocess.run([sys.executable, retarget, p, dst, mf], capture_output=True, text=True)
+                after = texrefs(dst)
+                if r.returncode or after & rmap.keys() or after != {rmap.get(t, t) for t in refs[k]}:
+                    bad.append(f"{site}: {k} did not retarget cleanly: {(r.stdout + r.stderr).strip()[-200:]}; still ours: {sorted(after & rmap.keys())[:3]}")
+                m = leak.search(open(dst, "rb").read())
+                if m:
+                    bad.append(f"{site}: the retargeted {k} names this machine or a private word (at byte {m.start()})")
+            else:
+                try:
+                    os.link(p, dst)                        # (the same file: a link saves copying the hall a third time)
+                except OSError:
+                    shutil.copy2(p, dst)
+        swapped[site] = (swap, gone)
+    if bad:
+        print(f"REFUSED - the 'Vanilla/Default Textures' halls ({len(bad)}):", *bad[:40], sep="\n  ")
+        sys.exit(1)
+    yours = {site: files(os.path.join(a.stage, "yours", site)) for site in ("Riverwood", "Solitude")}
+    print(f"your texture mods: {len(checked)} textures pointed at their vanilla originals (each in the game's archives, of the same aspect); "
+          + "; ".join(f"{s}: {len(swapped[s][0])} meshes retargeted, {len(swapped[s][1])} textures left out" for s in ("Riverwood", "Solitude")))
+
+    # 4. the archive's hall folders: three layers, each the two halls' files alike once and each hall's own beside them
     riv, sol = halls["full/Riverwood"], halls["full/Solitude"]
-    same = {k for k in riv.keys() & sol.keys() if digest(riv[k]) == digest(sol[k])}
-    split = {SHARED: {k: riv[k] for k in same},
-             OWN["Riverwood"]: {k: p for k, p in riv.items() if k not in same},
-             OWN["Solitude"]: {k: p for k, p in sol.items() if k not in same}}
-    for top, fs in split.items():
+    swaps = {"Riverwood": swapped["Riverwood"][0] | swapped["Riverwood"][1], "Solitude": swapped["Solitude"][0] | swapped["Solitude"][1]}
+    layer = {"base": {s: {k: p for k, p in h.items() if k not in swaps[s]} for s, h in (("Riverwood", riv), ("Solitude", sol))},
+             "look": {s: {k: p for k, p in h.items() if k in swaps[s]} for s, h in (("Riverwood", riv), ("Solitude", sol))},
+             "yours": {s: {k: p for k, p in yours[s].items() if k in swapped[s][0]} for s in ("Riverwood", "Solitude")}}
+    folders = {}
+    for name, (shared_top, own_tops) in (("base", (SHARED, OWN)), ("look", LOOK), ("yours", YOURS)):
+        folders.update(split(layer[name]["Riverwood"], layer[name]["Solitude"], shared_top, own_tops))
+    for top, fs in folders.items():
         for k, p in fs.items():
             dst = os.path.join(a.stage, top, k)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(p, dst)
-    bad = []
-    for site, whole in (("Riverwood", riv), ("Solitude", sol)):
-        shared_, own = files(os.path.join(a.stage, SHARED)), files(os.path.join(a.stage, OWN[site]))
-        both = set(k.lower() for k in shared_) & set(k.lower() for k in own)
-        bad += [f"{site}: in the shared folder and in its own: {k}" for k in sorted(both)]
-        got = {**shared_, **own}
-        if set(got) != set(whole):
-            bad.append(f"{site}: shared + its own is not the whole hall: {len(set(got) - set(whole))} extra, {len(set(whole) - set(got))} missing")
-        else:
-            bad += [f"{site}: differs from the whole hall: {k}" for k in sorted(whole) if digest(got[k]) != digest(whole[k])]
+    bad = [f"{top}: empty (the installer names it)" for top in folders if not files(os.path.join(a.stage, top))]
+    for site in ("Riverwood", "Solitude"):
+        for what, whole, tops in (("the hall's own look", halls["full/" + site], (LOOK[0], LOOK[1][site])),
+                                  ("your texture mods", yours[site], (YOURS[0], YOURS[1][site]))):
+            parts = [files(os.path.join(a.stage, t)) for t in (SHARED, OWN[site]) + tops]
+            seen = {}
+            for t, fs in zip((SHARED, OWN[site]) + tops, parts):
+                for k in fs:
+                    if k.lower() in seen:
+                        bad.append(f"{site}, {what}: {k} in {seen[k.lower()]} and in {t}")
+                    seen[k.lower()] = t
+            got = {k: p for fs in parts for k, p in fs.items()}
+            if set(got) != set(whole):
+                bad.append(f"{site}, {what}: its folders are not the whole hall: {len(set(got) - set(whole))} extra, {len(set(whole) - set(got))} missing")
+            else:
+                bad += [f"{site}, {what}: differs from the whole hall: {k}" for k in sorted(whole) if digest(got[k]) != digest(whole[k])]
     if bad:
         print(f"REFUSED - the hall folders do not make up the halls ({len(bad)}):", *bad[:40], sep="\n  ")
         sys.exit(1)
     size = lambda fs: sum(os.path.getsize(p) for p in fs.values()) / 1e6
-    print(f"halls: {len(same)} files ({size(split[SHARED]):.0f} MB) shared; Riverwood's own {len(split[OWN['Riverwood']])} "
-          f"({size(split[OWN['Riverwood']]):.1f} MB), Solitude's own {len(split[OWN['Solitude']])} ({size(split[OWN['Solitude']]):.1f} MB); "
-          f"shared + each hall's own is that whole hall, byte for byte")
+    print("halls: " + "; ".join(f"{top} {len(fs)} files ({size(fs):.1f} MB)" for top, fs in folders.items())
+          + "; the base with either texture layer is that whole hall, byte for byte")
 
     # 5. docs, the installer, the archive
     docs = os.path.join(a.stage, "docs")
@@ -181,7 +319,7 @@ def main():
     n = 0
     tmp = a.out + ".part"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for top in ("fomod", "00 Core", SHARED, OWN["Riverwood"], OWN["Solitude"], "docs"):
+        for top in ("fomod", "00 Core", *folders, "docs"):
             for k, p in sorted(files(os.path.join(a.stage, top)).items()):
                 z.write(p, f"{top}/{k}")
                 n += 1

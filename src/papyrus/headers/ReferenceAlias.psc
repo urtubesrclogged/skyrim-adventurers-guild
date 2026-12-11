@@ -3,3 +3,4 @@
 ScriptName ReferenceAlias Extends Alias Hidden
 ObjectReference Function GetReference() native
 Function ForceRefTo(ObjectReference akNewRef) native
+Function Clear() native

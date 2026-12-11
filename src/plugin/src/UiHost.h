@@ -77,4 +77,10 @@ namespace AG::UiHost
 
 	// Draw a_top over a_below (a notice over the open counter). Magelight UI's notice layer already is.
 	void KeepAbove(Handle a_top, Handle a_below);
+
+	// Magelight UI 1.11.0 and newer: the page's row in Magelight UI's list of mod pages (its toggle key, PageUp, while no
+	// page is open). A page is in that list only while this has put it there: a_title nullptr takes it out again. a_icon is
+	// a picture in the pages' folder ("tex/emblem_list.png"), nullptr for the title's first letter. a_pick runs on the game
+	// thread once the list has closed, and opens the page itself. Nothing on Prisma UI or an older Magelight UI.
+	void SetListed(Handle a_view, const char* a_title, const char* a_icon, Closed a_pick);
 }

@@ -19,7 +19,7 @@ ActorBase Property HeadlessBase Auto        ; the hagraven's body once her head 
 MiscObject Property TrophyItem Auto
 Float Property ArmorAdd = 0.0 Auto          ; Damage Resist added at spawn
 Float[] Property Spot Auto                  ; x, y, z, angle in Tamriel
-ObjectReference Property Anchor Auto        ; under the hall's floor: where the creature is made, disabled, before it moves
+ObjectReference Property Anchor Auto        ; under the hall's floor: where the trophy is made, disabled, before it goes to the creature
 Form Property XMarker Auto
 GlobalVariable Property IntroGlobal Auto    ; 1 once Willem has explained the trials (his intro plays on the first only)
 ReferenceAlias Property CreatureAlias Auto
@@ -27,6 +27,8 @@ ReferenceAlias Property TrophyAlias Auto
 ReferenceAlias Property SpotAlias Auto
 
 Float Property NearSpot = 6000.0 Auto       ; how near the player comes before a missing creature is placed again
+
+Bool HeadlessDue = False                    ; the hagraven's body waits for the swap until nothing holds it (Headless)
 
 Function Begin()
 	If GetStage() >= 10
@@ -62,8 +64,11 @@ Function PlaceCreature()
 		SpotAlias.ForceRefTo(spotRef)
 	EndIf
 	SetLevel()
-	Actor c = Anchor.PlaceAtMe(CreatureBase, 1, True, True) as Actor
+	; made at the spot, as vanilla's quests create their creatures at a marker: an actor made in play has its home where it
+	; was made, and with nothing else to do it walks back there (made under the hall's floor, it walked to the hall)
+	Actor c = spotRef.PlaceAtMe(CreatureBase, 1, True, True) as Actor
 	CreatureAlias.ForceRefTo(c)
+	CreatureFactionsOnly(c)
 	If ArmorAdd > 0.0
 		c.ModActorValue("DamageResist", ArmorAdd)
 	EndIf
@@ -73,7 +78,6 @@ Function PlaceCreature()
 		TrophyAlias.ForceRefTo(t)
 	EndIf
 	c.AddItem(t, 1, True)
-	c.MoveTo(spotRef)
 	c.Enable()
 EndFunction
 
@@ -82,9 +86,24 @@ Function SetLevel()
 	AG_Native.SetUniqueLevel(CreatureBase, AG_Native.GetRankLevel(RankIndex))
 EndFunction
 
+; Dawnguard's armored troll, which the C creature copies, is in DLC1HunterFaction (allied to itself), and the player
+; joins it with the Dawnguard: the troll then counted the player as a friend and never fought. The plugin's copy no
+; longer has it, but a save that holds its own faction list for the creature keeps it; the creature is unique, so its
+; faction change is saved with it
+Function CreatureFactionsOnly(Actor c)
+	Faction hunter = Game.GetFormFromFile(0x003375, "Dawnguard.esm") as Faction   ; DLC1HunterFaction
+	If c && hunter && c.IsInFaction(hunter)
+		c.RemoveFromFaction(hunter)
+	EndIf
+EndFunction
+
 Function GameLoaded()
 	If GetStage() >= 20 && GetStage() < 100
 		SetLevel()
+		Actor c = CreatureAlias.GetActorRef()
+		If c && !c.IsDead()
+			CreatureFactionsOnly(c)
+		EndIf
 	EndIf
 	If GetStage() == 20
 		RegisterForSingleUpdate(10.0)
@@ -92,6 +111,10 @@ Function GameLoaded()
 EndFunction
 
 Event OnUpdate()
+	If HeadlessDue
+		Headless()
+		Return
+	EndIf
 	If GetStage() != 20
 		Return
 	EndIf
@@ -100,7 +123,7 @@ Event OnUpdate()
 		ObjectReference spotRef = SpotAlias.GetReference()
 		If spotRef && Game.GetPlayer().GetDistance(spotRef) < NearSpot
 			If c
-				c.Delete()
+				AG_Native.TakeAway(c)   ; deleted at the next load, never in play
 			EndIf
 			CreatureAlias.Clear()
 			PlaceCreature()
@@ -136,12 +159,20 @@ Function TrophyTaken()
 	EndIf
 EndFunction
 
-; her body as vanilla's Glenmoril witches': the headless one in its place, with what she carried
+; her body as vanilla's Glenmoril witches': the headless one in its place, with what she carried. The swap waits until
+; nothing holds the body (AG_Native.FreeToGo: another's package aimed at it, a loading screen), asked again each second
 Function Headless()
 	Actor body = CreatureAlias.GetActorRef()
 	If !body
+		HeadlessDue = False
 		Return
 	EndIf
+	If !AG_Native.FreeToGo(body)
+		HeadlessDue = True
+		RegisterForSingleUpdate(1.0)
+		Return
+	EndIf
+	HeadlessDue = False
 	Actor h = body.PlaceAtMe(HeadlessBase, 1, False, True) as Actor
 	If !h
 		Return
@@ -151,8 +182,7 @@ Function Headless()
 	h.KillSilent()
 	body.RemoveAllItems(h, False, True)
 	CreatureAlias.Clear()
-	body.Disable()
-	body.Delete()
+	AG_Native.TakeAway(body)   ; deleted at the next load, never in play
 EndFunction
 
 Function HandedIn()
@@ -193,7 +223,8 @@ Function Tidy()
 EndFunction
 
 ; MCM > Promotion Trials off (the DLL calls this on a running trial): the trial ends, its creature (alive) and trophy go,
-; and the player may promote at once
+; and the player may promote at once. The creature is taken out of its fight first: one fighting goes only once its fight
+; is over (AG_Native.TakeAway)
 Function Cancel()
 	Int s = GetStage()
 	If s < 10 || s >= 100
@@ -201,9 +232,11 @@ Function Cancel()
 	EndIf
 	Actor c = CreatureAlias.GetActorRef()
 	If c && !c.IsDead()
-		c.Disable()
-		c.Delete()
+		c.SetActorValue("Aggression", 0)
+		c.StopCombat()
+		AG_Native.TakeAway(c)
 	EndIf
+	HeadlessDue = False
 	ObjectReference t = TrophyAlias.GetReference()
 	TrophyAlias.Clear()
 	If t

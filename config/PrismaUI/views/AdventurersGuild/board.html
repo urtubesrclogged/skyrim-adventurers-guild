@@ -88,6 +88,7 @@
   .row:nth-child(3n)::before { transform: scaleY(-1); }
   .row .tier { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 22px;
                border: 1px solid rgba(58, 44, 27, 0.55); color: var(--paper-ink); background: rgba(90, 66, 36, 0.10); }
+  .row .tier img.unranked { height: 34px; }  /* a townsfolk request: the Guild sets it no rank */
   .row .tier.wax { color: var(--wax); border-color: rgba(142, 43, 31, 0.6); }
   .row .body { flex: 1; min-width: 0; }
   .row .title { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 4px; margin-top: -4px; }
@@ -164,7 +165,8 @@ window.agStrings = (json) => {
      bounties: [{ id, tier, title, hold, holdName, place, state }],          (the Jarls', one a hold; "offer" = posted)
      requests: [{ city, hold, holdName }], requestWhy?: string,              (the holds whose Jarl may be asked for a bounty; why none can be)
      notices: [{ id, tier, title, place, sketch? }] | null,                  (The Notice Board, province-wide)
-     boards: { missives, notices } }                                        (which sections there are) */
+     petitions: [{ id, title, who, place, city, hold, holdName }],           (townsfolk requests, with SkyrimNet: unranked)
+     boards: { missives, notices, petitions } }                             (which sections there are) */
 let data = { letter: "", holds: [], postings: [], bounties: [], notices: null, boards: { missives: true, notices: false } };
 let qsec = "board", qhold = "@all", qrank = "", qsort = "high", holdPick = false, pg = 0, open = null;
 
@@ -173,7 +175,10 @@ function sections() {
   const b = data.boards || {};
   return [{ id: "bounties", name: t("$AG_UI_Bounties", "Bounties"), items: (data.bounties || []).filter((x) => x.state === "offer").map((x) => ({ ...x, kind: "bounty" })), byHold: true },
           b.missives !== false && { id: "board", name: t("$AG_UI_Missives", "Missives"), items: data.postings || [], byHold: true },
-          b.notices && { id: "notices", name: t("$AG_UI_ProvincialNotices", "Provincial Notices"), items: data.notices || [], byHold: false }].filter(Boolean);
+          b.notices && { id: "notices", name: t("$AG_UI_ProvincialNotices", "Provincial Notices"), items: data.notices || [], byHold: false },
+          /* a townsperson's request has no rank (what it is worth is known when it is done): no rank filter or sort, by hold */
+          b.petitions && { id: "petitions", name: t("$AG_UI_Petitions", "Townsfolk Requests"), items: (data.petitions || []).map((x) => ({ ...x, kind: "petition" })),
+                           byHold: true, noRank: true }].filter(Boolean);
 }
 function rowHtml(p, sec) {
   /* a bounty to request from a hold's Jarl: nothing of it shown before it is taken, as the steward's "I'm looking for
@@ -182,6 +187,13 @@ function rowHtml(p, sec) {
     <button class="btn" data-action="newbounty:${esc(p.req.city)}">${esc(t("$AG_UI_Request", "Request"))}</button></div>`;
   if (p.why) return `<div class="row req"><span class="ask">${esc(p.why)}</span></div>`;
   const allHolds = sec.byHold && qhold === "@all";
+  if (p.kind === "petition") {  /* who asks and where they live; with every hold shown, the hold too unless the place is its name */
+    const place = allHolds && p.holdName && p.holdName !== p.place ? (p.place ? t("$AG_UI_PetitionPlaceHold", "{0}, {1}", p.place, p.holdName) : p.holdName) : p.place;
+    const meta = place ? t("$AG_UI_PetitionMeta", "Request from {0} · Unranked · {1}", p.who, place) : t("$AG_UI_PetitionMetaNoPlace", "Request from {0} · Unranked", p.who);
+    return `<div class="row"><span class="tier"><img class="unranked" src="tex/board/unranked_ink.png" alt=""></span><div class="body"><div class="title">${esc(p.title)}</div>
+      <div class="detail">${esc(meta)}</div></div>
+    <button class="btn" data-note="${esc(p.id)}">${esc(t("$AG_UI_Details", "Details"))}</button><button class="btn" data-take="${esc(p.id)}">${esc(t("$AG_UI_Take", "Take"))}</button></div>`;
+  }
   const detail = p.kind === "bounty" ? `<span class="j">${esc(t("$AG_UI_JarlsBounty", "Jarl's Bounty"))}</span> · ${esc(t("$AG_UI_GBoardRowRankHold", "Rank {0} · {1}", p.tier, allHolds ? p.holdName : (p.place || p.holdName)))}`
     : sec.id === "notices" ? esc(t("$AG_UI_NoticeDetail", "Guild Notice · Rank {0} · posted across the province", p.tier))
     : !p.city ? esc(t("$AG_UI_HallPostFor", "Guild Missive · Rank {0} · posted for {1}", p.tier, p.holdName)) /* posted in the hall itself */
@@ -200,8 +212,8 @@ function render() {
   const have = RANKS.split("").filter((r) => items.some((p) => p.tier === r));
   if (qrank && !have.includes(qrank)) qrank = "";
   items = items.filter((p) => !qrank || p.tier === qrank);
-  const rk = (p) => RANKS.indexOf(p.tier || "E");
-  items = items.slice().sort((a, b) => qsort === "high" ? rk(b) - rk(a) : rk(a) - rk(b));
+  const rk = (p) => RANKS.indexOf(p.tier || "E"), ho = (p) => (data.holds || []).findIndex((h) => h.key === p.hold);
+  items = items.slice().sort((a, b) => sec.noRank ? ho(a) - ho(b) : qsort === "high" ? rk(b) - rk(a) : rk(a) - rk(b));
   const n = items.length;
   if (sec.id === "bounties") {  // after the posted ones, whatever the rank filter: a request for each hold with none running
     items = [...items, ...(data.requests || []).filter((r) => qhold === "@all" || r.hold === qhold).map((r) => ({ req: r }))];
@@ -214,9 +226,9 @@ function render() {
     <span class="count">${esc(t("$AG_UI_GBoardPosted", "{0} posted", n))}</span></div>`;
   const filt = `<div class="qfilter">` +
     (sec.byHold ? `<button class="btn qhold ${holdPick ? "open" : ""}" data-qpick="1">${esc(t("$AG_UI_HoldPick", "Hold:"))} <span class="v">${esc(holdName(qhold))}</span> ${holdPick ? "&#x25B4;" : "&#x25BE;"}</button>` : "") +
-    `<div class="qsec"><button data-qrank="" class="${qrank ? "" : "on"}">${esc(t("$AG_UI_AllRanks", "All ranks"))}</button>` +
+    (sec.noRank ? "" : `<div class="qsec"><button data-qrank="" class="${qrank ? "" : "on"}">${esc(t("$AG_UI_AllRanks", "All ranks"))}</button>` +
     have.map((r) => `<button class="r ${qrank === r ? "on" : ""}" data-qrank="${r}">${r}</button>`).join("") + `</div>` +
-    `<div class="qsec"><button data-qsort="1">${esc(qsort === "high" ? t("$AG_UI_SortHigh", "Highest rank first") : t("$AG_UI_SortLow", "Lowest rank first"))}</button></div></div>`;
+    `<div class="qsec"><button data-qsort="1">${esc(qsort === "high" ? t("$AG_UI_SortHigh", "Highest rank first") : t("$AG_UI_SortLow", "Lowest rank first"))}</button></div>`) + `</div>`;
   const cnt = (k) => k === "@all" ? sec.items.length : sec.items.filter((p) => p.hold === k).length;
   const pick = holdPick && sec.byHold ? `<div class="holdpop"><div class="h">${esc(t("$AG_UI_ChooseHold", "Choose a hold to see only its postings."))}</div><div class="holdgrid">` +
     [{ key: "@all", name: t("$AG_UI_AllSkyrim", "All Skyrim") }, ...(data.holds || [])].map((h) =>
@@ -232,7 +244,10 @@ function render() {
        : `<div class="empty">${esc(data.registered === false ? (data.regHallOnly !== false
                                 ? t("$AG_UI_GBoardNotRegHall", "The Guild's work is for registered adventurers. The clerks at the counter here will sign you up.")
                                 : t("$AG_UI_GBoardNotRegAny", "The Guild's work is for registered adventurers. The clerks at the counter here, or any innkeeper, will sign you up."))
+                                                            : sec.id === "petitions" ? (qhold === "@all" ? t("$AG_UI_PetitionsEmptyAll", "Nobody in Skyrim has asked the Guild for help right now.")
+                                                                                                         : t("$AG_UI_PetitionsEmpty", "Nobody in {0} has asked the Guild for help right now.", holdName(qhold)))
                                                             : t("$AG_UI_GBoardEmpty", "Nothing posted for you here today. Try another hold, or come back after the next courier."))}` +
+           (data.registered !== false && sec.id === "petitions" ? `<br/>${esc(t("$AG_UI_PetitionsEmpty2", "The Guild hears of new requests every few days."))}` : "") +
            /* Missives posts a hold's work only on its own board, while someone stands at it */
            (data.registered !== false && sec.id === "board" ? `<br/>${esc(t("$AG_UI_HallBoardEmpty2", "The hall posts each hold's work every few days, and a town's board adds its own when someone stops to read it."))}` : "") + `</div>`) + foot + pick;
   fitText();
@@ -254,10 +269,12 @@ function renderReader() {
   const r = $("reader");
   if (!open) { r.classList.remove("on"); r.innerHTML = ""; paint(); return; }
   const f = find(open.id), p = f ? f.p : open;
-  const meta = [p.holdName, p.place, p.tier ? t("$AG_UI_GBoardRank", "Rank {0}", p.tier) : ""].filter(Boolean).join(" · ");
-  r.innerHTML = `<div class="leaf">${p.tier ? `<img class="stamp" src="tex/board/rank_${esc(p.tier)}.png">` : ""}
+  const meta = p.kind === "petition" ? (p.place ? t("$AG_UI_PetitionMeta", "Request from {0} · Unranked · {1}", p.who, p.holdName && p.holdName !== p.place ? t("$AG_UI_PetitionPlaceHold", "{0}, {1}", p.place, p.holdName) : p.place)
+                                               : t("$AG_UI_PetitionMetaNoPlace", "Request from {0} · Unranked", p.who))
+    : [p.holdName, p.place, p.tier ? t("$AG_UI_GBoardRank", "Rank {0}", p.tier) : ""].filter(Boolean).join(" · ");
+  r.innerHTML = `<div class="leaf">${p.tier ? `<img class="stamp" src="tex/board/rank_${esc(p.tier)}.png">` : p.kind === "petition" ? `<img class="stamp" src="tex/board/unranked.png">` : ""}
       <h3>${esc(open.title || p.title)}</h3><div class="meta">${esc(meta)}</div>
-      <div class="text">${esc(open.text || "...")}</div></div>
+      <div class="text">${esc(open.text || "...")}</div>${p.kind === "petition" ? `<div class="meta">${esc(t("$AG_UI_PetitionHint", "Taking a request marks the person in your journal. Speak with them to hear it out; bring the Guild your report when the work is done."))}</div>` : ""}</div>
     <div class="rbar"><button class="btn" data-take="${esc(open.id)}">${esc(t("$AG_UI_Take", "Take"))}</button>
       <button class="btn" data-action="back">${esc(t("$AG_UI_GBoardBack", "Back to the board"))}</button></div>`;
   r.classList.add("on");

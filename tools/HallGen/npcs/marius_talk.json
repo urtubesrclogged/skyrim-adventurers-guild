@@ -16,8 +16,8 @@
      "says": {
       "AGHallResidentVeteran": {
        "": [
-        "See the Cold Hearth? That was us. Above us, the Frostbitten and the Horker Company, and I'll not hear a word against either.",
-        "We chased them for three years. Never caught them."
+        "See the Cold Hearth? That was us. Up top, the Frostbitten, and I'll not hear a word against them.",
+        "We chased them for three years. Never caught them. The Horker Company and Bane of the Rift came long after and climbed past us. Earned it, too."
        ]
       }
      },
@@ -45,7 +45,7 @@
     {
      "id": "LBMa2",
      "parent": "LBMa0",
-     "prompt": "What about the two above you on the leaderboard?",
+     "prompt": "What about the three above you on the leaderboard?",
      "rank": null,
      "gate": [
       "member"
@@ -54,8 +54,10 @@
      "says": {
       "AGHallResidentVeteran": {
        "": [
-        "The Frostbitten were the best party this hall ever had. The Horker Company were even more stubborn than the Hearth.",
-        "Between them they kept us behind, and I was just proud to be among them. Sadly, we lost the lot of them in the war... just like my own party."
+        "The Frostbitten were the best party this hall ever had. They kept us behind, and I was just proud to be among them.",
+        "We lost them in the war... just like my own party. The Horker Company came along years later, even more stubborn than the Hearth.",
+        "Held together near twenty years, till this war split them. And Bane of the Rift?",
+        "Bane of every adventuring party they blew past on their way up the board. They were something else."
        ]
       }
      },

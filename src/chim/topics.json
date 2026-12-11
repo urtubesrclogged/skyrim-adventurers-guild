@@ -33,6 +33,10 @@
    "topic": "Guild parties' leader board",
    "aliases": "leader board, party standings, which party leads, Golden Hand's standing"
   },
+  "ag_named_parties": {
+   "topic": "Leader board parties on the road",
+   "aliases": "Grey Lanterns, Stormbringers, Iron Oath, Ashfall Company, Skeever Kings, Mead and Steel, Torn Page"
+  },
   "ag_counters": {
    "topic": "Guild counters",
    "aliases": "Guild counter, Guild reps, innkeeper reps"
@@ -149,6 +153,14 @@
    "topic": "Adventurers on the roads",
    "aliases": "wandering adventurers"
   },
+  "ag_hold_stamps_hall": {
+   "topic": "Hold stamps at the Guild Hall",
+   "aliases": "stamp at the Guild Hall, a hold with no one to stamp"
+  },
+  "ag_adventurer_company": {
+   "topic": "Adventurers dealing with one another",
+   "aliases": "travelling with adventurers, trading with adventurers, a party's job"
+  },
   "ag_dungeon_dead": {
    "topic": "Dead adventurers' cards",
    "aliases": "bloodied guild card, lost adventurers"
@@ -160,6 +172,10 @@
   "ag_notices": {
    "topic": "Guild notices",
    "aliases": "notice board, Guild notice"
+  },
+  "ag_townsfolk_requests": {
+   "topic": "Townsfolk requests",
+   "aliases": "townsfolk request, request to the Guild, Guild request"
   },
   "ag_monster_hunts": {
    "topic": "Monster hunt contracts",

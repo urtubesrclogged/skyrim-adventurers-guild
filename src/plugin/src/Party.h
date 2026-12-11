@@ -25,6 +25,9 @@ namespace AG::Party
 	// (kept as an offset in its stats, so a deed after this still adds; false when there is no active party)
 	bool ActiveRenown(float& a_points, std::string& a_name);
 	bool SetRenown(float a_value);
+	void AddChallengeRenown(float a_amount);           // a challenge with another party won (+) or lost (-) (Challenge.cpp)
+	void AddRescueRenown(float a_amount);              // a party in trouble helped with the party along (Rescue.cpp)
+	void AddTagAlongRenown(float a_amount);            // a tag-along's dungeon done with the party along (TagAlong.cpp)
 	std::string Add(RE::Actor* a_actor);                // an eligible follower (see Eligible)
 	std::string Remove(const std::string& a_key);       // an active member, by Adventurers::StableKey
 	// A follower at the player's side who is not a Guild member, registered at a counter for the registration fee (2.0:
@@ -65,7 +68,8 @@ namespace AG::Party
 	// SkyrimNet ag_party(actor): the player's party (name, members, Bond, renown) and this actor's own tie to a party.
 	std::string    SkyrimNetJson(RE::Actor* a_actor);
 	// For SkyrimNet's native decorators (SkyrimNetData): an NPC's tie as one number, their rank in AG_SkyrimNetPartyFaction
-	// (-1 none, 0..4 an active member at that Bond tier, 10 + n a former member of parties[n]); and the player's side:
+	// (-1 none, 0..4 an active member at that Bond tier, 10 + n a former member of parties[n], below 100: the ranks from
+	// Visitors::kPartyTieLeads up are the random parties'); and the player's side:
 	// SkyrimNetJson's party summary, plus every party's name oldest first ("parties") and the tier words ("bondWords").
 	int            SkyrimNetTie(RE::Actor* a_actor);
 	nlohmann::json SkyrimNetState();

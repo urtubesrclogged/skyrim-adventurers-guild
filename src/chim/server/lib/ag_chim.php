@@ -8,7 +8,7 @@
 // plugin; never a hook name (HerikaServer loads hook file names from every folder of ext/).
 //
 // AdventurersGuild.dll POSTs the Guild's state to api/state.php (the player's record and party, and the people near the
-// player: their guild rank, bio line, party tie and the factions the lore depends on). From it:
+// player: their guild rank, bio line, party tie, a random party's name and the factions the lore depends on). From it:
 //   - Oghma: the knowledge pack's general entries (and those of the other mods that are loaded), seeded into CHIM's own
 //     Oghma, which brings one in when the talk names its topic;
 //   - context_pre.php: the speaker's own standing, a counter keeper's view of the player's record, the lore only some
@@ -169,6 +169,37 @@ function agChimTalkIsGuild(): bool
     return (bool)preg_match('/\b(adventur\w*|guild|missives?|bount(y|ies)|merit|guild card|promot\w*|\b[EDCBAS]-rank)\b/i', $text);
 }
 
+// The party leader board's news (the state's boardNews: this save's lines, LeaderBoard::News), for the Guild's people only
+// (a rank or a retired one, a party tie, a counter, the hall's own: SkyrimNet's condition on the same world knowledge), and
+// only when the talk is about the Guild, the board or the parties, as SkyrimNet brings it in only when the talk turns to it
+function agChimBoardNews(array $state, array $me, bool $guildTalk): array
+{
+    $news = array_values(array_filter(array_map('strval', $state['boardNews'] ?? []), static fn($l) => $l !== ''));
+    if (!$news) {
+        return [];
+    }
+    $standing = (int)($me['standing'] ?? -1);
+    $tie = (int)($me['tie'] ?? -1);
+    $guild = ($standing >= 0 && $standing <= 15) || $tie >= 0
+        || array_intersect(['AG_GuildLiaisonFaction', 'AGHallClerkFaction', 'AGHall2GuildFaction'], $me['factions'] ?? []);
+    if (!$guild) {
+        return [];
+    }
+    if (!$guildTalk) {
+        $text = '';
+        $request = $GLOBALS['gameRequest'] ?? null;
+        if (is_array($request) && is_string($request[3] ?? null)) {
+            $text = $request[3];
+        }
+        $party = (string)($state['party']['name'] ?? '');
+        if (!preg_match('/\b(leader ?board|golden hand|standings|rankings|part(y|ies))\b/i', $text)
+            && ($party === '' || stripos($text, $party) === false)) {
+            return [];
+        }
+    }
+    return $news;
+}
+
 function agChimLetter(array $state, int $standing): string
 {
     $letters = $state['letters'] ?? ['E', 'D', 'C', 'B', 'A', 'S'];
@@ -304,6 +335,7 @@ function agChimActionsAllowed(?array $state, ?array $me, string $speaker): array
     $keeper = $rep || $clerk;
     $hallOnly = $state['hallOnly'] ?? [];
     $standing = (int)($me['standing'] ?? -1);
+    $adv = is_array($me['adv'] ?? null) ? $me['adv'] : null;
     return [
         'ExtCmdAGChim_OpenCounter' => $keeper && $registered,
         'ExtCmdAGChim_Register'    => ($clerk || ($rep && empty($hallOnly['registration']))) && !$registered,
@@ -313,6 +345,19 @@ function agChimActionsAllowed(?array $state, ?array $me, string $speaker): array
         'ExtCmdAGChim_ShowCard'    => $me !== null && $standing >= 0 && $standing <= 5,
         'ExtCmdAGChim_Join'        => $state !== null && $speaker !== '' && $speaker !== 'The Narrator' && $standing < 0 && !$keeper
             && !in_array('GuardDialogueFaction', $factions, true),
+        // a random adventurer's (2.0): what the game says their AI may do now (ChimData Near "adv", AdvActions.cpp, the same
+        // codes as SkyrimNet's ag_adv_* decorators): join 2 yes free, 3 yes for a fee, 0 a no free, 1 a no for a fee; job 1
+        // a job, 0 none but they could be talked into one; tag 1 a declined invitation, 2 on the walk, 3 the job under way
+        'ExtCmdAGChim_AdvJoin'             => $adv !== null && (int)($adv['join'] ?? -1) === 2,
+        'ExtCmdAGChim_AdvJoinFee'          => $adv !== null && (int)($adv['join'] ?? -1) === 3,
+        'ExtCmdAGChim_AdvJoinReluctant'    => $adv !== null && (int)($adv['join'] ?? -1) === 0,
+        'ExtCmdAGChim_AdvJoinFeeReluctant' => $adv !== null && (int)($adv['join'] ?? -1) === 1,
+        'ExtCmdAGChim_AdvTrade'            => $adv !== null && !empty($adv['trade']),
+        'ExtCmdAGChim_AdvJob'              => $adv !== null && (int)($adv['job'] ?? -1) === 1,
+        'ExtCmdAGChim_AdvJobReluctant'     => $adv !== null && (int)($adv['job'] ?? -1) === 0,
+        'ExtCmdAGChim_AdvRejoin'           => $adv !== null && (int)($adv['tag'] ?? 0) === 1,
+        'ExtCmdAGChim_AdvLead'             => $adv !== null && (int)($adv['tag'] ?? 0) === 2,
+        'ExtCmdAGChim_AdvAbandon'          => $adv !== null && (int)($adv['tag'] ?? 0) >= 2,
     ];
 }
 
@@ -364,6 +409,16 @@ function agChimInjectPrompt(): void
         } elseif ($tie >= 10 && isset($party['parties'][$tie - 10])) {
             $own[] = "Once travelled with $player in the adventuring party " . $party['parties'][$tie - 10];
         }
+        // a random party, named by the DLL as it was made (the state's near[].band: SkyrimNet's "bands" for this person)
+        $band = $me['band'] ?? null;
+        if (is_array($band) && (string)($band['name'] ?? '') !== '') {
+            if (!empty($band['leads'])) {
+                $own[] = 'Leads the adventuring party ' . $band['name'] . '; its members: ' . ($band['members'] ?? '') . ' (background; mention only when it is relevant)';
+            } else {
+                $own[] = 'A member of the adventuring party ' . $band['name'] . ((string)($band['leader'] ?? '') !== '' ? ', led by ' . $band['leader'] : '')
+                    . '; its members: ' . ($band['members'] ?? '') . ' (background; mention only when it is relevant)';
+            }
+        }
         $clerk = in_array('AGHallClerkFaction', $me['factions'] ?? [], true);
         if ($clerk || in_array('AG_GuildLiaisonFaction', $me['factions'] ?? [], true)) {
             $own[] = ($clerk ? 'Keeps the counter of the Adventurers Guild Hall as one of its clerks' : "Keeps this hold's Adventurers Guild counter as its licensed liaison")
@@ -375,6 +430,7 @@ function agChimInjectPrompt(): void
         if ($guildTalk) {
             $own = array_merge($own, agChimFactionLore($me['factions'] ?? [], (bool)($state['hallInstalled'] ?? true), agChimSite($state)));
         }
+        $own = array_merge($own, agChimBoardNews($state, $me, $guildTalk));
     }
     if ($own) {
         chimRegisterPromptInjection('character_bottom', 'adventurersguild.standing', "\n- " . implode("\n- ", $own), 120);

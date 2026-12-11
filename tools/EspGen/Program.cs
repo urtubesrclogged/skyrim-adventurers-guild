@@ -25,7 +25,8 @@
 //   0xCD8-0xCDA  SkyrimNet (1.5.2): AG_SkyrimNetStandingFaction, AG_SkyrimNetNoteFaction, AG_SkyrimNetPartyFaction
 //   0xCDB        AG_DrumBoxOpened (1.6.0): the Guild Drums' Guild Box opening (wares.json "sounds")
 //   0xCDC-0xCDD  Hero of the Guild (2.0): the blessing's effect AG_MGEF_HeroOfTheGuild and ability AG_Ab_HeroOfTheGuild
-//                (in no release before 2.0); 0xCDE-0xCDF free
+//                (in no release before 2.0); 0xCDE AG_NoGenericInnkeeperFaction (2.0: the hall's barkeeper); 0xCDF AG_PetitionQuest (townsfolk requests,
+//                with SkyrimNet); 0xCFD AG_PetitionsOnGlobal (1 while they are on)
 //   0xCE0-0xCE5  Show Guild Card: the strongholds' branch and topic (0xCE4/5). 0xCE0-0xCE3 were the College's and the Treasury House's in
 //                development builds only (never released); since taken: 0xCE0-0xCE2 the card's inventory art, 0xCE3 AG_FollowerCommentsGlobal.
 //   0xC00-0xC7B  party traits 9+: their globals 0xC00-0xC0F (trait 9 = 0xC00), then their effects and perks
@@ -133,15 +134,15 @@ JsonNode ReadConfig(string name) =>
 foreach (var name in new[] { "adventurers", "trophies", "shop", "traits" })
 {
     var parsed = ReadConfig(name);
-    // "wanderers": every vanilla NPC whose editor ID starts with one of npcPrefix, listed for the DLL
-    if (name == "adventurers" && parsed["wanderers"] is JsonObject wn && wn["npcPrefix"] is JsonArray pf)
+    // "wanderers": every vanilla NPC whose editor ID starts with one of npcPrefix or matches one of npcMatch, listed for the DLL
+    if (name == "adventurers" && parsed["wanderers"] is JsonObject wn && (wn["npcPrefix"] is JsonArray || wn["npcMatch"] is JsonArray))
     {
-        var prefixes = pf.Select(x => x!.GetValue<string>()).ToList();
+        var prefixes = (wn["npcPrefix"] as JsonArray ?? new JsonArray()).Select(x => x!.GetValue<string>()).ToList();
         var matches = (wn["npcMatch"] as JsonArray ?? new JsonArray()).Select(x => new System.Text.RegularExpressions.Regex(x!.GetValue<string>(), System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
         var found = idx["npcs"].Keys.Where(k => prefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase)) || matches.Any(r => r.IsMatch(k))).OrderBy(k => k).ToList();
         wn.Remove("npcMatch");
         wn["npcs"] = new JsonArray(found.Select(k => (JsonNode)JsonValue.Create(k)!).ToArray());
-        Console.WriteLine($"wanderers: {found.Count} vanilla wandering adventurers");
+        Console.WriteLine($"wanderers: {found.Count} vanilla adventurers by editor ID");
     }
     // "lostCards": every vanilla NPC whose editor ID matches one of a group's npcMatch, listed for the DLL
     if (name == "adventurers" && parsed["lostCards"] is JsonArray lost)
@@ -270,6 +271,8 @@ var gHallInstalled = Global(0x807, "AG_GuildHallInstalledGlobal", 0);
 // hall's layout): 0 none, 1 Riverwood, 2 Solitude. AG_GuildHallInstalledGlobal above stays 0/1 for every condition that only asks "a hall?"
 var gHallSite = Global(0x80E, "AG_GuildHallSiteGlobal", 0);
 Global(0xFDC, "AG_NoticeBoardInstalledGlobal", 0);
+// 1 while townsfolk requests are on, SkyrimNet loaded with its quest leads (the DLL sets it on every load): their lore reads it
+Global(0xCFD, "AG_PetitionsOnGlobal", 0);
 // 1 while a Missives add-on is loaded (the DLL sets it on every load): dialogue that depends on its board reads it
 var addonGlobals = new Dictionary<string, GlobalShort> { ["AG_MissivesSolstheimGlobal"] = Global(0xC90, "AG_MissivesSolstheimGlobal", 0) };
 Global(0x81E, "AG_CardMissingGlobal", 0);                  // 1 while a member carries no card (SkyrimNet action eligibility; DLL keeps it)
@@ -347,6 +350,10 @@ var stampDueFaction = new Faction(FK(0xCEB), Rel) { EditorID = "AG_HoldStampDueF
 mod.Factions.Add(stampEarnedFaction);
 // on a dead body the DLL has looked at for a lost guild card (MemberCards): asked once, whatever the answer was
 mod.Factions.Add(new Faction(FK(0xCFB), Rel) { EditorID = "AG_CardCheckedFaction", Name = "Adventurer", Flags = Faction.FactionFlag.HiddenFromPC });
+// (2.0) innkeepers who keep no counter and never point elsewhere for one: the generic innkeeper line skips them. The Guild
+// Hall's barkeeper is in JobInnkeeperFaction (for mods that find innkeepers by it) and in this, inside the Guild's own hall.
+var noGenericInnkeeper = new Faction(FK(0xCDE), Rel) { EditorID = "AG_NoGenericInnkeeperFaction", Flags = Faction.FactionFlag.HiddenFromPC };
+mod.Factions.Add(noGenericInnkeeper);
 mod.Factions.Add(stampDueFaction);
 var liaisonFaction = new Faction(FK(0x8C6), Rel) { EditorID = "AG_GuildLiaisonFaction", Name = "Adventurers Guild Liaison", Flags = Faction.FactionFlag.HiddenFromPC };
 mod.Factions.Add(liaisonFaction);
@@ -764,10 +771,12 @@ void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodb
         // tavern staff in JobInnkeeperFaction (Immersive Wenches), and a follower is no innkeeper while she follows.
         var notFollowing = InFaction(Skyrim.Faction.CurrentFollowerFaction.FormKey);   // in it = rank 0 and up; dismissed is rank -1
         notFollowing.ComparisonValue = 0;
+        var notExcluded = InFaction(noGenericInnkeeper.FormKey);
+        notExcluded.ComparisonValue = 0;
         var genericWho = new List<Condition> {
             InFaction(Skyrim.Faction.JobInnkeeperFaction.FormKey),
             new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new GetPlayerTeammateConditionData() },
-            notFollowing };
+            notFollowing, notExcluded };
         if (dlg["genericHall"] is JsonNode gh)   // (2.0) with the Guild Hall at Riverwood (site 1), the hall is named too
         {
             Info(topic, $"{role}:generic:hall", new[] { gh.GetValue<string>() }, false, genericWho.Append(GlobalIs(gHallSite, 1)).ToList());
@@ -944,6 +953,22 @@ IEnumerable<Condition> OwnRankConds(string spec)
     else if (spec.Contains('-')) { var p = spec.Split('-'); yield return OwnRankCmp(CompareOperator.GreaterThanOrEqualTo, R(p[0])); yield return OwnRankCmp(CompareOperator.LessThanOrEqualTo, R(p[1])); }
     else yield return OwnRankCmp(CompareOperator.EqualTo, R(spec));
 }
+// ownGuardCopies (world_dialogue.json): a named NPC in a guard voice type who can be a guard. The guard lines are one file
+// per voice type, so they would say them in the voice type's recording and their own lines in their own: each gets a copy
+// of every guard line they can meet (any guard, their hold's, retired) to be recorded in their own voice.
+List<(string Npc, string Key)> OwnGuardCopies(JsonNode ln)
+{
+    var g = ln["guards"]?.GetValue<string>();
+    var outList = new List<(string, string)>();
+    if (g is null || world["ownGuardCopies"] is not JsonArray og) return outList;
+    foreach (var o in og)
+    {
+        var npc = o!["npc"]!.GetValue<string>();
+        if (g == "any" || g == "retired" || g == o["hold"]?.GetValue<string>())
+            outList.Add((npc, $"world:{ln["id"]!.GetValue<string>()}:{npc}"));
+    }
+    return outList;
+}
 var worldTopics = new Dictionary<string, DialogTopic>();
 var chance = world["chance"]!;
 var holdGuards = world["holdGuards"]!.AsObject();
@@ -1087,6 +1112,10 @@ foreach (var ln in world["lines"]!.AsArray())
     // said while following the player: rarer, and rested longer (world_dialogue.json "following", "followingRestHours")
     var following = ln["teammate"]?.GetValue<bool>() == true && chance["following"] is not null;
     conds.Add(Chance(following ? chance["following"]!.GetValue<int>() : ln["chance"]?.GetValue<int>() ?? chance[kind]!.GetValue<int>()));
+    // a guard line one of ownGuardCopies can say: theirs is a copy in their own voice, and the shared one is not said by them
+    var copiesFor = OwnGuardCopies(ln);
+    foreach (var (npc, _) in copiesFor) { var not = IsNpc(Npc(npc), false); not.ComparisonValue = 0; conds.Add(not); }
+    var shared = conds.ToList();
     conds.AddRange(voices);  // the OR group last, so it stands alone
     var info = new DialogResponses(FK(InfoId("world:" + id)), Rel)
     {
@@ -1099,6 +1128,17 @@ foreach (var ln in world["lines"]!.AsArray())
     foreach (var c in conds) info.Conditions.Add(c);
     hello.Responses.Add(info);
     worldCount++;
+    foreach (var (npc, key) in copiesFor)
+    {
+        var own = new DialogResponses(FK(InfoId(key)), Rel) { EditorID = "AG_Info_" + key.Replace(':', '_'), Flags = info.Flags!.DeepCopy() };
+        own.Responses.Add(new DialogResponse { Text = text, Emotion = Emotion.Neutral, EmotionValue = 50, ResponseNumber = 1 });
+        // the shared line's conditions without the other speakers (theirs) and without the voice types (theirs is one of them)
+        foreach (var c in shared.Where(c => !(c.Data is GetIsIDConditionData && c.CompareOperator == CompareOperator.EqualTo && ((ConditionFloat)c).ComparisonValue == 0)))
+            own.Conditions.Add(c.DeepCopy());
+        own.Conditions.Add(IsNpc(Npc(npc), false));
+        hello.Responses.Add(own);
+        worldCount++;
+    }
 }
 mod.DialogTopics.Add(hello);
 
@@ -1609,6 +1649,30 @@ var regQuest = new Quest(FK(0x810), Rel)
     Aliases = { new QuestAlias { ID = 0, Name = "HallMarker", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved } },
 };
 mod.Quests.Add(regQuest);
+
+// ---------- townsfolk requests (with SkyrimNet): the "speak with" pointers ----------
+// PetitionWatch.h has the feature. A request taken at the counter fills one of six aliases with the person who asked
+// (AG_QuestHelper.ShowPetition) and shows that alias's objective: a line under Miscellaneous with a marker on them. The
+// person's own quest is never touched. No stages: the DLL shows and clears the objectives, and stops the quest on
+// Prepare to Uninstall. Aliases are Optional (empty until a request is taken) and AllowReserved (the person is
+// usually held by a quest alias of their own).
+const int petitionSlots = 6;  // PetitionWatch.cpp kSlots, AG_QuestHelper.StopPetitions
+var petitionQuest = new Quest(FK(0xCDF), Rel)
+{
+    EditorID = "AG_PetitionQuest",
+    Name = "Requests posted with the Adventurers Guild",
+    Type = Quest.TypeEnum.Misc,
+    Priority = 40,
+    // ANAM before any alias (Wrye Bash reads aliases only after it, see the MCM quest)
+    NextAliasID = petitionSlots,
+};
+for (var slot = 0; slot < petitionSlots; slot++)
+{
+    petitionQuest.Aliases.Add(new QuestAlias { ID = (uint)slot, Name = $"Petitioner{slot}", Type = QuestAlias.TypeEnum.Reference, Flags = QuestAlias.Flag.Optional | QuestAlias.Flag.AllowReserved });
+    petitionQuest.Objectives.Add(new QuestObjective { Index = (ushort)(10 + slot), DisplayText = $"Speak with <Alias=Petitioner{slot}> about the request they posted with the Guild",
+        Targets = { new QuestObjectiveTarget { AliasID = slot } } });
+}
+mod.Quests.Add(petitionQuest);
 
 // Shape copied from a vanilla note so the item looks, sounds and handles like one.
 var noteSrc = masters.SelectMany(m => m.Books).First(b => b.EditorID == "MS07JareeRaNote");

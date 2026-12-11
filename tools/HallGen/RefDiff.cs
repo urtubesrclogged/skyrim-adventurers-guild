@@ -22,7 +22,7 @@ static class RefDiff
         // (2026-10-27) across the rename (AGHallSpike.esp -> "AdventurersGuild - Guild Hall.esp") the old plugin's IDs are
         // compared by number; the NPC session's merged blocks (0x8000-0x97FF, and the promotion trials' 0x9800-0x99FF) are theirs, not this build's
         FormKey M(FormKey k) => k.ModKey == ma.ModKey ? new FormKey(mb.ModKey, k.ID) : k;
-        static bool Npc(FormKey k) => k.ID >= 0x8000 && k.ID <= 0x9E7F;   // (and the trunks' 0x9A00-0x9A3F and Marius's practice idles' 0x9A40-0x9A7F, 2026-11-17; Nessa's 0x9A80-0x9BFF, 2026-11-18; Guild Secrets' 0x9C00-0x9DFF, 2026-11-20; the visiting adventurers' 0x9E00-0x9E7F, 2026-11-20)
+        static bool Npc(FormKey k) => k.ID >= 0x8000 && k.ID <= 0xAFFF;   // (the adventurers expansion's 0xA000-0xAFFF, 2026-11-30; and the trunks' 0x9A00-0x9A3F and Marius's practice idles' 0x9A40-0x9A7F, 2026-11-17; Nessa's 0x9A80-0x9BFF, 2026-11-18; Guild Secrets' 0x9C00-0x9DFF, 2026-11-20; the visiting adventurers' 0x9E00-0x9E7F, 2026-11-20; the tavern chatter's 0x9F40-0x9F4F, 2026-12-06)
         Dictionary<FormKey, (string cell, IPlacedObjectGetter r)> Refs(ISkyrimModGetter m) =>
             m.Cells.SelectMany(x => x.SubBlocks).SelectMany(s => s.Cells).Where(c => c.EditorID?.StartsWith("AGHall2") == true)
              .SelectMany(c => c.Persistent.Concat(c.Temporary).OfType<IPlacedObjectGetter>().Where(r => !Npc(r.FormKey)).Select(r => (c.EditorID!, r)))

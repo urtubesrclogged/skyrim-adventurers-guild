@@ -32,6 +32,9 @@ namespace AG::Dungeons
 	int            ClearedIn(const std::string& a_city);
 	std::string    CityOf(RE::BGSLocation* a_loc);  // the counter city of the hold a place is in ("" when it is in none)
 	std::string    CityHere();  // the counter city of the hold the player is in ("" outside every hold)
+	// Every counter city with the place its counter serves (the hold's location; all of Solstheim for Raven Rock), as
+	// loaded. Resolved once, after the game's data is loaded. A hold whose plugin is missing is left out.
+	const std::vector<std::pair<std::string, RE::FormID>>& CounterHolds();
 	// The threat rank of a dungeon the player is not in, from its encounter zone (as Intel prices it). -1 when the place
 	// has no zone the Guild knows, or is null.
 	int            RankOf(const RE::BGSLocation* a_loc);

@@ -1,0 +1,32 @@
+# Adventurers Guild: SkyrimNet custom action (AG_SkyrimNetActions on AG_GuildDialogueQuest), 2.0. The tag-along's leader
+# lets the player lead the walk: the menu's "Allow me to lead the way."
+# Offered only while the menu would offer the same: the decorator ag_adv_tag is AdventurersGuild.dll's own (AdvActions.cpp,
+# from the adventurers near the player), and the DLL checks again when the action runs. Do NOT add "tags:" or
+# "customCategory:" (see AG_HearPromotionCase.yaml).
+name: "AG_AdvTagPlayerLeads"
+description: "Your party is leading {{ player.name }} to the dungeon you mean to clear. Use ONLY when {{ player.name }} asks to lead the way there and you agree: from here your party follows them."
+
+questEditorId: "AG_GuildDialogueQuest"
+scriptName: "AG_SkyrimNetActions"
+executionFunctionName: "AdvLead_Execute"
+
+parameterMapping:
+  - type: "speaker"
+    name: "akSpeaker"
+    description: "the party's leader"
+
+eligibilityRules:
+  # the decorator answers in words: SkyrimNet reads expectedValue as JSON, so a digit would be a number and never equal it
+  - conditions:
+      - decoratorName: "ag_adv_tag"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: "walking"
+    logicalOperator: "AND"
+    required: true
+
+eventString: "{{ player.name }} took the lead of {{ actor.name }}'s party"
+isShortLived: true
+
+enabled: true
+defaultPriority: 5

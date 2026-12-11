@@ -1,5 +1,5 @@
 {
- "_comment": "The hall's banter. Written by banter_export.py from drafting/banter_approved.json: edit that. Since 2026-11-18 Zhasim and Nessa's exchanges carry whenGlobal (before and after her quest), and new exchanges are appended at the end by hand so no recorded ID moves: banter_export.py would reorder them.",
+ "_comment": "The hall's banter. Written by banter_export.py from drafting/banter_approved.json: edit that. Since 2026-11-18 Zhasim and Nessa's exchanges carry whenGlobal (before and after her quest), and new exchanges are appended at the end by hand so no recorded ID moves: banter_export.py would reorder them. An exchange taken out of play is never deleted (every later ID would move): \"retired\": true keeps its records and IDs, and npcgen leaves it out of its pair's node and out of the voiced lines.",
  "pairs": [
   {
    "npcs": [
@@ -321,20 +321,23 @@
       "Not quick enough."
      ]
     ],
-    [
-     [
-      "AGHallCook",
-      "Mind the fire. It's spitting."
+    {
+     "lines": [
+      [
+       "AGHallCook",
+       "Mind the fire. It's spitting."
+      ],
+      [
+       "AGHallServer",
+       "It spits every day."
+      ],
+      [
+       "AGHallCook",
+       "Then mind the fire every day."
+      ]
      ],
-     [
-      "AGHallServer",
-      "It spits every day."
-     ],
-     [
-      "AGHallCook",
-      "Then mind the fire every day."
-     ]
-    ]
+     "retired": true
+    }
    ]
   },
   {

@@ -5,6 +5,10 @@
 #   01 Guild Hall Shared/     what the two halls' builds hold alike, byte for byte: installed with either hall
 #   02 Guild Hall Riverwood/  the hall near Riverwood's own files, ticked by default (its build: build/hall, less its build-only files)
 #   03 Guild Hall Solitude/   the hall near Solitude's own files, the other choice (its build: build/hall-solitude)
+#     (01-03 hold all of a hall but what the Hall Textures page swaps; package.py's step 4)
+#   04/05/06 Guild Hall Textures Shared/Riverwood/Solitude/   those meshes and the hall's own textures, ticked by default
+#   07/08/09 Your Textures Shared/Riverwood/Solitude/         those meshes pointed at the vanilla textures theirs were made from
+#                                                              (packaging/vanilla_textures.json), so the player's replacers show
 #   docs/           installed to Data/docs/Adventurers Guild/: the README, changelog, licences, notices and translator's guide
 # One command, from the last COMMIT: everything is built fresh first (build.sh --no-deploy --force: the core and the Riverwood hall,
 # then the Solitude hall), every gate on both halls, nothing deployed anywhere; then the parts are staged and zipped. It refuses unless
@@ -12,6 +16,9 @@
 #   bash package.sh [<label>]    (no label: the built version with its pre-release label, project(VERSION) + AG_VERSION_LABEL in
 #                                 CMakeLists.txt, e.g. 2.0.0-alpha.4; a label given must be that, or that and "-<more>" for a test)
 # After packaging, packaging/fomod_check.py reads the archive's installer, works out what each choice installs and checks it.
+# With AG_HALL4K_DIR (build.sh --package --hall-4k: its 4K pack, build/hall-work/hall-4k), also release/Adventurers Guild <label> -
+# Hall 4K Textures.zip: that pack (textures/, its stamp and record in docs/Adventurers Guild/), once it is checked against both halls'
+# textures from this build.
 # bash build.sh --package does all of this inside the one build and then deploys (AG_PACKAGE_SKIP_BUILD=1: it has just built the core
 # and both halls fresh from its commit, under its lock; the check below still refuses unless all three are from HEAD).
 set -euo pipefail
@@ -52,3 +59,24 @@ python "$R/packaging/package.py" --stage "$st" --hall "$R/build/hall" --hall2 "$
 	--label "$label" --version "$num" --out "$out" || { echo "PACKAGING STOPPED" >&2; rm -f "$out"; exit 1; }
 python "$R/packaging/fomod_check.py" "$out" "$st" || { echo "PACKAGED, BUT THE INSTALLER CHECK FAILED: $out" >&2; exit 1; }
 echo "PACKAGED $out ($commit)"
+if [ -n "${AG_HALL4K_DIR:-}" ]; then
+  for h in "$R/build/hall" "$H2"; do
+    python "$S/tools/HallGen/textures/make_4k_pack.py" --stale "$AG_HALL4K_DIR" "$h/textures/AdventurersGuild" \
+      || { echo "PACKAGING STOPPED: the 4K pack does not match $(basename "$h")'s textures" >&2; exit 1; }
+  done
+  out4="$main/release/Adventurers Guild $label - Hall 4K Textures.zip"; rm -f "$out4"
+  python - "$AG_HALL4K_DIR" "$out4" "$S/packaging/hall-4k.txt" "$label" "$commit" <<'PY' || { rm -f "$out4"; echo "PACKAGING STOPPED: the 4K zip" >&2; exit 1; }
+import os, sys, zipfile
+pack, out, stamp, label, commit = sys.argv[1:]
+st = "docs/Adventurers Guild/Hall 4K Textures.txt"   # (the stamp again, with this release's label)
+with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    for root, dirs, files in os.walk(pack):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f); rel = os.path.relpath(p, pack).replace(os.sep, "/")
+            if rel != st: z.write(p, rel)
+    z.writestr(st, open(stamp, encoding="utf-8").read().replace("{label}", label).replace("{commit}", commit).replace("\n", "\r\n"))
+os.replace(out + ".tmp", out)
+PY
+  echo "PACKAGED $out4 ($(du -m "$out4" | cut -f1) MB)"
+fi

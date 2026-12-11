@@ -476,6 +476,8 @@ namespace AG::Adventurers
 			}
 			SKSE::log::info("Adventurers: {} bio notes", g_notes.size());
 			g_named.clear();
+			std::string raised;   // (one line for all of them)
+			int         raisedN = 0;
 			for (auto& n : j.value("named", nlohmann::json::array())) {
 				Named nm;
 				nm.note = n.value("note", "");
@@ -505,12 +507,13 @@ namespace AG::Adventurers
 					if (!npc) continue;
 					// the level their rank is read from: raised here, in memory (no plugin edits their record)
 					if (level > 0 && npc->actorData.level < level) {
-						SKSE::log::info("Adventurers: {} is level {} in the game's records - raised to {} for their Guild rank", npc->GetName(), npc->actorData.level, level);
+						raised += fmt::format("{}{} {}->{}", raisedN++ ? ", " : "", npc->GetName(), npc->actorData.level, level);
 						npc->actorData.level = static_cast<std::uint16_t>(level);
 					}
 					g_named[npc->GetFormID()] = nm;
 				}
 			}
+			if (raisedN) SKSE::log::info("Adventurers: {} named NPC(s) raised to the level of their Guild rank (in memory): {}", raisedN, raised);
 			{
 				std::lock_guard nl(g_noteLock);
 				g_noteTexts.clear();
@@ -591,9 +594,11 @@ namespace AG::Adventurers
 		// The race in their record, not the one they wear now: a follower who is a werewolf or a vampire lord for the
 		// moment is still the person who joined. A creature never is (a stray dog that followed the player home
 		// registered with the Guild, Nexus 2026-10-14).
+		// Miraak's race has no ActorTypeNPC, only Dragonborn's DLC2ActorTypeMiraak: the vanilla DLC2MiraakRace the Miraak follower
+		// mods give him, and their own copies of it (MiraakFollower Modified's DLC2MiraakFollowerRace) carry that keyword too.
 		auto* base = a_actor ? a_actor->GetActorBase() : nullptr;
 		auto* race = base && base->race ? base->race : a_actor ? a_actor->GetRace() : nullptr;
-		return race && race->HasKeywordString("ActorTypeNPC");
+		return race && (race->HasKeywordString("ActorTypeNPC") || race->HasKeywordString("DLC2ActorTypeMiraak"));
 	}
 
 	bool IsSummon(RE::Actor* a_actor)
@@ -640,6 +645,10 @@ namespace AG::Adventurers
 				joined = before != Kind::kMember;
 				Recruit(key);
 				g_cache.erase(a_actor->GetFormID());
+				kind = Kind::kMember;
+			} else if (Visitors::IsVisitor(a_actor)) {
+				// the Guild's own random adventurers, by their faction, before the cache: a made one's FormID is handed to someone new
+				// once they are deleted, and a kind cached for the one before would be read for them
 				kind = Kind::kMember;
 			} else if (auto it = g_cache.find(a_actor->GetFormID()); it != g_cache.end()) {
 				kind = it->second;
@@ -829,6 +838,23 @@ namespace AG::Adventurers
 		if (!found.npc || !HasDied(found.of)) return {};
 		const char* name = found.npc->GetFullName();
 		return name ? name : "";
+	}
+
+	bool NoOneToStamp(const std::string& a_city)
+	{
+		if (a_city.empty()) return false;
+		std::vector<RE::TESNPC*> who;
+		{
+			std::lock_guard l(g_lock);
+			for (auto& [base, city] : g_liaisonCity)
+				if (city == a_city) who.push_back(RE::TESForm::LookupByID<RE::TESNPC>(base));
+			for (auto& su : g_successors)
+				if (su.city == a_city) who.push_back(RE::TESForm::LookupByID<RE::TESNPC>(su.npc));
+			for (auto& k : g_stampKeepers)
+				if (k.city == a_city) who.push_back(k.npc);
+		}
+		std::erase(who, nullptr);
+		return !who.empty() && std::ranges::all_of(who, [](RE::TESNPC* a_npc) { return HasDied(a_npc); });  // asked of the game outside the lock
 	}
 
 	std::string LiaisonCity(RE::TESObjectREFR* a_ref)

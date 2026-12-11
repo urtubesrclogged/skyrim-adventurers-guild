@@ -5,7 +5,9 @@ in the game's convention, green down as vanilla's, the specular mask in alpha):
   AGBoardDetail   one atlas (board_layout.py): the hall's relief crest, the six rank badges (badge_maps.py), hammered
                   iron, Whiterun's carved knotwork band for the sign board, the dragon head (head_bake.py), the roundel
   AGBoardNotices  the notices (notices/make_notices.py), alpha-tested; its mips keep their alpha coverage
-    python board_textures.py <out dir: .../textures/AdventurersGuild/Board> [preview dir] [crest=wood|cast]"""
+    python board_textures.py <out dir: .../textures/AdventurersGuild/Board> [preview dir] [crest=wood|cast] [hall=<dir>] [woods=only]
+hall: the dir holding the hall's AGH2Beam and AGH2Boards (+ _n) to grade (make_materials.py --board); woods=only: the two tiling
+woods and nothing else (the 4K pack, textures/make_4k_pack.py, from its 4K boards)."""
 import os, sys, subprocess, tempfile, shutil, json
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -19,7 +21,7 @@ os.makedirs(OUT, exist_ok=True); os.makedirs(PV, exist_ok=True)
 # (the AI disclosure audit: the asset packs' textures replace the upscaled ones, which did not look
 # good) the board's wood and iron from the textures session's re-sourced set (Vanilla Remastered Ultimate's colour, the 10-27 grade matched to
 # the old files' mean, HallSpike 1f2b84c), not assets/...Hall2, which is make_hall_textures.py's Real-ESRGAN output and is not to be used again
-HALL = os.path.join(HERE, "..", "..", "..", "build", "materials-c", "board-src")
+HALL = OPT.get("hall", os.path.join(HERE, "..", "..", "..", "build", "materials-c", "board-src"))
 CREST = os.path.join(HERE, "..", "..", "hall-private", "assets", "crest3d", "textures")
 TEXCONV = "C:/Games/steamapps/common/SkyrimVR/tools/texconv/texconv.exe"
 
@@ -83,6 +85,7 @@ save_pair("AGBoardOak", oak, normal_out(n, sp))
 planks = grade(f32(load(os.path.join(HALL, "AGH2Boards.dds"))), tint=(1.06, 0.95, 0.84), bright=0.72, flat=0.15)
 n, sp = game_n(os.path.join(HALL, "AGH2Boards_n.dds"))
 save_pair("AGBoardPlanks", planks, normal_out(n, sp))
+if OPT.get("woods") == "only": sys.exit(0)
 
 # ---------------------------------------------------------------- the detail atlas
 S = BL.SIZE

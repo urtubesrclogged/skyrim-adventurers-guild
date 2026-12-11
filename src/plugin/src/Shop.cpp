@@ -777,7 +777,7 @@ namespace AG::Shop
 					if (all && (best < 0 || t.words.size() > g_trophies[best].words.size())) best = i;
 				}
 			}
-			if (best >= 0) SKSE::log::info("Shop: {} ({:08X}) counts as trophy {}", Name(a_obj), a_obj->GetFormID(), g_trophies[best].key);
+			if (best >= 0) SKSE::log::debug("Shop: {} ({:08X}) counts as trophy {}", Name(a_obj), a_obj->GetFormID(), g_trophies[best].key);
 			g_variantOf[a_obj->GetFormID()] = best;
 			return best;
 		}

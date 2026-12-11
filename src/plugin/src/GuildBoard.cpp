@@ -13,6 +13,7 @@
 #include "Loc.h"
 #include "MissiveWatch.h"
 #include "NoticeWatch.h"
+#include "PetitionWatch.h"
 #include "RankCore.h"
 #include "UiHost.h"
 
@@ -60,7 +61,8 @@ namespace AG::GuildBoard
 			data["letter"] = !Guild::Registered() ? std::string("-") : Guild::IsHero() ? std::string("SS") : LetterStr(Guild::Rank());   // a Hero of the Guild: SS, as the card
 			GuildHall::CounterData(data);
 			data["notices"] = NoticeWatch::Active() ? NoticeWatch::Postings() : nlohmann::json(nullptr);
-			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() } };
+			data["petitions"] = PetitionWatch::Postings(std::string());  // townsfolk requests (with SkyrimNet): every hold's, as the hall counter
+			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() }, { "petitions", PetitionWatch::Active() } };
 			UiHost::Js(g_view, "window.agSetData(" + data.dump() + ")");
 		}
 
@@ -72,7 +74,7 @@ namespace AG::GuildBoard
 			{
 				if (arg.starts_with("details:")) {  // read-only: the note's text to the page
 					const auto id = arg.substr(8);
-					const auto details = BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
+					const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
 					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
 					return;
 				}
@@ -92,7 +94,7 @@ namespace AG::GuildBoard
 					return;
 				}
 				const auto id = arg.substr(5);
-				const auto msg = BountyWatch::Owns(id) ? BountyWatch::Accept(id) : NoticeWatch::Owns(id) ? NoticeWatch::Accept(id) : MissiveWatch::Accept(id);
+				const auto msg = PetitionWatch::Owns(id) ? PetitionWatch::Accept(id) : BountyWatch::Owns(id) ? BountyWatch::Accept(id) : NoticeWatch::Owns(id) ? NoticeWatch::Accept(id) : MissiveWatch::Accept(id);
 				SKSE::log::debug("GuildBoard: action '{}' -> '{}'", arg, msg);
 				Refresh();
 				Status(msg);

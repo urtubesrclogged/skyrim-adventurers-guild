@@ -52,9 +52,23 @@ namespace AG::GuildCard
 	// Skyrim's: -1. A stamp landing on the card sends the mod event "AG_HoldStamped" (numArg = the hold's index).
 	int  HoldIndex(const std::string& a_city);
 	int  HoldStampMask();         // bit i set while the card in hand carries hold i's stamp
-	// The hall plugin's AGHallAllStampsGlobal (0x9C01): 1 while the card in hand carries all nine, else 0. Kept on every game
+	// bit i set while no one is left alive to stamp hold i's card (Adventurers::NoOneToStamp): Guild Secrets asks no
+	// stamp of that hold, and once it is earned the Guild Hall's clerk on duty stamps it on request
+	int  NoStamperMask();
+	std::vector<std::string> HallStampsDue();  // those holds' stamps earned and not on the card in hand (empty without a card)
+	int  StampAtHall();                         // the clerk's "Of course.": puts every one of them on the card; how many
+	// On the five-second beat: keeps the hall plugin's AGHallStampRestGlobal (0x9F60, the clerks' choice) to whether any is
+	// due, and when the holds with no one left change, sends the mod event "AG_HoldNoStamper" (strArg the cities, numArg
+	// the mask) and syncs Guild Secrets (SyncAllStampsGlobal).
+	void WatchNoStampers();
+	// The hall plugin's AGHallAllStampsGlobal (0x9C01): 1 while the card in hand carries all nine (a hold with no one left
+	// to stamp it counting as stamped), else 0. Kept on every game
 	// load and whenever the card's stamps change; nothing without the hall's plugin (or a hall built before that global).
 	void SyncAllStampsGlobal();
+	// Guild Secrets' nine stamp objectives (11-19) say what each missing stamp still needs: how many more dungeon reports
+	// from the hold, or the inn whose counter stamps it once earned. A stamped hold keeps the plugin's own text. Set on the
+	// game's thread; called with SyncAllStampsGlobal (load, a stamp, a new card) and after reports are handed in.
+	void SyncSecretsObjectives();
 
 	// MCM: a key that opens the card (a book cannot be favourited). SkyUI key code, 0 or less = none (the default).
 	void SetHotkey(int a_key);

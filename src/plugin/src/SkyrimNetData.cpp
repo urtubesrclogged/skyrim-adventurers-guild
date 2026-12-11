@@ -10,6 +10,7 @@
 #include "Guild.h"
 #include "Party.h"
 #include "RankCore.h"
+#include "Visitors.h"
 
 #include <filesystem>
 #include <fstream>
@@ -53,6 +54,7 @@ namespace AG::SkyrimNetData
 			j["notes"] = Adventurers::NoteTexts();
 			j["ledger"] = nlohmann::json::parse(Guild::LedgerJson(), nullptr, false);
 			j["party"] = Party::SkyrimNetState();
+			j["bands"] = Visitors::PartiesJson();   // the random parties, by slot (Visitors.h)
 			auto text = j.dump();
 			if (text == g_written) return;
 			const std::filesystem::path path(kFile), tmp(std::string(kFile) + ".tmp");
@@ -132,7 +134,8 @@ namespace AG::SkyrimNetData
 		if (!g_on || !a_actor || a_actor->IsPlayerRef() || a_actor->IsDead() || Guild::Dormant()) return;
 		Set(a_actor, g_standing, Standing(a_actor));
 		Set(a_actor, g_note, Adventurers::NoteIndex(a_actor));
-		Set(a_actor, g_party, Party::SkyrimNetTie(a_actor));
+		const int tie = Party::SkyrimNetTie(a_actor);
+		Set(a_actor, g_party, tie >= 0 ? tie : Visitors::PartyTie(a_actor));   // (a random party's: never one of the player's)
 	}
 
 	void OnGameLoaded()

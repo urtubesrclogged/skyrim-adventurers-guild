@@ -9,7 +9,8 @@
    and the player's side in AdventurersGuild/SkyrimNet/state.json (SkyrimNetData.h in the mod's source has the layout):
      AG_SkyrimNetStandingFaction  0..5 member at rank letters[n], 10..15 retired at letters[n - 10]
      AG_SkyrimNetNoteFaction      the actor's own bio line, notes[n]
-     AG_SkyrimNetPartyFaction     0..4 an active member of party, at Bond tier bondWords[n]; 10 + n former member of parties[n] #}
+     AG_SkyrimNetPartyFaction     0..4 an active member of party, at Bond tier bondWords[n]; 10 + n former member of parties[n];
+                                  100 + n the leader of a random party, bands[n]; 114 + n one of the others in bands[n] #}
 {% if json_file_exists("AdventurersGuild/SkyrimNet/state") %}
     {% set ags = read_json("AdventurersGuild/SkyrimNet/state") %}
     {# its own section, as SkyrimNet's are, headed only when a line below will show: otherwise the lines read as part of
@@ -32,7 +33,7 @@
         {% set agStanding = get_faction_rank(actorUUID, "AG_SkyrimNetStandingFaction") %}
         {% set agNote = get_faction_rank(actorUUID, "AG_SkyrimNetNoteFaction") %}
         {% set agTie = get_faction_rank(actorUUID, "AG_SkyrimNetPartyFaction") %}
-        {% if agCounter or (agStanding >= 0 and agStanding <= 5) or (agStanding >= 10 and agStanding <= 15) or (agNote >= 0 and agNote < length(ags.notes)) or (agTie >= 0 and agTie <= 4 and ags.party.party) or (agTie >= 10 and agTie - 10 < length(ags.party.parties)) %}
+        {% if agCounter or (agStanding >= 0 and agStanding <= 5) or (agStanding >= 10 and agStanding <= 15) or (agNote >= 0 and agNote < length(ags.notes)) or (agTie >= 0 and agTie <= 4 and ags.party.party) or (agTie >= 10 and agTie < 100 and agTie - 10 < length(ags.party.parties)) or (agTie >= 100 and agTie <= 127) %}
         ## Adventurers Guild
         {% endif %}
         {% if agStanding >= 0 and agStanding <= 5 %}
@@ -45,8 +46,19 @@
         {% endif %}
         {% if agTie >= 0 and agTie <= 4 and ags.party.party %}
         - A sworn member of {{ player.name }}'s adventuring party, {{ ags.party.name }} (its members: {{ ags.party.membersText }}); their bond with {{ player.name }} is {{ at(ags.party.bondWords, agTie) }}. Proud of the party and its name (background; mention only when it is relevant)
-        {% elif agTie >= 10 and agTie - 10 < length(ags.party.parties) %}
+        {% elif agTie >= 10 and agTie < 100 and agTie - 10 < length(ags.party.parties) %}
         - Once travelled with {{ player.name }} in the adventuring party {{ at(ags.party.parties, agTie - 10) }}
+        {% elif agTie >= 100 and agTie <= 113 and agTie - 100 < length(ags.bands) %}
+            {# a random party, named by AdventurersGuild.dll as it was made (Visitors.h): its leader #}
+            {% set agBand = at(ags.bands, agTie - 100) %}
+            {% if agBand.name != "" %}
+        - Leads the adventuring party {{ agBand.name }}; its members: {{ agBand.members }} (background; mention only when it is relevant)
+            {% endif %}
+        {% elif agTie >= 114 and agTie <= 127 and agTie - 114 < length(ags.bands) %}
+            {% set agBand = at(ags.bands, agTie - 114) %}
+            {% if agBand.name != "" %}
+        - A member of the adventuring party {{ agBand.name }}{% if agBand.leader != "" %}, led by {{ agBand.leader }}{% endif %}; its members: {{ agBand.members }} (background; mention only when it is relevant)
+            {% endif %}
         {% endif %}
     {% endif %}
     {% if agCounter %}

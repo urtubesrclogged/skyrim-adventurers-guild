@@ -86,14 +86,7 @@ namespace Hall
 		// the 12-cell block a cell's grass is placed from (as the game rounds: toward zero)
 		float BlockCorner(int a_cell) { return static_cast<float>(kCellsPerBlock * (a_cell / kCellsPerBlock)) * kCell; }
 
-		// once a session, after kDiagCalls hand-overs: what the fix saw (2026-11-17: the first SE test cleared nothing and said nothing,
-		// so where it stops is counted, not guessed). One line, then silent
-		constexpr int                 kDiagCalls = 100;
-		std::atomic<int>              g_calls{ 0 }, g_withCell{ 0 }, g_withBlock{ 0 }, g_near{ 0 }, g_hiddenAll{ 0 }, g_skipped{ 0 }, g_otherShape{ 0 };
-		std::atomic<std::int64_t>     g_instNear{ 0 };
-		std::atomic<bool>             g_diagDone{ false };
-		std::mutex                    g_diagLock;
-		std::string                   g_diagSample;   // the first hand-over near the hall: its block, as the shape and the cell give it
+		std::atomic<int> g_skipped{ 0 };   // batches left alone this session (the first is logged)
 
 		// The 12-cell block a hand-over's instances are placed from: the shape's own place, which the game sets to the block's corner
 		// (a multiple of 12 cells), or else the cell being built's block (as the game rounds: toward zero)
@@ -103,7 +96,6 @@ namespace Hall
 			const float blk = kCellsPerBlock * kCell;
 			if (std::abs(t.x - std::round(t.x / blk) * blk) < 1.0f && std::abs(t.y - std::round(t.y / blk) * blk) < 1.0f && (t.x != 0.0f || t.y != 0.0f)) {
 				a_bx = t.x, a_by = t.y;
-				++g_withBlock;
 				return true;
 			}
 			if (auto* cell = t_cell) {
@@ -115,15 +107,6 @@ namespace Hall
 			return false;
 		}
 
-		void Diag()
-		{
-			if (g_diagDone || ++g_calls < kDiagCalls || g_diagDone.exchange(true)) return;
-			std::scoped_lock l(g_diagLock);
-			SKSE::log::info("Hall grass: {} hand-overs seen: {} with the cell known, {} with the block from the shape, {} of another shape class, {} batches left alone; {} near the hall ({} clumps), {} given size zero{}",
-				g_calls.load(), g_withCell.load(), g_withBlock.load(), g_otherShape.load(), g_skipped.load(), g_near.load(), g_instNear.load(), g_hiddenAll.load(),
-				g_diagSample.empty() ? "" : "; first near the hall: " + g_diagSample);
-		}
-
 		// The clumps are in the SHAPE, not in what the hand-over is passed (read from the running game 2026-11-17, SE 1.5.97): each
 		// batch is added by the shape's AddInstances (vfunc 0x1C8: count, data) into its own buffer, a pointer at +0x188, the
 		// count at +0x190, the halfwords per clump at +0x194 (16); the hand-over (0x1D0) splits that buffer into chunks, uploads
@@ -133,12 +116,10 @@ namespace Hall
 		// (3), a 3x3 rotation (4-12), a random variance times the grass's own factor (13), 0, 0. Hidden: scale 0 and the variance -1.
 		void Filter(void* a_shape)
 		{
-			if (t_cell) ++g_withCell;
-			Diag();
 			if (!g_mask.ok || g_off || !a_shape) return;
 			static const std::uintptr_t vtMulti = RE::VTABLE_BSMultiStreamInstanceTriShape[0].address();
 			const auto* sb = static_cast<const std::uint8_t*>(a_shape);
-			if (*reinterpret_cast<const std::uintptr_t*>(sb) != vtMulti) { ++g_otherShape; return; }
+			if (*reinterpret_cast<const std::uintptr_t*>(sb) != vtMulti) return;
 			auto*       h = *reinterpret_cast<std::uint16_t* const*>(sb + 0x188);
 			const auto  n = *reinterpret_cast<const std::uint32_t*>(sb + 0x190);
 			const auto  stride = *reinterpret_cast<const std::uint32_t*>(sb + 0x194);
@@ -171,21 +152,14 @@ namespace Hall
 			}
 			const bool atHall = mx1 >= g_mask.x0 && mx0 <= g_mask.x0 + g_mask.w * kRes && my1 >= g_mask.y0 && my0 <= g_mask.y0 + g_mask.h * kRes;
 			if (!atHall) return;
-			++g_near, g_instNear += n;
-			{
-				std::scoped_lock l(g_diagLock);
-				if (g_diagSample.empty())
-					g_diagSample = std::format("block ({:.0f}, {:.0f}), {} clumps over ({:.0f}, {:.0f})-({:.0f}, {:.0f})", bx, by, n, mx0, my0, mx1, my1);
-			}
 			for (std::uint32_t i = 0; i < n; ++i) {
 				const float x = bx + Half(h[i * 16]), y = by + Half(h[i * 16 + 1]);
 				if (g_mask.At(x, y)) h[i * 16 + 3] = 0, h[i * 16 + 13] = kSizeZero, ++inMask;
 			}
-			g_hiddenAll += static_cast<int>(inMask);
 			if (inMask) {
 				std::scoped_lock l(g_logLock);
 				if (g_logged.insert({ static_cast<int>(std::floor(mx0 / kCell)), static_cast<int>(std::floor(my0 / kCell)) }).second)
-					SKSE::log::info("Hall grass: {} of {} clumps on the hall's ground given size zero (over ({:.0f}, {:.0f})-({:.0f}, {:.0f}))", inMask, n, mx0, my0, mx1, my1);
+					SKSE::log::debug("Hall grass: {} of {} clumps on the hall's ground given size zero (over ({:.0f}, {:.0f})-({:.0f}, {:.0f}))", inMask, n, mx0, my0, mx1, my1);
 			}
 		}
 

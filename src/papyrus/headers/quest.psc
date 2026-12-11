@@ -12,6 +12,7 @@ bool Function SetStage(int aiStage) native
 bool Function Start() native
 Function Stop() native
 int Function GetStage() native
+Alias Function GetAlias(int aiAliasID) native
 
 ; SKSE
 Alias Function GetAliasByName(string name) native
