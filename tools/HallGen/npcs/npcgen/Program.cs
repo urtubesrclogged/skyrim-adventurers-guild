@@ -4239,6 +4239,8 @@ if (File.Exists(trPath) && Environment.GetEnvironmentVariable("AG_TRIAL_BUILD") 
                 new ScriptFloatListProperty { Name = "Spot", Data = new ExtendedList<float>(t.GetProperty("spot").EnumerateArray().Select(x => x.GetSingle())), Flags = ScriptProperty.Flag.Edited },
             } };
             if (c.TryGetProperty("armorAdd", out var arm)) qs.Properties.Add(new ScriptFloatProperty { Name = "ArmorAdd", Data = arm.GetSingle(), Flags = ScriptProperty.Flag.Edited });
+            // how far from its spot the creature may be before it has strayed (the script's default otherwise; the orbiting dragon's own)
+            if (t.TryGetProperty("strayDistance", out var stray)) qs.Properties.Add(new ScriptFloatProperty { Name = "StrayDistance", Data = stray.GetSingle(), Flags = ScriptProperty.Flag.Edited });
             if (c.TryGetProperty("headless", out var hl)) qs.Properties.Add(Obj("HeadlessBase", Ed<INpcGetter>(hl.GetString()!).FormKey));
             QuestFragmentAlias AliasScript(int alias, string script) => new()
             {

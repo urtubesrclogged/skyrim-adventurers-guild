@@ -9,8 +9,11 @@
    50 Willem takes it (HandedIn) - objective 50, the card at the Guild Hall
    100 the clerk promotes (Promoted: AG_Native.TrialPromote, the promotion without a fee)
    While the creature is meant to be out there (20) and is gone without being killed (another mod, a cell reset), a new
-   one is placed at the spot once the player comes near it (no "I lost it" line). Turning the
-   MCM's Promotion Trials off stops a running trial (the DLL calls Cancel) and takes the creature and trophy away. /;
+   one is placed at the spot once the player comes near it (no "I lost it" line). One alive that has strayed from its spot
+   (another cell or worldspace, or farther than StrayDistance) is replaced by a fresh one at the spot, its trophy with it,
+   while it is out of sight and out of combat. Turning the
+   MCM's Promotion Trials off stops a running trial (the DLL calls Cancel) and takes the creature and trophy away; a
+   stopped trial is reset when it begins again. /;
 ScriptName AGHallTrialQuestScript Extends Quest
 
 Int Property RankIndex Auto                 ; 1 D ... 5 S: the rank this trial is for
@@ -27,10 +30,15 @@ ReferenceAlias Property TrophyAlias Auto
 ReferenceAlias Property SpotAlias Auto
 
 Float Property NearSpot = 6000.0 Auto       ; how near the player comes before a missing creature is placed again
+Float Property StrayDistance = 4096.0 Auto  ; farther than this from its spot, a live creature has strayed (the S dragon's orbit: its own, trial_quests.json)
 
 Bool HeadlessDue = False                    ; the hagraven's body waits for the swap until nothing holds it (Headless)
 
 Function Begin()
+	; a trial Cancel stopped part-way starts again from the beginning
+	If !IsRunning() && GetStage() >= 10 && GetStage() < 100
+		Reset()
+	EndIf
 	If GetStage() >= 10
 		Return
 	EndIf
@@ -57,7 +65,8 @@ Function Briefed()
 	RegisterForSingleUpdate(10.0)
 EndFunction
 
-Function PlaceCreature()
+; akOld: the creature this one replaces (None for the first); its trophy goes to the new one
+Function PlaceCreature(Actor akOld = None)
 	ObjectReference spotRef = SpotAlias.GetReference()
 	If !spotRef
 		spotRef = AG_Native.PlaceInTamriel(XMarker, Spot[0], Spot[1], Spot[2], Spot[3])
@@ -73,12 +82,35 @@ Function PlaceCreature()
 		c.ModActorValue("DamageResist", ArmorAdd)
 	EndIf
 	ObjectReference t = TrophyAlias.GetReference()
-	If !t
-		t = Anchor.PlaceAtMe(TrophyItem, 1, True, False)
-		TrophyAlias.ForceRefTo(t)
+	If t && akOld
+		akOld.RemoveItem(t, 1, True, c)
 	EndIf
-	c.AddItem(t, 1, True)
+	If c.GetItemCount(TrophyItem) < 1
+		If !t
+			t = Anchor.PlaceAtMe(TrophyItem, 1, True, False)
+			TrophyAlias.ForceRefTo(t)
+		EndIf
+		c.AddItem(t, 1, True)
+	EndIf
 	c.Enable()
+EndFunction
+
+; a fresh creature at the spot in place of akOld, which leaves the world
+Function Replace(Actor akOld)
+	CreatureAlias.Clear()
+	PlaceCreature(akOld)
+	If akOld
+		AG_Native.TakeAway(akOld)   ; deleted at the next load, never in play
+	EndIf
+EndFunction
+
+; alive but away from its spot: in another cell or worldspace (an interior has none), or farther than StrayDistance
+Bool Function Strayed(Actor c)
+	ObjectReference spotRef = SpotAlias.GetReference()
+	If !spotRef
+		Return False
+	EndIf
+	Return c.GetWorldSpace() != spotRef.GetWorldSpace() || c.GetDistance(spotRef) > StrayDistance
 EndFunction
 
 ; the creature's level is the rank's own (MCM > the S level moves B and A): a base's data is not saved, so again each load
@@ -122,15 +154,14 @@ Event OnUpdate()
 	If !c || c.IsDisabled() || c.IsDeleted()
 		ObjectReference spotRef = SpotAlias.GetReference()
 		If spotRef && Game.GetPlayer().GetDistance(spotRef) < NearSpot
-			If c
-				AG_Native.TakeAway(c)   ; deleted at the next load, never in play
-			EndIf
-			CreatureAlias.Clear()
-			PlaceCreature()
+			Replace(c)
 		EndIf
 	ElseIf c.IsDead()
 		CreatureDied()
 		Return
+	ElseIf !c.Is3DLoaded() && !c.IsInCombat() && Strayed(c)
+		AG_Native.Log("AGHallTrial: rank " + RankIndex + " creature had strayed from its spot; a fresh one placed there")
+		Replace(c)
 	EndIf
 	RegisterForSingleUpdate(10.0)
 EndEvent

@@ -3825,7 +3825,7 @@ if os.environ.get("AG_EXPORT"):
             print("BAKED", {k: len(v) for k, v in bake_.items()})
             # (2026-10-26, the fit-out) a light may name its kind (candle, lamp, fire, window...): Hall2.cs places vanilla's
             # light record for it; one without (the windows' glows) lights only the renders
-            d["lights"] = [[list(L((x_, y_, z_))), w_, list(c_)] + list(k_[:3]) for x_, y_, z_, w_, c_, *k_ in INT_LIGHTS]   # (kind, then a trim: radius and fade offsets)
+            d["lights"] = [[list(L((x_, y_, z_))), w_, list(c_)] + list(k_[:4]) for x_, y_, z_, w_, c_, *k_ in INT_LIGHTS]   # (kind, then a trim: radius and fade offsets, then a name)
             d["variant"] = VARIANT
             if globals().get("FLIGHTS"):   # (2026-10-28) the spiral's flights, in the hall's frame, for navgen.py's ramps
                 d["stair"] = {"centre": [SC.x, SC.y], "r": [SR0, SR], "steps": [list(s_) for s_ in STEPS + DOWN], "flights": FLIGHTS,

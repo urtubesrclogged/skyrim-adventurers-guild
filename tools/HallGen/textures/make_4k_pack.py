@@ -4,7 +4,7 @@ make_dressed.py, make_wainscot.py, board_textures.py), so it is the same look wi
 than what ships is left out: the release's own stays in use. Our own art (the crest, paintings, banners, wear decals, windows, moss,
 the Guild Board's atlas and notices, the leader board's paper, the guild card) is made at the size it ships and has no larger version.
 
-    python make_4k_pack.py <sources> <shipped: .../textures/AdventurersGuild> <out: <pack>/textures/AdventurersGuild> [commit=<sha>]
+    python make_4k_pack.py <sources> <shipped: .../textures/AdventurersGuild> <out: <pack>/textures/AdventurersGuild> [commit=<sha>] [heroes=<dir>]
     python make_4k_pack.py --stale <pack> <shipped: .../textures/AdventurersGuild>
     python make_4k_pack.py --check <pack>/textures/AdventurersGuild <shipped>   [commit=<sha>]  (the check alone, on a pack made)
 The pack's record, <pack>/docs/Adventurers Guild/Hall 4K.json, names each texture it holds and the shipped file it was checked
@@ -14,7 +14,8 @@ exit 1, naming them, if any of the shipped files it stands in for has changed; e
 <sources> holds two texture trees, laid out as the game's textures folder:
   ult/  Vanilla Remastered (Ultimate) (Nexus 138164): the Architecture and Clutter archives' BSAs, unpacked
   tnn/  The New Normal (Nexus 140662), "Everything All In One" 4.0.3
-Only the files make_materials.py names are needed (a missing one is named, with the archive it comes from).
+Only the files make_materials.py names are needed (a missing one is named, with the archive it comes from). heroes=<dir> holds
+vanilla's whkings.dds and whkings_n.dds (Skyrim - Textures), which the Heroes plaque is made from.
 
 A map whose shipped version was made from another source is left out (OTHER_SOURCE, with where it came from): a larger map from
 these sources would be a different texture, not a larger one.
@@ -125,6 +126,15 @@ def main():
         if h(os.path.join(bo, n + ".dds")) > h(os.path.join(shipped, "Board", n + ".dds")):
             os.makedirs(os.path.join(out, "Board"), exist_ok=True); shutil.copy(os.path.join(bo, n + ".dds"), os.path.join(out, "Board"))
     print("made the board's woods", flush=True); fresh()
+
+    # ---- the Heroes plaque (heroes/heroes_tex.py at scale 2, from vanilla's Windhelm plaque: its stone upscaled, the roll and
+    # the carved pieces cut at 4K, the atlas laid out as the 2K one so the pieces' UVs serve both); heroes=<vanilla sources>
+    if opt.get("heroes"):
+        ho = os.path.join(work, "heroes"); hs = opt["heroes"]
+        font = os.path.join(HERE, "..", "..", "..", "config", "PrismaUI", "views", "AdventurersGuild", "fonts", "Cyrodiil.otf")
+        py(os.path.join(HERE, "..", "heroes", "heroes_tex.py"), os.path.join(hs, "whkings.dds"), os.path.join(hs, "whkings_n.dds"), font, ho, "scale=2")
+        for n in ("AGH2HeroesPlaque", "AGH2HeroesPlaque_n", "AGH2HeroesCarving", "AGH2HeroesCarving_n"): shutil.copy(os.path.join(ho, n + ".dds"), OUT2)
+        print("made the Heroes plaque", flush=True); fresh()
 
     check(out, shipped, work, opt)
 

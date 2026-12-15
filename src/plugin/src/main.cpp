@@ -18,6 +18,7 @@
 #include "GuildCard.h"
 #include "Guild.h"
 #include "GuildBoard.h"
+#include "HeroesPlaque.h"
 #include "LeaderBoard.h"
 #include "GuildHall.h"
 #include "hall/hall.h"
@@ -183,6 +184,7 @@ namespace
 			AG::Guild::LoadConfig();
 			AG::Party::LoadConfig();
 			AG::LeaderBoard::LoadConfig();
+			AG::HeroesPlaque::LoadConfig();
 			AG::Challenge::LoadConfig();
 			AG::TagAlong::LoadConfig();
 			AG::Recruit::LoadConfig();
@@ -210,6 +212,7 @@ namespace
 			AG::GuildBoard::Install();  // the Guild Hall's board (2.0): its page, opened by activating it
 			AG::LeaderBoard::Install();  // the hall's party leader board (2.0): its page, opened by activating it
 			AG::LeaderBoard::Register();
+			AG::HeroesPlaque::Install();  // the hall's Heroes of the Guild plaque (2.0): the player's entry, carved once they are a Hero
 			AG::MemberCards::Install();  // the other adventurers' guild cards
 			AG::ChoiceSwap::Install();  // Show Guild Card: our choice in place of a vanilla one, with no vanilla record
 			AG::JarlRequest::Install();  // Before the Storm: Balgruuf sends word to the Guild Hall, not a detachment
@@ -238,6 +241,7 @@ namespace
 		case SKSE::MessagingInterface::kPreLoadGame:
 			g_loading = true;
 			AG::TavernChatter::OnPreLoadGame();  // its sounds stopped while their handles are still its own
+			AG::BountyWatch::OnPreLoadGame();    // a bounty request being answered: dropped, the game's records put back
 			// the one line that tells a load that never ends from one that does: "Game loaded" follows it, or nothing does
 			SKSE::log::info("Loading a save");
 			break;

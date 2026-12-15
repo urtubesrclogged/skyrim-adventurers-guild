@@ -32,7 +32,8 @@
 //   0xC00-0xC7B  party traits 9+: their globals 0xC00-0xC0F (trait 9 = 0xC00), then their effects and perks
 //   0xC7C-0xC7F  a dead adventurer's card (1.5.0): AG_MemberCardBloody, AG_MemberCardMorrowindBloody, and their inventory art
 //   0xFC0-0xFD1  the Guild Hall's "A new bounty?" (2.0, HallBounties.cs): copies of the game's four bounty quests, their reward
-//                lines, the event keyword and the Story Manager node; the dialogue INFOs from 0xD00 stop at 0xFBF
+//                lines, the event keyword and the Story Manager node; the dialogue INFOs from 0xD00 stop at 0xFBD
+//   0xFBE-0xFBF  the same, for the game's own four bounty quests (HallBounties.cs): AG_HallGameBountyEvent, AG_HallGameBountyNode
 //   0xFD2-0xFDF  inn and hall (2.0): AG_HallRegistrationGlobal 0xFD2, AG_HallPromotionGlobal 0xFD3, the board's notice
 //                for registration at the hall 0xFD4, the other hall-only globals 0xFD5-0xFDA (training, Guild Boxes,
 //                library, spell tomes, augments, the party registry)
@@ -440,7 +441,7 @@ uint InfoId(string key)
     if (!ids.TryGetValue(key, out var hex))
     {
         if (nextId is >= 0xC00 and < 0xD00) nextId = 0xD00;
-        if (nextId >= 0xFC0) { Console.Error.WriteLine($"ERROR dialogue: no FormIDs left for '{key}' (0xA00-0xBFF and 0xD00-0xFBF are full; 0xFC0-0xFDF are the Guild Hall's, 0xFE0-0xFFF the Guild Wares')"); Environment.Exit(1); }
+        if (nextId >= 0xFBE) { Console.Error.WriteLine($"ERROR dialogue: no FormIDs left for '{key}' (0xA00-0xBFF and 0xD00-0xFBD are full; 0xFBE-0xFDF are the Guild Hall's, 0xFE0-0xFFF the Guild Wares')"); Environment.Exit(1); }
         hex = $"0x{nextId++:X3}"; ids[key] = hex;
     }
     return Convert.ToUInt32(hex, 16);
@@ -1641,7 +1642,7 @@ var regQuest = new Quest(FK(0x810), Rel)
     Objectives =
     {
         new QuestObjective { Index = 10, DisplayText = "Register with the Adventurers Guild at an inn in any hold capital" },
-        new QuestObjective { Index = 20, DisplayText = "Register with the Adventurers Guild at the Guild Hall next to Riverwood",
+        new QuestObjective { Index = 20, DisplayText = "Register with the Adventurers Guild at the Guild Hall",
             Targets = { new QuestObjectiveTarget { AliasID = 0 } } },
     },
     // ANAM before any alias (Wrye Bash reads aliases only after it, see the MCM quest)
@@ -1717,7 +1718,7 @@ noteHall.BookText =
     "<p align=\"center\">Notice to all who would take work from this board</p><br>" +
     "<p>The missives posted here are Guild Missives. They are offered only to registered adventurers, " +
     "and only at a rank the Guild judges you fit for.</p><br>" +
-    "<p>Registration is taken at the Guild Hall, next to Riverwood in Whiterun Hold. Speak to the clerks at its counter. The fee is fifty septims.</p><br>" +
+    "<p>Registration is taken at the Guild Hall, marked on your map. Speak to the clerks at its counter. The fee is fifty septims.</p><br>" +
     "<p>Those with experience will be assessed and placed accordingly. Everything above that is earned: " +
     "trophies, cleared dungeons and completed missives build your standing with the Guild, and the Guild will hear " +
     "your case for promotion once you have earned it.</p><br>" +

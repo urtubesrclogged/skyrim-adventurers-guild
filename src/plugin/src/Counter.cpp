@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "Counter.h"
+#include "GameText.h"
 
 #include "BountyWatch.h"
 
@@ -141,7 +142,7 @@ namespace AG::Counter
 								char buf[256]{};
 								g_ovl->GetKeyboardText(buf, sizeof(buf));
 								g_kbOpen = false;
-								const auto text = nlohmann::json(std::string(buf)).dump();
+								const auto text = GameText::Dump(nlohmann::json(std::string(buf)));
 								SKSE::log::info("Counter: VR keyboard done ({} bytes)", std::strlen(buf));
 								SKSE::GetTaskInterface()->AddTask([text] { Js("window.agKeyboardText(" + text + ")"); });
 							} else if (ev.eventType == vr::VREvent_KeyboardClosed) {
@@ -210,8 +211,12 @@ namespace AG::Counter
 				if (arg.starts_with("details:")) {   // read-only: send the note's text to the view
 					SKSE::log::debug("Counter: action '{}'", arg);
 					const auto id = arg.substr(8);  // a missive or a notice: each watch knows its own quests
-					const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
-					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
+					try {
+						const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
+						if (Valid()) UiHost::Js(g_view, "window.agDetails(" + GameText::Dump(details) + ")");
+					} catch (const std::exception& e) {
+						SKSE::log::error("Counter: the details of {} could not be sent ({})", id, e.what());
+					}
 					return;
 				}
 				if (arg.starts_with("newbounty:")) {  // a bounty requested from a hold's Jarl
@@ -450,7 +455,7 @@ namespace AG::Counter
 			NoticeWatch::Post();  // newly allowed notices go up here as they would at a board
 		}
 		// the page's text in the player's language (it keeps English fallbacks for anything missing)
-		UiHost::Js(g_view, "window.agStrings(" + Loc::UiStrings().dump() + ")");
+		UiHost::Js(g_view, "window.agStrings(" + GameText::Dump(Loc::UiStrings()) + ")");
 		// the page stays loaded between visits: its lists' filters start over (a hold picked at one clerk's counter
 		// left the other's list empty, in game 2026-10-28)
 		UiHost::Js(g_view, "window.agOpened && window.agOpened()");
@@ -586,10 +591,10 @@ namespace AG::Counter
 
 	std::uint32_t View() { return g_view; }
 
-	void Refresh()
+	namespace
 	{
-		if (!g_open.load() || !Valid()) return;
-		SKSE::GetTaskInterface()->AddTask([] {
+		void SendData()
+		{
 			if (!g_open.load() || !Valid()) return;
 			auto data = Guild::CounterData();
 			{
@@ -656,8 +661,22 @@ namespace AG::Counter
 			data["partyRegistry"] = g_cardOnly.load() || GuildHall::Allows(GuildHall::Only::kParties, Branch());
 			data["promotionAtHall"] = GuildHall::OnlyAtHall(GuildHall::Only::kPromotion);
 			data["followerRegister"] = !g_cardOnly.load() && GuildHall::Allows(GuildHall::Only::kRegistration, Branch());
-			const auto json = data.dump();
+			const auto json = GameText::Dump(data);
 			UiHost::Js(g_view, "window.agSetData(" + json + ")");
+		}
+	}
+
+	void Refresh()
+	{
+		if (!g_open.load() || !Valid()) return;
+		SKSE::GetTaskInterface()->AddTask([] {
+			// one value the page's data cannot carry must not take the game down: the counter closes and the log says why
+			try {
+				SendData();
+			} catch (const std::exception& e) {
+				SKSE::log::error("Counter: the page's data could not be sent ({}) - the counter is closed", e.what());
+				Close();
+			}
 		});
 	}
 }

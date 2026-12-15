@@ -207,6 +207,16 @@ namespace AG::GuildHall
 	}
 
 	RE::TESQuest* GuildSecretsQuest() { return HallForm<RE::TESQuest>(kGuildSecretsQuest); }
+	// (not HallForm<RE::TESForm>: LookupForm<T> keeps a form only if it Is(T::FORMTYPE), and TESForm's is None, so it never kept one)
+	RE::TESForm* HallFormAt(RE::FormID a_local)
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return nullptr;
+		for (auto p : kPlugins)
+			if (dh->LookupModByName(p))
+				if (auto* f = dh->LookupForm(a_local, p)) return f;
+		return nullptr;
+	}
 
 	bool Allows(Only a_what, const std::string& a_branch) { return IsBranch(a_branch) || !OnlyAtHall(a_what); }
 

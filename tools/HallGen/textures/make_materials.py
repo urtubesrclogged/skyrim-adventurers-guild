@@ -123,6 +123,68 @@ def normal(tnn, ult_alpha, gain, size):
     return np.dstack([(v / L + 1) / 2, np.clip(s, 0, 1)])
 
 
+# (2026-12-14) a texture the hall tiles across open wall, every 256 units by its world position, that does not tile itself: its
+# opposite edges meet in a hard line (Whiterun's plaster: a patch of fine crackle on its right edge stopped dead against smooth
+# plaster beside the Heroes plaque, at y 768 on both of the hearth's side walls; its foot's rubble against its top band likewise).
+# Vanilla's own meshes hide those edges at corners and trim; our flat walls cannot
+SEAMLESS = {"AGH2Plaster"}
+_SEAM = {}
+
+def _blur(a, sigma):
+    """a 2D gaussian blur that wraps round the edges (by FFT), as a tiling texture does"""
+    fy, fx = np.fft.fftfreq(a.shape[0])[:, None], np.fft.fftfreq(a.shape[1])[None, :]
+    return np.real(np.fft.ifft2(np.fft.fft2(a) * np.exp(-2 * (np.pi * sigma) ** 2 * (fx ** 2 + fy ** 2))))
+
+def _cut(err, lo, hi):
+    """the least-error path down err (rows) between columns lo and hi, a column a row, moving at most one a row"""
+    e = err[:, lo:hi]; cum = e.copy()
+    for r in range(1, len(e)):
+        p = cum[r - 1]
+        cum[r] += np.minimum(p, np.minimum(np.r_[np.inf, p[:-1]], np.r_[p[1:], np.inf]))
+    path = np.empty(len(e), int); path[-1] = int(np.argmin(cum[-1]))
+    for r in range(len(e) - 2, -1, -1):
+        c = path[r + 1]; a_, b_ = max(c - 1, 0), min(c + 2, e.shape[1])
+        path[r] = a_ + int(np.argmin(cum[r, a_:b_]))
+    return path + lo
+
+def _strip(a, b):
+    """a mask over the middle columns: 1 between the least-error cuts either side of the middle (where b shows), 0 outside
+    (where a shows); a and b are the same size, b continuous down the middle column and a across the edges"""
+    n = a.shape[1]; c = n // 2
+    d = _blur(((a - b) ** 2).sum(2), 2)
+    left, right = _cut(d, c - n // 8, c - n // 48), _cut(d, c + n // 48 + 1, c + n // 8)
+    cols = np.arange(n)[None, :]
+    m = ((cols > left[:, None]) & (cols < right[:, None])).astype(np.float32)
+    # (feathered across the cut by 1.5 of 1024: a hard step in one pixel would show as a line in the normal map's light)
+    return np.clip(_blur(m, 1.5), 0, 1)
+
+def seam_weights(name, rgb, n=1024):
+    """the texture made to tile both ways, as weights over four copies of itself: as it is, moved half its width, half its height,
+    and both. Moved half, its edges meet in the middle and its middle (which joins) lies along the edges; a strip of the unmoved
+    copy covers the middle line, cut where the two differ least (Kwatra's graph cut, one seam at a time), first across, then down.
+    Every map of the set takes the same weights at its own size, so the colour, the normal and the specular stay in register"""
+    if name in _SEAM: return _SEAM[name]
+    g = box(rgb, n) if rgb.shape[0] >= n else fit(rgb, n)
+    ax = _strip(np.roll(g, n // 2, 1), g)
+    x = (1 - ax[..., None]) * np.roll(g, n // 2, 1) + ax[..., None] * g
+    ay = _strip(np.roll(x, n // 2, 0).transpose(1, 0, 2), x.transpose(1, 0, 2)).T
+    ryx = np.roll(ax, n // 2, 0)
+    _SEAM[name] = {(0, 0): ay * ax, (0, 1): ay * (1 - ax), (1, 0): (1 - ay) * ryx, (1, 1): (1 - ay) * (1 - ryx)}
+    return _SEAM[name]
+
+def seamless(a, w, is_normal=False):
+    """a map (h x w x channels) laid over its half-moved copies by seam_weights' weights, resized to it; a normal's vectors
+    renormalised"""
+    h_, w_ = a.shape[:2]
+    out = np.zeros_like(a)
+    for (dy, dx), k in w.items():
+        k = np.asarray(Image.fromarray(k.astype(np.float32), "F").resize((w_, h_), Image.BILINEAR))[..., None]
+        out += k * np.roll(a, (dy * h_ // 2, dx * w_ // 2), (0, 1))
+    if is_normal:
+        v = out[..., :3] * 2 - 1; v /= np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-4); out[..., :3] = (v + 1) / 2
+    return out
+
+
 def main():
     a = sys.argv[1:]; big = "--4k" in a; built = "--built" in a; board = "--board" in a
     for f in ("--4k", "--built", "--board"):
@@ -163,10 +225,13 @@ def spec_set(row, ult, tnn, out, work, size=2048, nsize=2048):
     """one of SPEC's sets: its colour at size (height) and its normal at nsize; None makes neither (the 4K pack, make_4k_pack.py,
     makes each map at its own source's size)"""
     name, src, g, gain = row
-    if size: write(grade(box(read(os.path.join(ult, src + ".dds"), work)[..., :3], size), **g), name, "BC7_UNORM", out, work)
+    col = read(os.path.join(ult, src + ".dds"), work)[..., :3] if size or name in SEAMLESS else None
+    w = seam_weights(name, col) if name in SEAMLESS else None
+    if size: write(grade(box(seamless(col, w) if w else col, size), **g), name, "BC7_UNORM", out, work)
     if nsize and gain is not None:
         un = read(os.path.join(ult, src + "_n.dds"), work); tp = os.path.join(tnn, src + "_n.dds")
         t = read(tp, work) if os.path.exists(tp) else un                             # (no New Normal for it: Ultimate's own)
+        if w: un, t = seamless(un, w, True), seamless(t, w, True)
         write(normal(t, un[..., 3], gain, nsize), name + "_n", "BC7_UNORM", out, work)
 
 

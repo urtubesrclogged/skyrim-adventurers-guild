@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "Diag.h"
+#include "GameText.h"
 #include "ControlsGuard.h"
 #include "GuildCard.h"
 #include "Guild.h"
@@ -22,6 +23,7 @@
 #include "PetitionWatch.h"
 #include "QuestBoard.h"
 #include "Loc.h"
+#include "HeroesPlaque.h"
 #include "PrismaToast.h"
 #include "RankCore.h"
 #include "Shop.h"
@@ -116,6 +118,7 @@ namespace AG::Guild
 		// Hero of the Guild (2.0, the hall's quest "Guild Secrets"): still rank S to the engine; the card shows SS, the
 		// blessing ability is on the player, and the Heroic Guild Box is offered, the first one free (co-save)
 		std::atomic<bool>            g_hero{ false };
+		std::atomic<int>             g_heroYear{ 0 };          // the year (4E) the player was named Hero (the Heroes plaque); 0 not known
 		std::atomic<bool>            g_heroBoxTaken{ false };  // the free first Heroic box has been bought
 		// (2.0) a promotion that unlocks a Guild Box tier (D the Guild Box, C Blessed, B Cursed) gives the first box of that
 		// tier: it is free at the counter until taken (co-save; caller holds g_lock). Only promotions from this version on
@@ -781,6 +784,7 @@ namespace AG::Guild
 				j["cardIssuedAt"] = GuildCard::IssuedAt();
 				j["cardStampsEver"] = GuildCard::EverStampedList();
 				j["hero"] = g_hero.load();
+				j["heroYear"] = g_heroYear.load();
 				j["heroBoxTaken"] = g_heroBoxTaken.load();
 				j["freeBoxes"] = g_freeBoxes;
 				j["bounties"] = g_bountySeen;
@@ -810,7 +814,7 @@ namespace AG::Guild
 			j["namedParties"] = NamedParties::Save();
 			j["bands"] = Visitors::SaveBands();   // the random parties' names and leaders
 			j["doomed"] = Visitors::SaveDoomed();  // what is being taken away: its actors deleted at the next load
-			const auto s = j.dump();
+			const auto s = GameText::Dump(j);
 			a->WriteRecord(kRec, 2, s.data(), static_cast<std::uint32_t>(s.size()));
 			Hall::Save(a);  // the Guild Hall's outside: what it placed and hid (its own record, only with the hall installed)
 		}
@@ -827,6 +831,7 @@ namespace AG::Guild
 			GuildCard::SetSeal({});
 			GuildCard::SetHoldStamps({});
 			g_hero = false;
+			g_heroYear = 0;
 			g_heroBoxTaken = false;
 			g_freeBoxes.clear();
 			g_bountySeen.clear();
@@ -917,6 +922,7 @@ namespace AG::Guild
 						// a save from before this was kept: what is on the card now has been stamped before
 						GuildCard::SetEverStamped(j.value("cardStampsEver", j.value("cardStamps", std::vector<std::string>{})));
 						g_hero = j.value("hero", false);
+						g_heroYear = j.value("heroYear", 0);
 						g_heroBoxTaken = j.value("heroBoxTaken", false);
 						g_freeBoxes = j.value("freeBoxes", std::set<int>{});
 						g_bountySeen = j.value("bounties", std::map<std::string, int>{});
@@ -2064,10 +2070,22 @@ namespace AG::Guild
 
 	bool IsHero() { return g_hero.load(); }
 
+	int HeroYear()
+	{
+		int y = g_heroYear.load();
+		if (!y && g_hero.load()) {   // a Hero named before the year was kept: this year, for good
+			auto* cal = RE::Calendar::GetSingleton();
+			y = cal ? static_cast<int>(cal->GetYear()) : 201;
+			g_heroYear = y;
+		}
+		return y;
+	}
+
 	void MakeHero()
 	{
 		const bool first = !g_hero.exchange(true);
 		if (first) {
+			if (auto* cal = RE::Calendar::GetSingleton()) g_heroYear = static_cast<int>(cal->GetYear());
 			std::lock_guard l(g_lock);
 			LogLocked(Loc::T("$AG_Log_Hero", "Named Hero of the Guild."));
 		}
@@ -2076,6 +2094,7 @@ namespace AG::Guild
 		SKSE::GetTaskInterface()->AddTask([first] {
 			ApplyAbilities();
 			if (!first) return;
+			HeroesPlaque::Refresh();   // (the hall's plaque carves the new Hero's entry, if it is loaded)
 			PrismaToast::Show(Loc::T("$AG_Toast_Hero", "HERO OF THE GUILD"), Loc::F("$AG_Toast_RankAdventurer", "Rank {} Adventurer", "SS"), "tex/rank_SS.png",
 				PrismaToast::Priority::kImportant, PrismaToast::Cue::kPromoted);
 			Counter::Refresh();
@@ -2306,7 +2325,7 @@ namespace AG::Guild
 		j["promotionFee"] = g_cfg.promotionFee;
 		j["cardFee"] = g_cfg.cardFee;
 		j["hasCard"] = hasCard;  // a liaison knows when the card is lost, and what a new one costs
-		if (!g_registered) return j.dump();
+		if (!g_registered) return GameText::Dump(j);
 		j["rank"] = LetterStr(g_rank);
 		if (g_hero.load()) j["hero"] = true;   // named Hero of the Guild (Guild Secrets): the AI mods' record line says so
 		j["merit"] = g_merit;
@@ -2335,7 +2354,7 @@ namespace AG::Guild
 		if (g_registeredDay >= 0.0f) j["daysSinceRegistration"] = static_cast<int>(Today() - g_registeredDay);
 		auto& recent = j["recentEntries"] = nlohmann::json::array();
 		for (std::size_t i = 0; i < g_history.size() && i < 4; ++i) recent.push_back(g_history[i].text);
-		return j.dump();
+		return GameText::Dump(j);
 	}
 
 	std::string Dump()

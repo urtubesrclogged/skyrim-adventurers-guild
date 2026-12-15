@@ -89,6 +89,8 @@ namespace AG::Guild
 	// with this flag set (co-save). The card shows SS, the blessing "Hero of the Guild" (AG_Ab_HeroOfTheGuild) is on the
 	// player, and the Heroic Guild Box is offered, the first one free. MakeHero is idempotent: the notice only the first time.
 	bool  IsHero();
+	int   HeroYear();                           // the year (4E) the player was named Hero (the Heroes plaque); 0 if not a Hero. A Hero
+	                                            // from a save before it was kept: the year it is first asked for, kept from then on
 	void  MakeHero();
 	bool  HeroBoxFree();                        // a Hero who has not yet had the free first Heroic box
 	// "Prepare to Uninstall" (MCM): take back every ability, perk and item of ours and stay dormant; Cancel undoes it

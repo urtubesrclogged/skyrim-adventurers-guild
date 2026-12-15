@@ -21,8 +21,9 @@ using Mutagen.Bethesda.Skyrim;
 // on an offer that the player's leaving town would withdraw.
 //
 // The text is the game's English here; the DLL replaces it at load with the game's own records' text (the player's
-// language, or whatever a mod changed it to). Mods that change the game's bounties (reward, objectives) change the
-// game's records only, not these.
+// language, or whatever a mod changed it to). Mods that change the game's bounties (reward, objectives, a head to bring
+// back) change the game's records only, not these: so a request starts the game's own quest of a kind whenever it is
+// free (the second node below), and a copy only for a kind whose game quest is already running.
 static class HallBounties
 {
     static readonly (uint quest, uint reward, string edid)[] Kinds =
@@ -33,7 +34,7 @@ static class HallBounties
     const ushort EventLocation1 = 0x314C;   // event data L1: a Script Event's location (the CLOC event's L2 is its new location)
 
     // 0xFC0-0xFC3 the quests, 0xFC4-0xFC7 their reward branches, 0xFC8-0xFCB the reward topics, 0xFCC-0xFCF their lines,
-    // 0xFD0 the event keyword, 0xFD1 the Story Manager node
+    // 0xFD0 the event keyword, 0xFD1 the Story Manager node; 0xFBE-0xFBF the keyword and node that start the game's own four
     public static void Add(SkyrimMod mod, IReadOnlyList<ISkyrimModGetter> masters, Func<uint, FormKey> fk)
     {
         const SkyrimRelease Rel = SkyrimRelease.SkyrimSE;
@@ -118,5 +119,36 @@ static class HallBounties
             node.Quests.Add(new StoryManagerQuest { Quest = new FormLinkNullable<IQuestGetter>(quest.FormKey) });
         }
         mod.StoryManagerQuestNodes.Add(node);
+
+        // The game's own four, for a request when the game's quest of a kind is free: whatever record won the load order,
+        // with every mod's change to it (aliases, scripts, rewards). Listed as the game's own Script Event nodes list
+        // quests (a quest may sit in many nodes; the game puts each of these in nine). They start only through their own
+        // keyword, which the DLL sends after giving the game's record, for that one start, the three changes made above
+        // to the copies (BountyWatch: PrepareGameStarts); the copies stay for a kind whose game quest is running.
+        var gameKeyword = new Keyword(fk(0xFBE), Rel) { EditorID = "AG_HallGameBountyEvent" };
+        mod.Keywords.Add(gameKeyword);
+        var gameNode = new StoryManagerQuestNode(fk(0xFBF), Rel)
+        {
+            EditorID = "AG_HallGameBountyNode",
+            Parent = new FormLinkNullable<IAStoryManagerNodeGetter>(new FormKey(skyrim, ScriptEventNode)),
+            PreviousSibling = new FormLinkNullable<IAStoryManagerNodeGetter>(node.FormKey),
+            Flags = AStoryManagerNode.Flag.Random,
+            QuestFlags = 0,
+            MaxConcurrentQuests = 0,
+        };
+        gameNode.Conditions.Add(new ConditionFloat
+        {
+            CompareOperator = CompareOperator.EqualTo,
+            ComparisonValue = 1,
+            Data = new GetEventDataConditionData
+            {
+                Function = GetEventDataConditionData.EventFunction.GetIsID,
+                Member = GetEventDataConditionData.EventMember.Keyword,
+                Record = new FormLink<ISkyrimMajorRecordGetter>(gameKeyword.FormKey),
+            },
+        });
+        foreach (var (questId, _, _) in Kinds)
+            gameNode.Quests.Add(new StoryManagerQuest { Quest = new FormLinkNullable<IQuestGetter>(new FormKey(skyrim, questId)) });
+        mod.StoryManagerQuestNodes.Add(gameNode);
     }
 }

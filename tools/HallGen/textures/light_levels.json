@@ -28,12 +28,12 @@
 }
 },
 {
-"id": "0300090D",
+"id": "AGHall2HearthLightL",
 "base": "AGHall2LightFire",
 "pos": [
--910,
-0,
-110
+-997,
+-62,
+81
 ],
 "kind": "fire",
 "now": {
@@ -47,7 +47,35 @@
 },
 "new": {
 "r": 285,
-"fade": 1.125,
+"fade": 0.5625,
+"rgb": [
+255,
+160,
+64
+]
+}
+},
+{
+"id": "AGHall2HearthLightR",
+"base": "AGHall2LightFire",
+"pos": [
+-997,
+58,
+81
+],
+"kind": "fire",
+"now": {
+"r": 285,
+"fade": 2.5,
+"rgb": [
+255,
+160,
+64
+]
+},
+"new": {
+"r": 285,
+"fade": 0.5625,
 "rgb": [
 255,
 160,

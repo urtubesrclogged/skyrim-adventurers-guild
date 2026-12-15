@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "LeaderBoard.h"
+#include "GameText.h"
 
 #include "ControlsGuard.h"
 #include "Counter.h"
@@ -12,6 +13,7 @@
 #include "Loc.h"
 #include "Party.h"
 #include "UiHost.h"
+#include "hall/hall.h"
 
 #include <array>
 #include <chrono>
@@ -281,7 +283,7 @@ namespace AG::LeaderBoard
 
 		void Refresh(const std::vector<Row>& a_rows)
 		{
-			if (g_open.load() && Valid()) UiHost::Js(g_view, "window.agSetData(" + Data(a_rows).dump() + ")");
+			if (g_open.load() && Valid()) UiHost::Js(g_view, "window.agSetData(" + GameText::Dump(Data(a_rows)) + ")");
 		}
 		void Refresh()
 		{
@@ -557,10 +559,12 @@ namespace AG::LeaderBoard
 			return;
 		}
 		g_open = true;
-		UiHost::Js(g_view, "window.agStrings(" + Loc::UiStrings().dump() + ")");
+		UiHost::Js(g_view, "window.agStrings(" + GameText::Dump(Loc::UiStrings()) + ")");
 		UiHost::Js(g_view, "window.agOpened && window.agOpened()");
 		UiHost::Js(g_view, REL::Module::IsVR() ? "window.agFlat && window.agFlat(false)" : "window.agFlat && window.agFlat(true)");
-		UiHost::Js(g_view, GuildHall::Loaded() ? "window.agHall && window.agHall(true)" : "window.agHall && window.agHall(false)");
+		// the sheet's heading names the installed hall's site: 0 no hall (the inns' copy), 1 Riverwood, 2 Solitude
+		const int site = !GuildHall::Loaded() ? 0 : Hall::SitePlace() == 2 ? 2 : 1;
+		UiHost::Js(g_view, std::format("window.agHall && window.agHall({})", site));
 		Check();   // the standings as of now, then the data
 		SKSE::GetTaskInterface()->AddTask([] { Invoke(std::format("window.agInputMode({})", Counter::PadMode())); });
 		if (!UiHost::ManagesControls()) {  // Prisma UI only: Magelight UI suspends the player's controls itself
@@ -660,7 +664,7 @@ namespace AG::LeaderBoard
 		j["rival"] = { { "passed", g_passed }, { "endHow", g_endHow }, { "endDay", g_endDay }, { "endScore", g_endScore } };
 		auto& d = j["disbanded"] = nlohmann::json::object();
 		for (auto& [id, e] : g_disbanded) d[id] = { { "score", e.score }, { "day", e.day }, { "card", e.card } };
-		return j.dump(1);
+		return GameText::Dump(j, 1);
 	}
 
 	std::vector<std::string> News()

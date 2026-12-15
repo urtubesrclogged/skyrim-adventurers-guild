@@ -1,0 +1,748 @@
+{
+ "_comment": "Made by tools/HallGen/heroes/heroes_nif.py: the Heroes plaque's frame (x right, front -y, z up from its foot) and the carved pieces the player's entry is laid out from (HeroesPlaque.cpp). Do not edit by hand.",
+ "centre_x": 0.019,
+ "max_width": 79.615,
+ "offset": 0.12,
+ "lines": {
+  "name": {
+   "z": 41.115,
+   "ridge_x": 1.231,
+   "ridge_y": -13.956,
+   "slope_left": -0.10482,
+   "slope_right": 0.08858,
+   "lift": 0.132
+  },
+  "detail": {
+   "z": 37.093,
+   "ridge_x": 1.231,
+   "ridge_y": -13.956,
+   "slope_left": -0.10482,
+   "slope_right": 0.08858,
+   "lift": 0.132
+  },
+  "honor": {
+   "z": 33.934,
+   "ridge_x": 1.231,
+   "ridge_y": -13.956,
+   "slope_left": -0.10482,
+   "slope_right": 0.08858,
+   "lift": 0.132
+  }
+ },
+ "pieces": {
+  "A": {
+   "id": 32592,
+   "model": "AGH2HeroesGlyphA",
+   "adv": 3.7565
+  },
+  "B": {
+   "id": 32593,
+   "model": "AGH2HeroesGlyphB",
+   "adv": 3.7004
+  },
+  "C": {
+   "id": 32594,
+   "model": "AGH2HeroesGlyphC",
+   "adv": 3.1958
+  },
+  "D": {
+   "id": 32595,
+   "model": "AGH2HeroesGlyphD",
+   "adv": 3.8686
+  },
+  "E": {
+   "id": 32596,
+   "model": "AGH2HeroesGlyphE",
+   "adv": 3.364
+  },
+  "F": {
+   "id": 32597,
+   "model": "AGH2HeroesGlyphF",
+   "adv": 2.8594
+  },
+  "G": {
+   "id": 32598,
+   "model": "AGH2HeroesGlyphG",
+   "adv": 3.8686
+  },
+  "H": {
+   "id": 32599,
+   "model": "AGH2HeroesGlyphH",
+   "adv": 3.364
+  },
+  "I": {
+   "id": 32600,
+   "model": "AGH2HeroesGlyphI",
+   "adv": 0.8971
+  },
+  "J": {
+   "id": 32601,
+   "model": "AGH2HeroesGlyphJ",
+   "adv": 2.2987
+  },
+  "K": {
+   "id": 32602,
+   "model": "AGH2HeroesGlyphK",
+   "adv": 3.4762
+  },
+  "L": {
+   "id": 32603,
+   "model": "AGH2HeroesGlyphL",
+   "adv": 3.0276
+  },
+  "M": {
+   "id": 32604,
+   "model": "AGH2HeroesGlyphM",
+   "adv": 5.831
+  },
+  "N": {
+   "id": 32605,
+   "model": "AGH2HeroesGlyphN",
+   "adv": 3.7565
+  },
+  "O": {
+   "id": 32606,
+   "model": "AGH2HeroesGlyphO",
+   "adv": 4.0368
+  },
+  "P": {
+   "id": 32607,
+   "model": "AGH2HeroesGlyphP",
+   "adv": 3.9247
+  },
+  "Q": {
+   "id": 32608,
+   "model": "AGH2HeroesGlyphQ",
+   "adv": 4.0368
+  },
+  "R": {
+   "id": 32609,
+   "model": "AGH2HeroesGlyphR",
+   "adv": 4.0368
+  },
+  "S": {
+   "id": 32610,
+   "model": "AGH2HeroesGlyphS",
+   "adv": 3.5883
+  },
+  "T": {
+   "id": 32611,
+   "model": "AGH2HeroesGlyphT",
+   "adv": 3.4201
+  },
+  "U": {
+   "id": 32612,
+   "model": "AGH2HeroesGlyphU",
+   "adv": 3.8126
+  },
+  "V": {
+   "id": 32613,
+   "model": "AGH2HeroesGlyphV",
+   "adv": 3.8126
+  },
+  "W": {
+   "id": 32614,
+   "model": "AGH2HeroesGlyphW",
+   "adv": 5.6628
+  },
+  "X": {
+   "id": 32615,
+   "model": "AGH2HeroesGlyphX",
+   "adv": 4.0929
+  },
+  "Y": {
+   "id": 32616,
+   "model": "AGH2HeroesGlyphY",
+   "adv": 3.7004
+  },
+  "Z": {
+   "id": 32617,
+   "model": "AGH2HeroesGlyphZ",
+   "adv": 3.6444
+  },
+  "'": {
+   "id": 32618,
+   "model": "AGH2HeroesGlyphApos",
+   "adv": 1.2335
+  },
+  "-": {
+   "id": 32619,
+   "model": "AGH2HeroesGlyphHyphen",
+   "adv": 2.1305
+  },
+  "d0": {
+   "id": 32620,
+   "model": "AGH2HeroesDigit0",
+   "adv": 1.5699
+  },
+  "d1": {
+   "id": 32621,
+   "model": "AGH2HeroesDigit1",
+   "adv": 0.841
+  },
+  "d2": {
+   "id": 32622,
+   "model": "AGH2HeroesDigit2",
+   "adv": 1.4577
+  },
+  "d3": {
+   "id": 32623,
+   "model": "AGH2HeroesDigit3",
+   "adv": 1.5138
+  },
+  "d4": {
+   "id": 32624,
+   "model": "AGH2HeroesDigit4",
+   "adv": 1.4577
+  },
+  "d5": {
+   "id": 32625,
+   "model": "AGH2HeroesDigit5",
+   "adv": 1.5138
+  },
+  "d6": {
+   "id": 32626,
+   "model": "AGH2HeroesDigit6",
+   "adv": 1.4577
+  },
+  "d7": {
+   "id": 32627,
+   "model": "AGH2HeroesDigit7",
+   "adv": 1.4017
+  },
+  "d8": {
+   "id": 32628,
+   "model": "AGH2HeroesDigit8",
+   "adv": 1.4577
+  },
+  "d9": {
+   "id": 32629,
+   "model": "AGH2HeroesDigit9",
+   "adv": 1.5138
+  },
+  "prefix": {
+   "id": 32630,
+   "model": "AGH2HeroesPrefix",
+   "adv": 22.1456
+  },
+  "defender": {
+   "id": 32631,
+   "model": "AGH2HeroesDefender",
+   "adv": 32.9017
+  },
+  "slayer": {
+   "id": 32632,
+   "model": "AGH2HeroesSlayer",
+   "adv": 68.9948
+  },
+  "space": {
+   "adv": 1.9063
+  }
+ },
+ "bounds": {
+  "AGH2HeroesPlaque": [
+   [
+    -60,
+    -14,
+    0
+   ],
+   [
+    60,
+    0,
+    170
+   ]
+  ],
+  "AGH2HeroesGlyphA": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphB": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphC": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphD": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphE": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphF": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    4,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphG": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphH": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphI": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    2,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphJ": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    4,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphK": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphL": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    4,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphM": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    7,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphN": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphO": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphP": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphQ": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphR": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphS": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphT": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphU": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphV": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphW": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    7,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphX": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphY": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphZ": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    5,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphApos": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    5
+   ]
+  ],
+  "AGH2HeroesGlyphHyphen": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    4,
+    0,
+    4
+   ]
+  ],
+  "AGH2HeroesDigit0": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit1": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    2,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit2": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit3": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit4": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit5": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit6": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit7": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit8": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesDigit9": [
+   [
+    -1,
+    0,
+    -1
+   ],
+   [
+    3,
+    0,
+    3
+   ]
+  ],
+  "AGH2HeroesPrefix": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    23,
+    2,
+    3
+   ]
+  ],
+  "AGH2HeroesDefender": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    34,
+    2,
+    3
+   ]
+  ],
+  "AGH2HeroesSlayer": [
+   [
+    -1,
+    0,
+    -2
+   ],
+   [
+    70,
+    4,
+    3
+   ]
+  ]
+ }
+}

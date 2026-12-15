@@ -34,7 +34,8 @@ SKIP = re.compile(r"^meshes/(effects|water|marker|dungeons/nordic/(bghalls|bgroo
 # pieces beside it in Skyrim.esm's interiors, BenchRefs): the dummies' posts, the hay of a hay bedroll, a ladder's feet
 SINKS = {"PracticeDummy01": 33, "PracticeDummy02": 33, "PracticeDummy03": 33, "BedrollHay01L": 21, "TrapdoorLadder02": 6}
 # how far a piece may reach into the shell, as vanilla's do: a hay pile's edges under a cell's walls (Windhelm's jail)
-EMBEDS = {"BedrollHay01L": 12}
+EMBEDS = {"BedrollHay01L": 12,
+          "AGHall2HeroesPlaque": 5}   # (2026-12-13: the Heroes plaque set 4 into the wall's plaster, by request, the wall 12 thick there)
 # pieces vanilla places one inside the other, at one origin and turn (every jail cell of Windhelm's and Riften's)
 PAIRS = {("ImpJailDoorframe01", "ImpJailDoor01")}
 # sets vanilla places at fixed offsets from each other, overlapping and held by each other (HallSpike `pairs` over Skyrim.esm,

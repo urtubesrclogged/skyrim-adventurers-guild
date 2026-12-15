@@ -37,6 +37,9 @@
 // copies of the four for it (EspGen's HallBounties.cs says why copies, and what of the game's they keep): they start
 // through the Story Manager for a hold's capital, and share the game's mark of a hold with a bounty running, so neither
 // the game nor the hall posts two in one hold. Found by shape like the game's, they are watched, ranked and paid the same.
+// The copies are the game's records as the plugin was built, so a mod's change to the game's bounties never reaches them:
+// a request starts the game's own quest of a kind while it is free (its record, as the load order made it, given the
+// copies' start for that one moment), and a copy only for a kind whose game quest is running.
 namespace AG::BountyWatch
 {
 	void Register();  // at kDataLoaded: find the bounty quests, watch their stages
@@ -66,4 +69,6 @@ namespace AG::BountyWatch
 	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done);
 	// Prepare to Uninstall: the hall's running bounties stop and their holds are freed for the game's own.
 	void StopHallBounties();
+	// kPreLoadGame: a request still being answered is dropped, and the game's records it changed are put back.
+	void OnPreLoadGame();
 }

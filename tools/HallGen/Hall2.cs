@@ -88,6 +88,28 @@ static partial class Build
             };
             mod.Statics.Add(st_); byEd[ed_] = st_.FormKey;
         }
+        // (2026-12-13) the Heroes plaque's carved pieces, the player's entry: statics AG's DLL places on the plaque (HeroesPlaque.cpp),
+        // at the IDs and with the bounds the meshes' maker wrote (heroes/heroes_nif.py, into the DLL's heroes.json)
+        {
+            var hp_ = Path.Combine("..", "..", "config", "SKSE", "Plugins", "AdventurersGuild", "heroes.json");
+            if (!File.Exists(hp_)) throw new FileNotFoundException("the Heroes plaque's layout (heroes/make_heroes.sh)", hp_);
+            using var hj_ = JsonDocument.Parse(File.ReadAllText(hp_));
+            var hb_ = hj_.RootElement.GetProperty("bounds"); var hn_ = 0;
+            foreach (var pc_ in hj_.RootElement.GetProperty("pieces").EnumerateObject())
+            {
+                if (!pc_.Value.TryGetProperty("id", out var hid_)) continue;
+                var m_ = pc_.Value.GetProperty("model").GetString()!; var bb_ = hb_.GetProperty(m_);
+                short B(int i, int k) => (short)bb_[i][k].GetInt32();
+                if (!Fixed(hid_.GetUInt32())) throw new InvalidDataException($"heroes.json: {m_} is not at a fixed ID");
+                var st_ = new Static(new FormKey(mod.ModKey, hid_.GetUInt32()), SkyrimRelease.SkyrimSE)
+                {
+                    EditorID = m_.Replace("AGH2", "AGHall2"), Model = new Model { File = @"AdventurersGuild\Hall2\Heroes\" + m_ + ".nif" },
+                    ObjectBounds = new ObjectBounds { First = new P3Int16(B(0, 0), B(0, 1), B(0, 2)), Second = new P3Int16(B(1, 0), B(1, 1), B(1, 2)) },
+                };
+                mod.Statics.Add(st_); byEd[st_.EditorID] = st_.FormKey; hn_++;
+            }
+            Console.WriteLine($"heroes: {hn_} carved pieces");
+        }
         // (the overmantel display: fixed, dragonbone) plaques, shield and swords as statics on vanilla's meshes, the
         // sword on our copy with its scabbard hidden (blender/own_copies.py, hide_shapes.py): a static draws what a weapon's world reference hides
         foreach (var (ed_, id_, nif_, lo_, hi_) in OwnDisplay)
@@ -786,6 +808,7 @@ static partial class Build
                 // at -322 and -0.51; the export's fifth and sixth entries
                 if (l.GetArrayLength() > 4) pl_.LightRadius = (float)l[4].GetDouble();
                 if (l.GetArrayLength() > 5) pl_.LightFade = (float)l[5].GetDouble();
+                if (l.GetArrayLength() > 6) pl_.Name = l[6].GetString();   // a named light: its own ID, never an unnamed ledger ref by nearness (MatchLedger)
                 if (lv_ >= 0)
                 {
                     if (!levelsUsed_.Add(lv_)) throw new Exception("light_levels.json: two lights at one entry, " + levels_[lv_].GetProperty("id").GetString());
@@ -1029,7 +1052,7 @@ static partial class Build
                         || (p.Name is not null && r.Ed == p.Name && r.Base.ModKey == mod.ModKey && Npc(r.Base.ID));
                     if (!same) continue;
                     if (p.FixedKey is { } fk_ && Fixed(fk_.ID) && r.Key != fk_) continue;   // a fixed ID (one the DLL names) only its own
-                    if (p.J is { } jf && jf.TryGetProperty("fresh", out _) && r.Ed != p.Name) continue;   // fresh: only its own name
+                    if ((p.J is { } jf && jf.TryGetProperty("fresh", out _) || p.IsLight && p.Name is not null) && r.Ed != p.Name) continue;   // fresh, or a named light: only its own name
                     if (p.Name is not null && r.Ed is not null && r.Ed != p.Name) continue;   // (a name is an identity: 2026-10-28, the
                                                                              // day/night markers took the retired board rotator's ref)
                     double cost = Math.Sqrt(Math.Pow(r.Pos.X - p.X, 2) + Math.Pow(r.Pos.Y - p.Y, 2) + Math.Pow(r.Pos.Z - p.Z, 2));
@@ -1374,11 +1397,12 @@ static partial class Build
         // were kept on the STATs that became ACTIs under new IDs, and those STATs were no longer written; a disabled ref whose
         // base is missing still crashes the engine. A retired ref whose base was this plugin's and is gone is dropped)
         var emitted = new HashSet<FormKey>(mod.EnumerateMajorRecords().Select(m_ => m_.FormKey));
-        // (2026-12-01) a retired ref nobody can touch goes: a static, a moveable static (mist, fire) or a light, unnamed. A player
-        // cannot pick up, open, move or use one, so no save holds a change to it; until the ledger match was fixed (37fb8db,
-        // f25ede0) the barrow's dressing and seven lights were retired and placed again every build, ~2,000 disabled copies
-        var inert = new HashSet<FormKey>(mods.SelectMany(m_ => m_.Statics.Select(x_ => x_.FormKey).Concat(m_.MoveableStatics.Select(x_ => x_.FormKey)).Concat(m_.Lights.Select(x_ => x_.FormKey)))
-            .Concat(mod.Statics.Select(x_ => x_.FormKey)).Concat(mod.MoveableStatics.Select(x_ => x_.FormKey)).Concat(mod.Lights.Select(x_ => x_.FormKey)));
+        // (2026-12-01) a retired ref nobody can touch goes: a static, unnamed. A player cannot pick up, open, move or use one, so
+        // no save holds a change to it; until the ledger match was fixed (37fb8db, f25ede0) the barrow's dressing and seven lights
+        // were retired and placed again every build, ~2,000 disabled copies. (2026-12-13) A fire (a moveable static) or a light
+        // is kept, disabled: a mod that fills quest aliases with light sources (Sneak Tools: ten, around the player) makes them
+        // persistent, and a save then holds their place; dropped, that save's record would name a reference no plugin has
+        var inert = new HashSet<FormKey>(mods.SelectMany(m_ => m_.Statics.Select(x_ => x_.FormKey)).Concat(mod.Statics.Select(x_ => x_.FormKey)));
         int inertDropped = 0;
         foreach (var (cellEd, prevs) in renamed ? new Dictionary<string, List<PrevRef>>() : prevByCell)
             foreach (var r in prevs.Where(r => !plans.Any(p => p.Prev == r)))
@@ -1924,6 +1948,10 @@ static partial class Build
         ("AGHall2Chain421", 0x7F03, "AGHall2Chain421.nif", new short[] { -2, -2, 0 }, new short[] { 2, 2, 421 }),
         ("AGHall2Chain308", 0x7F04, "AGHall2Chain308.nif", new short[] { -2, -2, 0 }, new short[] { 2, 2, 308 }),
         ("AGHall2Chain248", 0x7F24, "AGHall2Chain248.nif", new short[] { -2, -2, 0 }, new short[] { 2, 2, 248 }),   // (2026-11-06: the strongroom's ring 60 higher)
+        // (2026-12-13) the great hearth's andirons (blender/andiron_nif.py) and the Heroes of the Guild plaque (heroes/heroes_nif.py)
+        ("AGHall2AndironL", 0x7F46, "AGHall2AndironL.nif", new short[] { -7, -37, 0 }, new short[] { 7, 37, 115 }),
+        ("AGHall2AndironR", 0x7F47, "AGHall2AndironR.nif", new short[] { -7, -37, 0 }, new short[] { 7, 37, 115 }),
+        ("AGHall2HeroesPlaque", 0x7F48, @"Heroes\AGH2HeroesPlaque.nif", new short[] { -60, -14, 0 }, new short[] { 60, 0, 170 }),
     };
     static readonly (string ed, uint id, string nif, short[] lo, short[] hi)[] OwnMoving =
     {

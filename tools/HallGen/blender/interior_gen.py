@@ -1430,18 +1430,52 @@ if HEARTH:
         box("stone", (-HW, YB - HD, DAIS - 2), (FX0, YB + 4, DAIS + 512 * GSC)); box("stone", (FX1, YB - HD, DAIS - 2), (HW, YB + 4, DAIS + 512 * GSC))
         box("stone", (FX0, YB - HD, FZ), (FX1, YB + 4, DAIS + 512 * GSC))
         zh0, zh1 = DAIS + 512 * GSC, 440
+        # (2026-12-14: beside each oak post a gap 21 wide from the bay's side wall, back to the mass 20 behind the posts' fronts
+        # and past it in a slot to the back wall: the piece's posts have no outer face, made to stand in a wall. Plaster from the
+        # side wall to 1.5 inside the post, its front 0.5 behind the post's as the post leans back (local y 81 at the floor, 87
+        # at z 124, 95 from 497, measured on the mesh), up to the frame's top at the hood's foot; its top closes the slot, and its
+        # side inside the post closes it to the mass, seen through the slit between the post's back and the mass from the firebox)
+        xp_ = 256 * GSC - 1.5
+        ef_ = [(yo_ + 81 * GSC + 0.5, DAIS), (yo_ + 87 * GSC + 0.5, DAIS + 124 * GSC), (yo_ + 95 * GSC + 0.5, DAIS + 497 * GSC), (yo_ + 95 * GSC + 0.5, zh0)]
+        for s_ in (-1, 1):
+            for (ya_, za_), (yb_, zb_) in zip(ef_, ef_[1:]):
+                poly_n("stucco", [(s_ * TX0, ya_, za_), (s_ * xp_, ya_, za_), (s_ * xp_, yb_, zb_), (s_ * TX0, yb_, zb_)], (0, -1, 0))
+                poly_n("stucco", [(s_ * xp_, ya_, za_), (s_ * xp_, YB - HD, za_), (s_ * xp_, YB - HD, zb_), (s_ * xp_, yb_, zb_)], (-s_, 0, 0))
+            poly_n("stucco", [(s_ * TX0, ef_[-1][0], zh0), (s_ * xp_, ef_[-1][0], zh0), (s_ * xp_, YB - HD, zh0), (s_ * TX0, YB - HD, zh0)], (0, 0, 1))
+            poly_n("stucco", [(s_ * TX0, YB - HD, zh0), (s_ * HW, YB - HD, zh0), (s_ * HW, YB, zh0), (s_ * TX0, YB, zh0)], (0, 0, 1))
         # its fire and its dressing as Dragonsreach has them round this hearth (research/dragonsreach: the castle kitchen's
         # refs; after the hall2ab walk the fire did not fit the fireplace, it wanted a spit or grate in front, and the
         # hearth stood empty): low fires
         # spread along the grate (its local y 133..223), not one log pile; vanilla's cooking spit across the firebox's
         # mouth (local y 75); on the mantel shelf (local y 49..100, its top at local z 249) candlesticks and a few vessels
+        # (2026-12-13: vanilla sets the far right fire at local z -16, its coals under the grate's bars, so that end looked bare;
+        # at 0, as the far left one, the two ends match. The rest stay as vanilla has them. That fire is a reference of its own,
+        # named and fresh: the one it replaces, at the old height, can be held by a save (a mod that fills quest aliases with
+        # light sources, as Sneak Tools does, makes it persistent, and the save's place then outranks the plugin's), so a new
+        # FormID is what reaches every save; the old one is kept, disabled, by the ledger's retirement in Hall2.cs)
+        # (2026-12-13, the Heroes plaque's hearth: the spit taken away, so the fire shows across the whole mouth; a second of
+        # the burning fires, as the one at -48 is, at 47: a fire of its own, named and fresh, as the far right one is, for the
+        # same reason. Vanilla's low ember fire in the middle, (14, 177, -9), was taken out for it and left the coals with a gap
+        # down the middle: it is back where it was)
         L_ = lambda lx, ly, lz=0: (lx * GSC, yo_ + ly * GSC, DAIS + lz * GSC)
         for ed_, (lx, ly, lz), s_ in (("FXfireWithEmbers01_lite", (-90, 161, -9), 1.51), ("FXfireWithEmbers01_lite", (14, 177, -9), 1.51),
+                                      ("FXfireWithEmbersLight", (47, 177, -4), 1.48),
                                       ("FXfireWithEmbers01_lite", (70, 187, -8), 1.2), ("FXfireWithEmbersLight", (-160, 176, 0), 1.7),
-                                      ("FXfireWithEmbersLight", (-48, 181, -4), 1.48), ("FXfireWithEmbersLight", (150, 190, -16), 1.7)):
+                                      ("FXfireWithEmbersLight", (-48, 181, -4), 1.48), ("FXfireWithEmbersLight", (150, 190, 0), 1.7)):
             piece("meshes/effects/fxfirewithembers01_lite.nif" if "lite" in ed_ else "meshes/effects/fxfirewithembers02.nif",
-                  ed_, L_(lx, ly, lz), 0 if "lite" in ed_ or lx > 100 else 270, s_ * GSC, exact=True)
-        piece("meshes/furniture/firespitcooking.nif", "CraftingCookingFireSpit", L_(-7, 75), 0, GSC)
+                  ed_, L_(lx, ly, lz), 0 if "lite" in ed_ or lx > 100 else 270, s_ * GSC, exact=True,
+                  **({"name": "AGHall2HearthFireRight", "fresh": True} if lx > 100 else {"name": "AGHall2HearthFireMid", "fresh": True} if lx == 47 else {}))
+        # (2026-12-13) a pair of andirons before the mouth, on the dais: vanilla's cauldron stand cut in two (blender/andiron_nif.py),
+        # each post on its arched foot, its foot along the hearth; no logs on them. (2026-12-13, seen in game: 12 closer in each,
+        # 176 apart, and at 0.92 of the mesh, about 106 tall; 2026-12-15, still too large and too far apart: 0.75, about 86 tall,
+        # 120 apart about the mouth's middle)
+        for x_, s_ in ((-62, "L"), (58, "R")):
+            piece(f"meshes/adventurersguild/hall2/aghall2andiron{s_.lower()}.nif", "AGHall2Andiron" + s_, (x_, 942, DAIS), 90, 0.75, exact=True)
+        # (2026-12-13) the Heroes of the Guild: one plaque, vanilla's Windhelm kings' plaque recut (heroes/heroes_nif.py), flat on
+        # the plaster of the hall's left wall beside the hearth, facing the room. Its last entry, the player's, is carved by AG's DLL
+        # (HeroesPlaque.cpp), which finds the plaque by its record in this cell. Its back 4 into the wall (the wall's face at
+        # x -216, 12 thick there): it stood out too far on the plaster
+        piece("meshes/adventurersguild/hall2/heroes/agh2heroesplaque.nif", "AGHall2HeroesPlaque", (-220, 825, 85), 270, exact=True)
         zm_ = DAIS + 249 * GSC + 0.3                                       # the mantel shelf's top
         # (2026-10-30: a few plain candles on the mantel, no candelabra or sconces: the Bannered Mare's shelf candles)
         # (2026-11-02, the front elevation plan: the left candle pair and the jug and goblet trade places, each keeping its order; the right plate
@@ -1490,7 +1524,12 @@ if HEARTH:
     # (the fourth report of 2026-11-01, proven in game by switching it off: the crescent on the stair's wall was this light, its shadow failing behind the wall at 291 from it; its shadows stay,
     # short of that wall, and a soft fire without them carries the hall's warmth)
     INT_LIGHTS.append((0, YB - 285, DAIS + 90, 6.0e6, (1.0, 0.55, 0.25), "fire_small", -100, 0.0))
-    INT_LIGHTS.append((0, YB - 150, DAIS + 90, 6.0e6, (1.0, 0.55, 0.25), "fire", -483, -0.5))   # (its fade 2.5 since the hall2bd walk:
+    # (2026-12-15, the andirons' shadows fell back into the hearth: the shadow light stood 32 in front of them, out of the
+    # firebox. Now two, one behind each andiron among the flames, at the depth and height Dragonsreach sets its fire light on
+    # this piece (local y 160, z 80): one light in the middle cast one shadow from a fire the mouth's width. Each half the one's
+    # strength (light_levels.json), each named, so neither takes the old light's ID: a save can hold that light's place)
+    for x_, s_ in ((-62, "L"), (58, "R")):
+        INT_LIGHTS.append((x_, YB - 63, DAIS + 61, 3.0e6, (1.0, 0.55, 0.25), "fire", -483, -0.5, "AGHall2HearthLight" + s_))   # (its fade 2.5 since the hall2bd walk:
                                                                                           # the corner by it washed out)
     PLAN.append({"t": "hearth", "r": [-HW, YB - HD, HW, YB], "breast": [-CHW, CHY0, CHW, YBU]})
     # the fit-out (2026-10-26: the floating dragon skull replaced by a shield rack on the chimney
@@ -2796,15 +2835,32 @@ if TAVERN_OPEN:
             # at the frame's line, 13.5 proud of the piece's top, whose front is set back to local y 95 over 240 (measured on
             # the mesh), so a ledge showed under it; its sides 2 out made a strip): over the piece (its top at 256) its front
             # continues the piece's own top front; its sides 0.5 outside the piece's (±128: they close its open sides, too
-            # thin to read), from the frame's front below 256 and from the top's front above. Plaster over the slate base, as
-            # the whole-height stone faces before it came out of face() (the pieces here are too short for its rule)
+            # thin to read). Plaster over the slate base, as the whole-height stone faces before it came out of face() (the
+            # pieces here are too short for its rule)
+            # (2026-12-14: the sides' front edge stood straight up from the frame's foot, a fin up to 14 proud of the posts,
+            # which lean back (local y 81 at the floor, 91 at 133, 95 at 241, measured on the mesh), seen from outside only;
+            # and the front, at the posts' top front, hung 14 before the top's middle (local y 109 between the posts), a slot
+            # under it into the hollow breast. Each side now one face whose front edge follows the posts (0.5 inside them
+            # below, on the front's line from 241), and a soffit under the front over the top's middle, back to its face)
+            # (2026-12-15: the sides stood 0.5 outside the posts, whose outer half has no face, so the plaster lay where the log's
+            # back would be, its edge on the post's. Now a plaster return 2 wide beside each post, 0.5 behind the post's front as it
+            # leans, from 1.5 inside the post; the sides 2 outside the posts and the front over the piece as wide; a face inside
+            # the post closes the return to the wall, in stone, the chimney's masonry: hidden behind the post, it faces the fire 126.5 off and as
+            # plaster the fire's unshadowed light read 1.24 on it, the cap 0.84. 2 clears the kitchen doorway's stone ring, 744 on, but for 1.5 of its 14)
             bw_ = 128 * KS + 0.5; xt_ = ox_ + 95 * KS - 0.5; zt_ = 256 * KS
-            face("stucco", (Vector((xt_, KY + bw_, 0)), Vector((0, -1, 0)), Vector((-1, 0, 0))), 0, 2 * bw_, zt_, 400)
-            for s_ in (1, -1):
-                for x_, z0_, z1_ in ((xf_ + 0.5, 0, zt_), (xt_, zt_, 400)):   # (plaster to the floor, 2026-11-04: no panelled band)
-                    k_ = "stucco"
-                    if s_ > 0: face(k_, (Vector((-1100, KY + bw_, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0))), 0, -1100 - x_, z0_, z1_)
-                    else: face(k_, (Vector((x_, KY - bw_, 0)), Vector((1, 0, 0)), Vector((0, -1, 0))), 0, -1100 - x_, z0_, z1_)
+            bo_ = 128 * KS + 2.0                                          # the sides' plaster, outside the posts
+            face("stucco", (Vector((xt_, KY + bo_, 0)), Vector((0, -1, 0)), Vector((-1, 0, 0))), 0, 2 * bo_, zt_, 400)
+            edge_ = [(ox_ + 81.5 * KS, 0), (ox_ + 91.5 * KS, 133 * KS), (xt_, 241 * KS), (xt_, 400)]
+            for s_ in (1, -1):                                            # (plaster to the floor, 2026-11-04: no panelled band)
+                yko_, yki_ = KY + s_ * bo_, KY + s_ * (128 * KS - 1.5)    # a band per straight run of the edge: the whole
+                for (xa_, za_), (xb_, zb_) in zip(edge_, edge_[1:]):      # outline bends inward, and a fan over it flips a sliver
+                    poly_n("stucco", [Vector((xa_, yko_, za_)), Vector((xb_, yko_, zb_)), Vector((-1100, yko_, zb_)), Vector((-1100, yko_, za_))], (0, s_, 0))
+                    poly_n("stone", [Vector((xa_, yki_, za_)), Vector((xb_, yki_, zb_)), Vector((-1100, yki_, zb_)), Vector((-1100, yki_, za_))], (0, -s_, 0))
+                    if za_ < zt_:                                         # the return, up to the front over the piece
+                        zc_ = min(zb_, zt_)
+                        poly_n("stucco", [Vector((xa_, yki_, za_)), Vector((xa_, yko_, za_)), Vector((xb_, yko_, zc_)), Vector((xb_, yki_, zc_))], (-1, 0, 0))
+            xs_ = ox_ + 109 * KS                                          # the top's middle, behind the posts' fronts
+            poly_n("stucco", [Vector((xt_, KY - bw_, zt_)), Vector((xs_, KY - bw_, zt_)), Vector((xs_, KY + bw_, zt_)), Vector((xt_, KY + bw_, zt_))], (0, 0, -1))
             k0_, k1_ = KY - 100, KY + 100                                 # the opening's liner, behind the firebox
             for W_ in ((Vector((FK, k0_, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0))),
                        (Vector((-1100, k1_, 0)), Vector((1, 0, 0)), Vector((0, -1, 0)))):
@@ -2832,7 +2888,7 @@ if TAVERN_OPEN:
             piece("meshes/furniture/smallcookingpot.nif", "CraftingCookingPotSm", (*wr_(-16.5, 34.6), 4.5), 90 - 2.9)
             piece("meshes/clutter/cookingspitsm01.nif", "CookingSpitSm01", (*wr_(-15.5, 81.3), 18.2), 90 - 2.9)
             INT_LIGHTS.append((*wr_(2.3, 118.2), 69.6, 3.0e6, (1.0, 0.55, 0.25), "fire", -460, -1.0))
-            PLAN.append({"t": "hearth", "r": [xf_, KY - bw_, -1100, KY + bw_]})
+            PLAN.append({"t": "hearth", "r": [xf_, KY - bo_, -1100, KY + bo_]})
         else:
             face("stone", WK, 0, 890 - 186, 0, 400, [(890 - FB[1], 890 - FB[0], 0, FB[2]), (890 - KA[1], 890 - KA[0], 0, KA[2])])
             arch_head(WK, 890 - KA[1], 890 - KA[0], KA[2])

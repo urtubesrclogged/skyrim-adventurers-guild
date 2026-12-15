@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "ChimData.h"
+#include "GameText.h"
 
 #include "AdvActions.h"
 #include "Adventurers.h"
@@ -70,19 +71,8 @@ namespace AG::ChimData
 			return w;
 		}
 
-		// Skyrim's strings are Windows-1252; the server reads UTF-8 JSON
-		std::string Utf8(const char* a_s)
-		{
-			if (!a_s || !*a_s) return {};
-			const int n = MultiByteToWideChar(1252, 0, a_s, -1, nullptr, 0);
-			std::wstring w(static_cast<std::size_t>(n), L'\0');
-			MultiByteToWideChar(1252, 0, a_s, -1, w.data(), n);
-			const int m = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
-			std::string out(static_cast<std::size_t>(m), '\0');
-			WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), m, nullptr, nullptr);
-			if (!out.empty() && out.back() == '\0') out.pop_back();
-			return out;
-		}
+		// a game name may be UTF-8 already or in the language's code page; the server reads UTF-8 JSON
+		std::string Utf8(const char* a_s) { return a_s ? GameText::Utf8(a_s) : std::string(); }
 
 		bool Http(const std::string& a_method, const std::string& a_host, int a_port, const std::string& a_path, const std::string& a_body,
 			std::string* a_answer, int a_timeoutMs)
@@ -301,14 +291,14 @@ namespace AG::ChimData
 		j["boardNews"] = LeaderBoard::News();   // the party leader board's news, for the Guild's people (SkyrimNet: world knowledge)
 		j["near"] = Near();
 		j["plugins"] = g_plugins;
-		auto text = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+		auto text = GameText::Dump(j);
 		const bool hello = g_hello.load();
 		std::lock_guard l(g_qLock);
 		if (text == g_sent && (!hello || g_helloInFlight)) return;
 		g_sent = text;
 		if (hello) {
 			j["hello"] = true;
-			text = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+			text = GameText::Dump(j);
 		}
 		g_queued = std::move(text);
 		g_queuedHello = hello;

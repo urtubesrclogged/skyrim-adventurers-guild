@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "PetitionWatch.h"
+#include "GameText.h"
 
 #include "Adventurers.h"
 #include "BountyWatch.h"
@@ -38,6 +39,8 @@ namespace AG::PetitionWatch
 		constexpr int         kPerHold = 3;      // posted at a time in one hold
 		constexpr float       kRotateDays = 2.0f;   // an untaken request gives its place to another after this long
 		constexpr float       kScanDays = 1.0f;     // the hold is read again after this long
+		constexpr float       kWatchDays = 0.25f;   // ... or this long, while a request taken there is followed
+		constexpr int         kStrikeAfter = 2;     // fresh reads in a row without a taken request's work: it is struck
 		constexpr int         kAsksPerDay = 8;      // language-model calls for one hold in a game day
 		constexpr auto        kPoll = std::chrono::seconds(6);       // while SkyrimNet reads the hold
 		constexpr auto        kBackOff = std::chrono::minutes(10);   // nothing to post, or the model did not answer
@@ -63,6 +66,7 @@ namespace AG::PetitionWatch
 			int         rank{ -1 };       // kBegun: the most dangerous place seen so far
 			int         lastStage{ -1 };  // kBegun: the quest's stage at the last beat
 			bool        objectivesDone{ false };  // kBegun: at the last beat, every objective shown was completed
+			int         misses{ 0 };      // kTaken: fresh reads of the hold in a row that did not find the work (not saved)
 		};
 
 		struct Hold
@@ -72,6 +76,7 @@ namespace AG::PetitionWatch
 			int               asks{ 0 };
 			Clock::time_point nextTry{};
 			bool              reading{ false };    // SkyrimNet is reading it for us: the other holds wait
+			bool              fresh{ false };      // that read is not yet checked against what is posted and taken
 		};
 
 		std::mutex                             g_lock;
@@ -342,7 +347,7 @@ namespace AG::PetitionWatch
 		{
 			// the one lead asked about: SkyrimNet registers whoever it is asked the UUID of, so only this one
 			a_lead.context["npcUUID"] = PublicFormIDToUUID ? PublicFormIDToUUID(a_lead.npc) : 0ull;
-			const auto context = a_lead.context.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+			const auto context = GameText::Dump(a_lead.context);
 			const auto epoch = g_epoch;
 			const auto write = ++g_writeId;
 			g_writing = true;
@@ -376,25 +381,79 @@ namespace AG::PetitionWatch
 			}
 		}
 
+		// One person offering one quest. SkyrimNet lists one lead per quest; others who offer it are under "alsoFrom".
+		std::uint64_t LeadKey(RE::FormID a_quest, RE::FormID a_npc) { return (static_cast<std::uint64_t>(a_quest) << 32) | a_npc; }
+
+		// Who offers what in an answer of PublicGetQuestLeads that is "ready".
+		std::unordered_set<std::uint64_t> Offered(const nlohmann::json& a_answer)
+		{
+			std::unordered_set<std::uint64_t> out;
+			for (auto& j : a_answer.value("leads", nlohmann::json::array())) {
+				if (!j.is_object()) continue;
+				const auto quest = j.value("questFormId", 0u);
+				out.insert(LeadKey(quest, j.value("npcFormId", 0u)));
+				for (auto& o : j.value("alsoFrom", nlohmann::json::array()))
+					if (o.is_object()) out.insert(LeadKey(quest, o.value("npcFormId", 0u)));
+			}
+			return out;
+		}
+
+		// g_lock held. A fresh read of a hold against what is posted and taken there: a lead is as of its read, and the
+		// person's line can stop being offered (another mod's condition, timer or roll) while the Guild still points at
+		// them. Posted, it comes down at the first read without it. Taken, the pointer is cleared and the player told at
+		// the kStrikeAfter-th read in a row without it (a person in a scene or a fight may miss one). HUD lines out.
+		std::vector<std::string> Recheck(const std::string& a_city, const std::unordered_set<std::uint64_t>& a_offered, bool& a_changed)
+		{
+			std::vector<std::string> said;
+			for (auto it = g_petitions.begin(); it != g_petitions.end();) {
+				auto& p = *it;
+				bool  drop = false;
+				if (p.city == a_city && p.state != State::kBegun) {
+					if (a_offered.contains(LeadKey(p.quest, p.npc))) {
+						p.misses = 0;
+					} else if (p.state == State::kPosted) {
+						SKSE::log::info("PetitionWatch: {} ({}) is no longer offered: taken down", p.id, p.who);
+						drop = true;
+					} else if (++p.misses >= kStrikeAfter) {
+						SKSE::log::info("PetitionWatch: {} ({}) not offered in {} reads of the hold: struck", p.id, p.who, p.misses);
+						Unpoint(p.slot, false);
+						said.push_back(Loc::F("$AG_Petition_Withdrawn", "{} has cancelled the request they posted with the Guild.", p.who));
+						drop = true;
+					}
+				}
+				if (drop) {
+					it = g_petitions.erase(it);
+					a_changed = true;
+				} else {
+					++it;
+				}
+			}
+			return said;
+		}
+
 		enum class Turn { kIdle, kReading, kWriting };
 
-		// One hold's turn: a place free on its board, or a request up long enough to give its place to another. kIdle
-		// when the hold wants nothing now, kReading while SkyrimNet reads it, kWriting when a notice was asked for.
-		// Game thread.
+		// One hold's turn: a place free on its board, a request up long enough to give its place to another, or a request
+		// taken there whose person is due to be checked on. kIdle when the hold wants nothing now, kReading while SkyrimNet
+		// reads it, kWriting when a notice was asked for. Game thread.
 		Turn SupplyHold(const std::string& a_city, RE::FormID a_hold)
 		{
 			const auto  now = Clock::now();
 			const float today = Today();
 			std::unordered_set<RE::FormID> skip;
+			bool post = true;  // the board wants a notice: the leads are read for one
 			{
 				std::lock_guard l(g_lock);
 				auto& hold = g_holds[a_city];
 				if (now < hold.nextTry) return hold.reading ? Turn::kReading : Turn::kIdle;
 				int  posted = 0;
-				bool stale = false;  // one has been up long enough to give its place to another
+				bool stale = false;     // one has been up long enough to give its place to another
+				bool watching = false;  // a request taken here: its person is checked on, the board full or not
 				for (auto& p : g_petitions) {
 					skip.insert(p.quest);
-					if (p.city != a_city || p.state != State::kPosted) continue;
+					if (p.city != a_city) continue;
+					watching = watching || p.state == State::kTaken;
+					if (p.state != State::kPosted) continue;
 					++posted;
 					stale = stale || today - p.postedDay >= kRotateDays;
 				}
@@ -402,18 +461,20 @@ namespace AG::PetitionWatch
 					hold.askDay = today;
 					hold.asks = 0;
 				}
-				if ((posted >= kPerHold && !stale) || hold.asks >= kAsksPerDay) {
-					hold.reading = false;
+				post = !((posted >= kPerHold && !stale) || hold.asks >= kAsksPerDay);
+				const bool due = today - hold.scanDay >= (watching ? kWatchDays : kScanDays);
+				if (!post && !hold.reading && !(watching && due)) {
 					hold.nextTry = now + kBackOff;
 					return Turn::kIdle;
 				}
 				skip.insert(g_declined.begin(), g_declined.end());
 				hold.nextTry = now + kPoll;  // whatever happens below, not before the next poll
-				if (today - hold.scanDay >= kScanDays) {
+				if (due) {
 					// SkyrimNet reads the hold in the background, wherever the player is
 					hold.reading = PublicRefreshQuestLeads(a_hold);
 					if (hold.reading) {
 						hold.scanDay = today;
+						hold.fresh = true;
 						return Turn::kReading;
 					}
 					// its quest dialogue is not ready yet, or its Dialogue Actions are off
@@ -428,6 +489,20 @@ namespace AG::PetitionWatch
 			if (state == "scanning") return Turn::kReading;  // asked again at the next poll
 			std::vector<Lead> leads;
 			if (state == "ready") {
+				// the first answer of a read this hold asked for: what is posted and taken here is checked against it, once
+				std::vector<std::string> said;
+				bool                     changed = false;
+				{
+					std::lock_guard l(g_lock);
+					if (auto& hold = g_holds[a_city]; hold.fresh) {
+						hold.fresh = false;
+						said = Recheck(a_city, Offered(answer), changed);
+					}
+				}
+				for (auto& s : said) Hud(s);
+				if (changed && Counter::IsOpen()) Counter::Refresh();
+			}
+			if (state == "ready" && post) {
 				for (auto& j : answer.value("leads", nlohmann::json::array())) {
 					Lead lead;
 					lead.npc = j.value("npcFormId", 0u);
@@ -464,6 +539,10 @@ namespace AG::PetitionWatch
 				return Turn::kIdle;
 			}
 			Readable(true);
+			if (!post) {
+				hold.nextTry = Clock::now() + kBackOff;  // read to check on a taken request only
+				return Turn::kIdle;
+			}
 			if (g_writing) return Turn::kWriting;
 			if (leads.empty()) {
 				hold.nextTry = Clock::now() + kBackOff;  // nobody in this hold has work the Guild has not seen
@@ -686,7 +765,14 @@ namespace AG::PetitionWatch
 			if (slot < 0) return Loc::F("$AG_Petition_Full", "You already carry {} requests. See one through first.", kSlots);
 			it->slot = slot;
 			it->state = State::kTaken;
+			it->misses = 0;
 			Point(*it);
+			// the hold is read again soon, so a request whose person stopped offering the work since its notice was
+			// written is caught early (Recheck)
+			if (auto& hold = g_holds[it->city]; !hold.reading) {
+				hold.scanDay = -100.0f;
+				hold.nextTry = {};
+			}
 			title = it->title;
 			SKSE::log::info("PetitionWatch: took {} ({}) from the counter, slot {}", it->id, it->who, slot);
 		}

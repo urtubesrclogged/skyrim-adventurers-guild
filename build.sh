@@ -183,11 +183,11 @@ K4="$HALL_WORK/hall-4k"; K4PY="$S/tools/HallGen/textures/make_4k_pack.py"; K4REC
 if [ $h4k -eq 1 ]; then
   k4src="${HALL_4K_SRC:-$HALL_WORK/materials/4k-src}"; [ -d "$k4src/ult" ] || { echo "BUILD STOPPED: no 4K sources in $k4src (HALL_4K_SRC)"; exit 1; }
   k4_fp="$(fp "$k4src")"
-  if changed hall4k "$k4_fp" tools/HallGen/textures tools/HallGen/board/board_textures.py \
+  if changed hall4k "$k4_fp" tools/HallGen/textures tools/HallGen/board/board_textures.py tools/HallGen/heroes/heroes_tex.py \
      || ! python "$K4PY" --stale "$K4" "$HALL_BUILD/textures/AdventurersGuild" > "$L/hall4k_stale.log" 2>&1; then
     echo "== hall 4K: making the pack"
     rm -rf "$K4.new"
-    python "$K4PY" "$k4src" "$HALL_BUILD/textures/AdventurersGuild" "$K4.new/textures/AdventurersGuild" commit="$commit" > "$L/hall4k.log" 2>&1 \
+    python "$K4PY" "$k4src" "$HALL_BUILD/textures/AdventurersGuild" "$K4.new/textures/AdventurersGuild" commit="$commit" heroes="$HALL_PRIVATE/heroes/src" > "$L/hall4k.log" 2>&1 \
       || { tail -12 "$L/hall4k.log"; rm -rf "$K4.new"; echo "BUILD STOPPED: the 4K pack (log: $L/hall4k.log)"; exit 1; }
     rm -rf "$K4"; mv "$K4.new" "$K4"; ST built hall4k="$commit" hall4k_fp="$k4_fp"
     echo "   $(tail -1 "$L/hall4k.log")"

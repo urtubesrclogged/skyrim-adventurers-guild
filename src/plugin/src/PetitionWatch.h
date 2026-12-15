@@ -33,6 +33,11 @@
 // Guild Hall installed, whose counter lists every hold's, the other holds are kept supplied too: SkyrimNet reads a
 // hold's people wherever the player is, one hold at a time, and the holds take turns at a notice. Three posted per
 // hold; one up for two days untaken gives its place to another.
+//
+// A lead is as of its read: the person's line can stop being offered (another mod's condition, timer or roll). Every
+// fresh read of a hold is checked against what is posted and taken there. A posted request whose person no longer
+// offers the work comes down; a taken one is cancelled, its marker cleared and the player told, after two reads in a row
+// without it. A hold with a taken request is read every six game hours, and once soon after the request is taken.
 namespace AG::PetitionWatch
 {
 	void Register();  // at kDataLoaded: SkyrimNet's quest leads found, the pointer quest resolved

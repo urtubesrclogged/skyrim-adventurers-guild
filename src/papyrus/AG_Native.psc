@@ -237,6 +237,7 @@ Int Function LeaderBoardRank() Global Native               ; the player's active
 Int Function LeaderBoardRivalRank() Global Native          ; the Golden Hand's place (0 once he is done)
 Function LeaderBoardEndRival(Int how) Global Native        ; the Golden Hand is done: 1 he fell, 2 he left Skyrim (struck out, "dishonored"); 3 he died before his quest ("disbanded")
 String Function DebugLeaderBoard() Global Native           ; DevBench: the leader board's rows and the rival's state
+String Function DebugHeroesPlaque() Global Native          ; DevBench: the Heroes plaque's entry as it would be carved, and the pieces in place
 String Function DebugLevelLabel(Int aiMode, Float afMargin) Global Native ; level-label fit: 0 auto, 1 shift, 2 shrink (-1 keeps); returns the measurements
 String Function DebugLevelDump(Float afAvail) Global Native  ; the level strip's clips and bounds (call twice); afAvail > 0 forces the shrink room
 Function DebugToast() Global Native                        ; shows a test notice (for checking the notice panel in VR)

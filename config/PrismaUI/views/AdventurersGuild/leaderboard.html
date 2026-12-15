@@ -170,11 +170,13 @@ window.agSetData = (json) => { try { data = (typeof json === "string") ? JSON.pa
 window.agOpened = () => { pg = 0; };
 let isFlat = false;
 window.agFlat = (v) => { isFlat = !!v; fitPanel(); };
-/* where the sheet is kept (2.0): the Guild Hall's board, or, with no hall installed, the copy an inn's counter shows */
-window.agHall = (on) => {
+/* where the sheet is kept (2.0): the Guild Hall's board at its site (1 Riverwood, 2 Solitude), or, with no hall installed
+   (0), the copy an inn's counter shows */
+window.agHall = (site) => {
   const s = document.querySelector(".t .sub");
-  s.dataset.t = on ? "$AG_UI_LBSub" : "$AG_UI_LBSubInns";
-  s.textContent = on ? t("$AG_UI_LBSub", "The Guild Hall · Riverwood") : t("$AG_UI_LBSubInns", "The Adventurers Guild · Skyrim");
+  s.dataset.t = site === 2 ? "$AG_UI_LBSubSolitude" : site ? "$AG_UI_LBSub" : "$AG_UI_LBSubInns";
+  s.textContent = site === 2 ? t("$AG_UI_LBSubSolitude", "The Guild Hall · Solitude")
+    : site ? t("$AG_UI_LBSub", "The Guild Hall · Riverwood") : t("$AG_UI_LBSubInns", "The Adventurers Guild · Skyrim");
 };
 function fitPanel() {
   const p = $("panel"), fit = Math.min(innerWidth / p.offsetWidth, innerHeight / p.offsetHeight);

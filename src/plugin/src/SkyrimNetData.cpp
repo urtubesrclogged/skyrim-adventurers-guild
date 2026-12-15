@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "SkyrimNetData.h"
+#include "GameText.h"
 
 #include "Adventurers.h"
 #include "Diag.h"
@@ -55,7 +56,7 @@ namespace AG::SkyrimNetData
 			j["ledger"] = nlohmann::json::parse(Guild::LedgerJson(), nullptr, false);
 			j["party"] = Party::SkyrimNetState();
 			j["bands"] = Visitors::PartiesJson();   // the random parties, by slot (Visitors.h)
-			auto text = j.dump();
+			auto text = GameText::Dump(j);
 			if (text == g_written) return;
 			const std::filesystem::path path(kFile), tmp(std::string(kFile) + ".tmp");
 			std::error_code ec;

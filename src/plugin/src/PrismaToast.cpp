@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "PrismaToast.h"
+#include "GameText.h"
 
 #include "ControlsGuard.h"
 #include "Counter.h"
@@ -259,7 +260,7 @@ namespace AG::PrismaToast
 		a_ware["hold"] = holdMs / 1000.0;
 		a_ware["flat"] = !REL::Module::IsVR();
 		// the reveal (index.html: the card at 2.0 s, a line every 0.3 s from 2.45 s), the hold, the fade, and slack
-		Present("window.agLootBox(" + a_ware.dump() + ")", 2450 + lines * 300 + 500 + holdMs + 600 + 200);
+		Present("window.agLootBox(" + GameText::Dump(a_ware) + ")", 2450 + lines * 300 + 500 + holdMs + 600 + 200);
 		if (Sounds() == SoundSet::kNone) return;
 		// each the descriptor inside its record (see Play), on the game's thread, at its moment; its level as Play's: its
 		// own cut, 4 dB less or more a volume step, never above the file itself

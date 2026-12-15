@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0-beta.4.1
+
+**Fixes & Improvements**
+- NPCs, the registration notice and the Party board no longer place the guild hall in Riverwood when it's at Solitude.
+- Fixed a crash at a guild counter or when saving with mods that use accented letters in names not encoded in UTF-8 (e.g. Kingdom of the Pale).
+- Guild bounties now work with HeadHunter.
+- Townsfolk requests that NPCs no longer offer are taken down (or cancelled if you already took them.)
+- Promotion trial creatures that wander off are replaced, and a cancelled trial can be started again.
+- Various guild hall touch-ups: mainly the hearths and plaster.
+  - Includes a new plaque honoring the Guild's heroes in the main hall
+
 ## 2.0.0-beta.4
 
 **New**
@@ -142,6 +153,7 @@
 
 **Fixes/Bugs**
 - Fixed Elda's inn being called Candlelight Hall instead of Candlehearth Hall.
+- Fixed a crash opening a guild counter, or saving, when a mod gives a name an accented letter its plugin doesn't store as UTF-8 (Kingdom of the Pale's Thane Begjær at the Dawnstar counter).
 
 ## 1.6.2
 

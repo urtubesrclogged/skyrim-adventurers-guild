@@ -91,6 +91,7 @@ FP = {
  # the great hall (2026-10-26): Dragonsreach's hearth wall (its pilasters forward to local y 49, its back 238); Hearthfire's
  # standing bear; its runner, banners, heads and shields lie flat or hang on the walls
  "WRIntCastleWallStrChimney01": ((-280, 49, 272, 238), []), "AGHall2Bear": ((-50, -36, 64, 77), []),
+ "AGHall2AndironL": ((-7, -37, 7, 37), []), "AGHall2AndironR": ((-7, -37, 7, 37), []),   # (2026-12-13: andiron_nif.py's bounds)
  "WRIntWallStrChimney02": ((-128, 81, 128, 184), []),   # Whiterun's wall fireplace (the kitchen's, since hall2z)
  "WRCastleRugEEndR": None, "WRCastleRugEMid01": None, "WRCastleRugEEndL": None, "WRJovaskrBanner02": None,
  # the services wing dressed (2026-10-26): its bench (seated from its front, local +y: its sit marker heads 0 and its record's bounds reach +68; -y here until 2026-11-03 made it read UNUSABLE), sideboard, stock; the rest set on

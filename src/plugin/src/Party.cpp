@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "Diag.h"
+#include "GameText.h"
 #include "Party.h"
 #include "NamedParties.h"
 
@@ -1452,7 +1453,7 @@ namespace AG::Party
 					j["bond"] = TierWord(TierOf(BondLocked(key)));
 					break;
 				}
-		if (!p) return j.dump();
+		if (!p) return GameText::Dump(j);
 		const int level = RenownLevel(*p);
 		std::vector<std::string> active, fallen;
 		for (auto& m : p->members) {
@@ -1479,7 +1480,7 @@ namespace AG::Party
 		j["greatBeasts"] = p->stats.beasts;
 		j["renown"] = level;  // 0 unknown, 1 talked about in the holds, 2 famous across Skyrim
 		j["renownWord"] = level == 2 ? "famous across Skyrim" : level == 1 ? "talked about in the holds" : "not yet known";
-		return j.dump();
+		return GameText::Dump(j);
 	}
 
 	int SkyrimNetTie(RE::Actor* a_actor)

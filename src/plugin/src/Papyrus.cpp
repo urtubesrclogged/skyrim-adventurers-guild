@@ -13,6 +13,7 @@
 #include "Guild.h"
 #include "GuildCard.h"
 #include "GuildBoard.h"
+#include "HeroesPlaque.h"
 #include "LeaderBoard.h"
 #include "GuildHall.h"
 #include "hall/hall.h"
@@ -111,6 +112,7 @@ namespace AG
 			// on the game thread, like the party's 5 s evaluation that reads the same tables (no overlap)
 			SKSE::GetTaskInterface()->AddTask([] { Party::LoadConfig(); });
 			LeaderBoard::LoadConfig();
+			HeroesPlaque::LoadConfig();
 			Challenge::LoadConfig();
 			TagAlong::LoadConfig();
 			Recruit::LoadConfig();
@@ -665,6 +667,7 @@ namespace AG
 		std::int32_t LeaderBoardRivalRank(Tag*) { return LeaderBoard::RivalRank(); }
 		void         LeaderBoardEndRival(Tag*, std::int32_t a_how) { LeaderBoard::EndRival(a_how); }
 		std::string  DebugLeaderBoard(Tag*) { return LeaderBoard::Dump(); }
+		std::string  DebugHeroesPlaque(Tag*) { return HeroesPlaque::Dump(); }
 		std::string  DebugLevelLabel(Tag*, std::int32_t a_mode, float a_margin) { return LevelDisplay::DebugFit(a_mode, a_margin); }
 		std::string  DebugLevelDump(Tag*, float a_avail) { return LevelDisplay::DebugDump(a_avail); }
 		void         DebugToast(Tag*) { PrismaToast::Show("TEST NOTICE", "Adventurers Guild notice check"); }
@@ -881,6 +884,7 @@ namespace AG
 		REG(LeaderBoardRivalRank);
 		REG(LeaderBoardEndRival);
 		REG(DebugLeaderBoard);
+		REG(DebugHeroesPlaque);
 		REG(DebugToast);
 		REG(DebugLevelDump);
 		REG(DebugLevelLabel);

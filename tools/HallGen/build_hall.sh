@@ -29,6 +29,8 @@ cp -r "$PRIV/prebuilt/." "$HALL_BUILD/"
 # (2026-12-04) and a prebuilt hall texture the data root lacks (a new one, such as the Nordic touches' carving): there too, as the
 # NIF makers find every texture they name in it. Its own older copies of the rest stay as they are
 cp -n "$PRIV/prebuilt/textures/AdventurersGuild/Hall2/"*.dds "$TD/"
+# (2026-12-13) the Heroes plaque's meshes (heroes/make_heroes.sh) there too, as they are: the export's checks open what it places
+mkdir -p "$C/meshes/adventurersguild/hall2/heroes"; cp "$PRIV/prebuilt/meshes/AdventurersGuild/Hall2/Heroes/"*.nif "$C/meshes/adventurersguild/hall2/heroes/"
 
 # ---- the builder, the banner's cloth and the glass (the meshes name them)
 (cd "$HG" && dotnet build -c Release -v q > "$L/dotnet.log" 2>&1) || { grep -E " error " "$L/dotnet.log" | sort -u | head -5; fail "the plugin builder does not compile"; }
@@ -117,6 +119,8 @@ for v_ in A B C D; do small banner_nif.py "$O/AGHall2Banner330$v_.nif" "banner_$
   cp "$O/AGHall2Banner330$v_.nif" "$C/meshes/adventurersguild/hall2/aghall2banner330$(echo $v_ | tr A-D a-d).nif"; done
 for v_ in E F; do small banner_nif.py "$O/AGHall2Banner160$v_.nif" "banner_$v_.log" "$BRY" "$BAN" -- 160 44 12 $v_ || bad=1
   cp "$O/AGHall2Banner160$v_.nif" "$C/meshes/adventurersguild/hall2/aghall2banner160$(echo $v_ | tr A-F a-f).nif"; done
+for s_ in L R; do small andiron_nif.py "$O/AGHall2Andiron$s_.nif" "andiron_$s_.log" "$C/meshes/clutter/common/cauldronstand.nif" "$C/meshes/architecture/whiterun/wrinteriors/wrcastle/wrintcastleroofflatstr01quad.nif" -- $s_ || bad=1
+  cp "$O/AGHall2Andiron$s_.nif" "$C/meshes/adventurersguild/hall2/aghall2andiron$(echo $s_ | tr LR lr).nif"; done
 python sign_nif.py "$C" "$O/AGHall2Sign.nif" > "$L/sign.log" 2>&1 || fail "sign"; cp "$O/AGHall2Sign.nif" "$C/meshes/adventurersguild/hall2/aghall2sign.nif"
 nif "$E/hall2_site_1.json" "$O/AGHall2Site1.nif" || bad=1
 # (2026-11-17) a site that asks for part of its roof under snow ("snow": {"roof_share": s}): the roof split into the snowed

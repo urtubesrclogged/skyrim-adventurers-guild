@@ -47,6 +47,7 @@ namespace AG::GuildHall
 	void SteadyHandsHit(RE::Actor* a_attacker, RE::TESObjectREFR* a_target, RE::FormID a_source);
 	// The hall's quest "Guild Secrets" (AGHallGuildSecretsQuest), or nullptr without the hall or in a hall built before it
 	RE::TESQuest* GuildSecretsQuest();
+	RE::TESForm*  HallFormAt(RE::FormID a_local);   // a record of the hall's plugin by its local ID (the fixed 0x7F00 block), or nullptr
 
 	std::vector<RE::FormID> ClerkBases();  // the clerks' actor bases, in the hall's plugin when it is loaded (else none)
 	bool IsClerk(RE::Actor* a_actor);       // one of them (kept out of AG_GuildLiaisonFaction: GuildHall.cpp says why)

@@ -4,6 +4,7 @@
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 
 #include "GuildBoard.h"
+#include "GameText.h"
 
 #include "BountyWatch.h"
 #include "ControlsGuard.h"
@@ -55,15 +56,21 @@ namespace AG::GuildBoard
 		void Refresh()
 		{
 			if (!g_open.load() || !Valid()) return;
-			nlohmann::json data;
-			data["registered"] = Guild::Registered();
-			data["regHallOnly"] = GuildHall::OnlyAtHall(GuildHall::Only::kRegistration);  // who signs the unregistered up: the hall alone, or the inns too
-			data["letter"] = !Guild::Registered() ? std::string("-") : Guild::IsHero() ? std::string("SS") : LetterStr(Guild::Rank());   // a Hero of the Guild: SS, as the card
-			GuildHall::CounterData(data);
-			data["notices"] = NoticeWatch::Active() ? NoticeWatch::Postings() : nlohmann::json(nullptr);
-			data["petitions"] = PetitionWatch::Postings(std::string());  // townsfolk requests (with SkyrimNet): every hold's, as the hall counter
-			data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() }, { "petitions", PetitionWatch::Active() } };
-			UiHost::Js(g_view, "window.agSetData(" + data.dump() + ")");
+			// one value the page's data cannot carry must not take the game down: the board closes and the log says why
+			try {
+				nlohmann::json data;
+				data["registered"] = Guild::Registered();
+				data["regHallOnly"] = GuildHall::OnlyAtHall(GuildHall::Only::kRegistration);  // who signs the unregistered up: the hall alone, or the inns too
+				data["letter"] = !Guild::Registered() ? std::string("-") : Guild::IsHero() ? std::string("SS") : LetterStr(Guild::Rank());   // a Hero of the Guild: SS, as the card
+				GuildHall::CounterData(data);
+				data["notices"] = NoticeWatch::Active() ? NoticeWatch::Postings() : nlohmann::json(nullptr);
+				data["petitions"] = PetitionWatch::Postings(std::string());  // townsfolk requests (with SkyrimNet): every hold's, as the hall counter
+				data["boards"] = { { "missives", MissiveWatch::Active() }, { "notices", NoticeWatch::Active() }, { "petitions", PetitionWatch::Active() } };
+				UiHost::Js(g_view, "window.agSetData(" + GameText::Dump(data) + ")");
+			} catch (const std::exception& e) {
+				SKSE::log::error("GuildBoard: the page's data could not be sent ({}) - the board is closed", e.what());
+				Close();
+			}
 		}
 
 		// calls from the page arrive on the game thread (UiHost)
@@ -74,8 +81,12 @@ namespace AG::GuildBoard
 			{
 				if (arg.starts_with("details:")) {  // read-only: the note's text to the page
 					const auto id = arg.substr(8);
-					const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
-					if (Valid()) UiHost::Js(g_view, "window.agDetails(" + details.dump() + ")");
+					try {
+						const auto details = PetitionWatch::Owns(id) ? PetitionWatch::Details(id) : BountyWatch::Owns(id) ? BountyWatch::Details(id) : NoticeWatch::Owns(id) ? NoticeWatch::Details(id) : MissiveWatch::Details(id);
+						if (Valid()) UiHost::Js(g_view, "window.agDetails(" + GameText::Dump(details) + ")");
+					} catch (const std::exception& e) {
+						SKSE::log::error("GuildBoard: the details of {} could not be sent ({})", id, e.what());
+					}
 					return;
 				}
 				if (arg.starts_with("newbounty:")) {  // a bounty requested from a hold's Jarl
@@ -205,7 +216,7 @@ namespace AG::GuildBoard
 		}
 		g_open = true;
 		NoticeWatch::Post();  // newly allowed notices go up here as they would at any board
-		UiHost::Js(g_view, "window.agStrings(" + Loc::UiStrings().dump() + ")");
+		UiHost::Js(g_view, "window.agStrings(" + GameText::Dump(Loc::UiStrings()) + ")");
 		UiHost::Js(g_view, "window.agOpened && window.agOpened()");  // the filters start over, as at the counter
 		UiHost::Js(g_view, REL::Module::IsVR() ? "window.agFlat && window.agFlat(false)" : "window.agFlat && window.agFlat(true)");
 		Refresh();

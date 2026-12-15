@@ -59,8 +59,11 @@ def copy_checked(src, dst):
 def prune(store):
     now = time.time()
     for p in glob.glob(os.path.join(store, "*")):
-        if now - os.path.getmtime(p) > KEEP_DAYS * 86400:
-            shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+        if p.endswith(".part"): continue   # (another job's copy in flight: it renames or removes it itself)
+        try:
+            if now - os.path.getmtime(p) > KEEP_DAYS * 86400:
+                shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+        except FileNotFoundError: pass     # (pruned by a job running beside this one)
 
 
 key = key_of(True)

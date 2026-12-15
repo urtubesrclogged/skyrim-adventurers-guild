@@ -159,7 +159,8 @@ have:
   hold, in the hall's list), `$AG_UI_PetitionHint` (the line under the list), `$AG_UI_ReadingPetition`,
   `$AG_UI_ChooseHoldPetitions`, and the empty list: `$AG_UI_PetitionsEmpty` (`{0}` = the hold), `$AG_UI_PetitionsEmptyAll`
   and `$AG_UI_PetitionsEmpty2`. The status lines `$AG_Petition_Taken`, `$AG_Petition_Gone`, `$AG_Petition_Full` (`{}` =
-  how many may be carried) and `$AG_Petition_Lost` (`{}` = the person); `$AG_Petition_Title` (`{}` = the person: a
+  how many may be carried), `$AG_Petition_Lost` (`{}` = the person) and `$AG_Petition_Withdrawn` (`{}` = the person: a
+  taken request cancelled because they no longer offer the work); `$AG_Petition_Title` (`{}` = the person: a
   request's title when none was written); the journal line `$AG_Petition_Objective` (`{}` = the request's title, then
   the person); and the request seen through: `$AG_Toast_Petition`, `$AG_Hud_PetitionDone`, `$AG_Report_Petition` and
   `$AG_Log_Petition` (`{}` = the rank, then the title). The requests themselves are written by SkyrimNet's AI from

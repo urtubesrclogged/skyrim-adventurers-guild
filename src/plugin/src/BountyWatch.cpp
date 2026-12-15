@@ -14,8 +14,10 @@
 #include "RankCore.h"
 
 #include <array>
+#include <cstring>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 namespace AG::BountyWatch
@@ -172,12 +174,148 @@ namespace AG::BountyWatch
 			{ 0x01676A, 0x018A57, "Windhelm" }, { 0x01676C, 0x018A58, "Riften" }, { 0x016769, 0x018A59, "Markarth" },
 			{ 0x01676F, 0x018A49, "Falkreath" }, { 0x01676E, 0x018A53, "Morthal" }, { 0x01676D, 0x018A50, "Dawnstar" },
 			{ 0x01676B, 0x018A51, "Winterhold" } } };
-		std::atomic<bool> g_asking{ false };  // a new bounty is being started: a second click does nothing until it is
+		std::atomic<bool>          g_asking{ false };  // a new bounty is being started: a second click does nothing until it is
+		std::atomic<std::uint32_t> g_askRun{ 0 };      // which ask is current: a save loaded mid-ask makes its answer stale
 
 		RE::TESQuest* HallQuest(std::size_t a_i)
 		{
 			auto* dh = RE::TESDataHandler::GetSingleton();
 			return dh ? dh->LookupForm<RE::TESQuest>(kHallQuest + static_cast<RE::FormID>(a_i), kPlugin) : nullptr;
+		}
+
+		// ---- the game's own quest for a request ----
+		// The copies are the game's records as AdventurersGuild.esp was built, so a mod's change to the game's bounties
+		// (its aliases, scripts, rewards) never reaches them. A request therefore starts the game's own quest of a kind
+		// whenever it is free, through the node 0xFBF that lists the four, answering only the keyword 0xFBE. For that
+		// one start the game's record (whichever won the load order) is given in memory the three changes HallBounties.cs
+		// makes to the copies in the file: the Script Event as its event, its town alias filled from the event's
+		// location L1 instead of the new location L2, and the innkeeper optional. All three are put back as soon as the
+		// Story Manager has answered (and before any save is read), so the game's own nodes find the record as it was.
+		// The location alias's fill data is not mapped in CommonLib: where it sits is read off the copy and the game's
+		// record at data load (the one place they differ as the file says they must), and any other layout leaves the
+		// route off, the copies doing every request as before.
+		constexpr RE::FormID    kGameEvent = 0xFBE, kGameNode = 0xFBF;
+		constexpr std::uint32_t kDataL1 = 0x314C, kDataL2 = 0x324C;  // the event data members "L1" and "L2", as the file writes them
+
+		struct GameStart
+		{
+			RE::TESQuest*            quest = nullptr;
+			RE::BGSBaseAlias*        location = nullptr;   // the town alias, filled from the start event
+			std::size_t              offset = 0;           // where in it the event and its data member are
+			std::array<std::byte, 8> fromScript{};         // the copy's bytes there: the Script Event, location L1
+			RE::BGSBaseAlias*        innkeeper = nullptr;
+		};
+		std::array<std::optional<GameStart>, 4> g_gameStart;  // per kind; set at data load, read on the game thread
+
+		struct Applied
+		{
+			const GameStart*         start = nullptr;
+			std::array<std::byte, 8> before{};
+			RE::QuestEvent           eventBefore = RE::QuestEvent::kNone;
+			bool                     innOptionalBefore = false;
+		};
+		std::vector<Applied> g_applied;  // game thread only: the records changed for the start being asked
+
+		std::uint32_t U32(const RE::BGSBaseAlias* a_alias, std::size_t a_off)
+		{
+			std::uint32_t v;
+			std::memcpy(&v, reinterpret_cast<const std::byte*>(a_alias) + a_off, sizeof v);
+			return v;
+		}
+
+		// an event as the engine may keep it: its index, or its four letters
+		bool IsEvent(std::uint32_t a_v, RE::QuestEvent a_e, const char (&a_code)[5])
+		{
+			return a_v == static_cast<std::uint32_t>(a_e) || std::memcmp(&a_v, a_code, 4) == 0;
+		}
+
+		// an event data member as the engine may keep it: its number (the game's records load "L2" as 2), or as the file has it
+		bool IsMember(std::uint32_t a_v, std::uint32_t a_number, std::uint32_t a_code) { return a_v == a_number || (a_v & 0xFFFF) == a_code; }
+
+		std::string Bytes(const RE::BGSBaseAlias* a_alias)
+		{
+			std::string out;
+			for (std::size_t o = 0x20; o < 0x58; o += 4) out += std::format("{}{:08X}", out.empty() ? "" : " ", U32(a_alias, o));
+			return out;
+		}
+
+		Applied Apply(const GameStart& a_s)
+		{
+			Applied a{ &a_s };
+			auto*   at = reinterpret_cast<std::byte*>(a_s.location) + a_s.offset;
+			std::memcpy(a.before.data(), at, a.before.size());
+			std::memcpy(at, a_s.fromScript.data(), a_s.fromScript.size());
+			a.eventBefore = a_s.quest->eventID;
+			a_s.quest->eventID = RE::QuestEvent::kScript;
+			a.innOptionalBefore = a_s.innkeeper->flags.any(RE::BGSBaseAlias::FLAGS::kOptional);
+			a_s.innkeeper->flags.set(RE::BGSBaseAlias::FLAGS::kOptional);
+			return a;
+		}
+
+		void RestoreAll()
+		{
+			for (const auto& a : g_applied) {
+				std::memcpy(reinterpret_cast<std::byte*>(a.start->location) + a.start->offset, a.before.data(), a.before.size());
+				a.start->quest->eventID = a.eventBefore;
+				if (!a.innOptionalBefore) a.start->innkeeper->flags.reset(RE::BGSBaseAlias::FLAGS::kOptional);
+			}
+			g_applied.clear();
+		}
+
+		// the game's quest of a kind can be requested: the route is on for it and the game is not running it
+		bool GameIdle(std::size_t a_i) { return g_gameStart[a_i] && !QuestBoard::Running(g_gameStart[a_i]->quest); }
+
+		std::string PrepareKind(std::size_t a_i, RE::BGSStoryManagerQuestNode* a_node)
+		{
+			auto* game = RE::TESForm::LookupByID<RE::TESQuest>(kGameQuests[a_i]);
+			auto* copy = HallQuest(a_i);
+			if (!game || !copy) return "missing";
+			if (!Mine(game->GetFormID())) return "not a bounty quest by its aliases";
+			if (std::find(a_node->quests.begin(), a_node->quests.end(), game) == a_node->quests.end()) return std::format("not in the node {:03X}", kGameNode);
+			if (game->eventID != RE::QuestEvent::kChangeLocation) return std::format("starts on event {}, not on a change of location", static_cast<std::int32_t>(game->eventID));
+			if (copy->eventID != RE::QuestEvent::kScript) return "the Guild's copy does not start on the Script Event";
+			auto* loc = QuestBoard::AliasNamed(game, "Location");
+			auto* copyLoc = QuestBoard::AliasNamed(copy, "Location");
+			auto* inn = QuestBoard::AliasNamed(game, "Innkeeper");
+			if (!loc || !copyLoc || !inn) return "no Location or Innkeeper alias";
+			if (loc->GetVMTypeID() != RE::BGSLocAlias::VMTYPEID || copyLoc->GetVMTypeID() != RE::BGSLocAlias::VMTYPEID) return "its Location alias is not a location alias";
+			if (loc->fillType.underlying() != copyLoc->fillType.underlying()) return "its Location alias is not filled as the copy's is";
+			std::optional<std::size_t> at;
+			int                        found = 0;
+			for (std::size_t o = 0x28; o + 8 <= 0x58; o += 4) {
+				const auto gameData = U32(loc, o + 4), copyData = U32(copyLoc, o + 4);
+				if (IsMember(gameData, 2, kDataL2) && IsMember(copyData, 1, kDataL1) &&
+					IsEvent(U32(loc, o), RE::QuestEvent::kChangeLocation, "CLOC") && IsEvent(U32(copyLoc, o), RE::QuestEvent::kScript, "SCPT")) {
+					at = o;
+					++found;
+				}
+			}
+			if (found != 1) return std::format("its Location alias's event was not found where expected (game: {}; copy: {})", Bytes(loc), Bytes(copyLoc));
+			GameStart s{ game, loc, *at, {}, inn };
+			std::memcpy(s.fromScript.data(), reinterpret_cast<const std::byte*>(copyLoc) + *at, s.fromScript.size());
+			g_gameStart[a_i] = s;
+			return {};
+		}
+
+		// the kinds a request starts the game's own quest of, for the load's one "watching" line
+		std::string PrepareGameStarts()
+		{
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			auto* node = dh ? dh->LookupForm<RE::BGSStoryManagerQuestNode>(kGameNode, kPlugin) : nullptr;
+			auto* event = dh ? dh->LookupForm<RE::BGSKeyword>(kGameEvent, kPlugin) : nullptr;
+			if (!node || !event) {
+				SKSE::log::warn("BountyWatch: the node {:03X} or keyword {:03X} of {} is missing - a requested bounty is always one of the Guild's copies", kGameNode, kGameEvent, kPlugin);
+				return {};
+			}
+			std::string on, off;
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i) {
+				if (const auto why = PrepareKind(i, node); why.empty())
+					on += std::format("{}{:08X}", on.empty() ? "" : ", ", kGameQuests[i]);
+				else
+					off += std::format("{}{:08X} ({})", off.empty() ? "" : "; ", kGameQuests[i], why);
+			}
+			if (!off.empty()) SKSE::log::warn("BountyWatch: a requested bounty of these kinds is always the Guild's copy: {}", off);
+			return on;
 		}
 
 		bool HoldTaken(const RE::BGSLocation* a_hold)
@@ -196,6 +334,14 @@ namespace AG::BountyWatch
 			return false;
 		}
 
+		// a kind can still be requested: the game's own quest of it is free, or the Guild's copy is
+		bool KindIdle()
+		{
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+				if (GameIdle(i)) return true;
+			return CopyIdle();
+		}
+
 		// the hold whose counter is in a_city, when it is one of the nine and has no bounty running
 		const HallHold* FreeHold(const std::string& a_city)
 		{
@@ -210,7 +356,10 @@ namespace AG::BountyWatch
 			RE::BGSLocation*                        town = nullptr;
 			std::string                             none;  // what the page says when the hold had nothing to post
 			std::function<void(const std::string&)> done;
-			std::array<bool, 4>                     onOfferBefore{};  // the copies already on offer when the Jarl was asked: not the one started
+			std::array<bool, 4>                     onOfferBefore{};      // the copies already on offer when the Jarl was asked: not the one started
+			std::array<bool, 4>                     gameRunningBefore{};  // the game's own quests running then: not the one started
+			bool                                    viaGame = false;      // asking the game's own quests (the copies are asked after, if none starts)
+			std::uint32_t                           run = 0;              // g_askRun when asked
 		};
 
 		void Finish(const std::shared_ptr<Asking>& a_ask, const std::string& a_msg)
@@ -234,6 +383,22 @@ namespace AG::BountyWatch
 			Finish(a_ask, a_ask->none);
 		}
 
+		// the same for the game's own quest: one of those that were free, now on offer at stage 0
+		void StartedGame(const std::shared_ptr<Asking>& a_ask)
+		{
+			const char* town = a_ask->town->GetName();
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+				if (g_gameStart[i] && !a_ask->gameRunningBefore[i] && OnOffer(g_gameStart[i]->quest)) {
+					SKSE::log::info("BountyWatch: requested the game's {:08X} for {}", kGameQuests[i], town);
+					Finish(a_ask, Accept(std::format("{:08X}", kGameQuests[i])));
+					return;
+				}
+			SKSE::log::warn("BountyWatch: the Story Manager started a quest for {}, but none of the game's free bounty quests is on offer", town);
+			Finish(a_ask, a_ask->none);
+		}
+
+		void Ask(std::shared_ptr<Asking> a_ask);
+
 		class Answered : public RE::BSScript::IStackCallbackFunctor
 		{
 		public:
@@ -242,6 +407,20 @@ namespace AG::BountyWatch
 			{
 				const bool started = a_result.IsBool() && a_result.GetBool();
 				SKSE::GetTaskInterface()->AddTask([ask = _ask, started] {
+					RestoreAll();  // the game's records as they were, before anything else runs
+					if (ask->run != g_askRun.load()) return;  // a save was loaded since: that game is gone
+					if (ask->viaGame) {
+						if (started) {
+							StartedGame(ask);
+							return;
+						}
+						// no free kind of the game's has a target here: a copy of a kind the game is running may have one
+						ask->viaGame = false;
+						if (CopyIdle()) {
+							Ask(ask);
+							return;
+						}
+					}
 					if (started) Started(ask);
 					else {
 						// the hold had no target left for any kind that may still start (or its Jarl or steward is gone)
@@ -262,15 +441,24 @@ namespace AG::BountyWatch
 		{
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			auto* dh = RE::TESDataHandler::GetSingleton();
-			auto* event = dh ? dh->LookupForm<RE::BGSKeyword>(kHallEvent, kPlugin) : nullptr;
+			const auto eventId = a_ask->viaGame ? kGameEvent : kHallEvent;
+			auto*      event = dh ? dh->LookupForm<RE::BGSKeyword>(eventId, kPlugin) : nullptr;
 			if (!vm || !event) {
-				SKSE::log::warn("BountyWatch: no bounty can be requested (the Story Manager event {:03X} of {} is missing)", kHallEvent, kPlugin);
+				SKSE::log::warn("BountyWatch: no bounty can be requested (the Story Manager event {:03X} of {} is missing)", eventId, kPlugin);
 				Finish(a_ask, a_ask->none);
 				return;
 			}
+			RestoreAll();
+			if (a_ask->viaGame)
+				for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+					if (GameIdle(i)) g_applied.push_back(Apply(*g_gameStart[i]));
 			auto* town = a_ask->town;
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new Answered(a_ask));
-			vm->DispatchStaticCall("AG_QuestHelper", "StartHallBounty", RE::MakeFunctionArguments(static_cast<RE::BGSKeyword*>(event), static_cast<RE::BGSLocation*>(town)), cb);
+			if (!vm->DispatchStaticCall("AG_QuestHelper", "StartHallBounty", RE::MakeFunctionArguments(static_cast<RE::BGSKeyword*>(event), static_cast<RE::BGSLocation*>(town)), cb)) {
+				RestoreAll();
+				SKSE::log::warn("BountyWatch: AG_QuestHelper.StartHallBounty could not be called - no bounty requested for {}", town->GetName());
+				Finish(a_ask, a_ask->none);
+			}
 		}
 
 		// The copies were written with the game's English: they take the text of the game's records as loaded (the
@@ -355,7 +543,8 @@ namespace AG::BountyWatch
 		}
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESQuestStageEvent>(Sink::Get());
 		TranslateHallQuests();
-		SKSE::log::info("BountyWatch: watching {}", found);
+		const auto own = PrepareGameStarts();
+		SKSE::log::info("BountyWatch: watching {}{}", found, own.empty() ? std::string() : "; a request starts the game's own " + own + " while free");
 	}
 
 	nlohmann::json Posting(const std::string& a_city)
@@ -441,14 +630,14 @@ namespace AG::BountyWatch
 
 	std::vector<std::string> RequestCities()
 	{
-		if (!Guild::Registered() || Guild::Dormant() || g_asking.load() || !CopyIdle()) return {};
+		if (!Guild::Registered() || Guild::Dormant() || g_asking.load() || !KindIdle()) return {};
 		std::vector<std::string> out;
 		for (auto& h : kHallHolds)
 			if (FreeHold(h.city)) out.emplace_back(h.city);
 		return out;
 	}
 
-	bool AllKindsHeld() { return Guild::Registered() && !Guild::Dormant() && HallQuest(0) && !CopyIdle(); }
+	bool AllKindsHeld() { return Guild::Registered() && !Guild::Dormant() && HallQuest(0) && !KindIdle(); }
 
 	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done)
 	{
@@ -459,7 +648,7 @@ namespace AG::BountyWatch
 			if (a_done) a_done(none);
 			return;
 		}
-		if (!CopyIdle()) {
+		if (!KindIdle()) {
 			if (a_done) a_done(Loc::T("$AG_Bounty_AllKinds", "You already have a bounty of every kind the Jarls post. Collect one before you request another."));
 			return;
 		}
@@ -470,7 +659,21 @@ namespace AG::BountyWatch
 		ask->done = std::move(a_done);
 		for (std::size_t i = 0; i < kGameQuests.size(); ++i)
 			if (auto* q = HallQuest(i)) ask->onOfferBefore[i] = OnOffer(q);
+		for (std::size_t i = 0; i < kGameQuests.size(); ++i) {
+			ask->gameRunningBefore[i] = g_gameStart[i] && QuestBoard::Running(g_gameStart[i]->quest);
+			ask->viaGame = ask->viaGame || GameIdle(i);
+		}
+		ask->run = g_askRun.load();
 		Ask(std::move(ask));
+	}
+
+	void OnPreLoadGame()
+	{
+		// a save read while the Story Manager was being asked: the game's records back as they were, and the ask's
+		// answer, if it ever comes, is for a game that is gone
+		RestoreAll();
+		++g_askRun;
+		g_asking = false;
 	}
 
 	void StopHallBounties()
