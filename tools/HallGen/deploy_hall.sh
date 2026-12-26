@@ -36,7 +36,13 @@ python "$(dirname "$0")/check_navmesh.py" "$build/$esp" --calibrate "${SKYRIM_DA
 # the layout's old folder, the stair patch, and retired scripts and meshes
 gone=("$old" "SKSE/Plugins/AGNavSpike.dll" "Scripts/AGNavSpike.pex" "Scripts/AGHallSpike.pex" "Scripts/AGHallSpikeDoor.pex"
   "SKSE/Plugins/AGHallSpike/hall2.json" "SKSE/Plugins/AGHallSpike/outdoor/outdoor_nav.json" "SKSE/Plugins/AGHallSpike/navmesh/patch_stair.json"
-  "Scripts/AGHall2.pex" "Scripts/AGHallBoardRotate.pex" "Scripts/AGHallDayNight.pex" "meshes/AdventurersGuild/Hall2/AGHall2WindowsDay.nif")
+  "Scripts/AGHall2.pex" "Scripts/AGHallBoardRotate.pex" "Scripts/AGHallDayNight.pex" "meshes/AdventurersGuild/Hall2/AGHall2WindowsDay.nif"
+  "SKSE/Plugins/AdventurersGuild/Hall/faces.txt")
+# (2026-12-18) the hall folk's baked faces (npcs/bake_faces.sh, beside the build in <build>-faces): both sets on every install, as
+# the package ships them (2026-12-21; AG's DLL picks at run time, by whether High Poly Head is loaded: Faces.cpp; faces.txt, the
+# installed set's name, is gone)
+faces="${build%/}-faces"
+for s_ in vanilla hph; do [ -d "$faces/$s_/meshes" ] || { echo "missing the $s_ faces in $faces (bake_faces.sh, run by build_hall.sh)"; exit 1; }; done
 targs=()
 for t in "${targets[@]}"; do
   d="${INSTALL_DIR[$t]:-}"; [ -n "$d" ] || { echo "$t: not an install in HALL_INSTALLS"; exit 1; }
@@ -45,10 +51,12 @@ for t in "${targets[@]}"; do
   for g in "${gone[@]}"; do rm -f "$d/$g"; done
   for g_ in navmesh outdoor ""; do [ -d "$d/SKSE/Plugins/AGHallSpike/$g_" ] && rmdir "$d/SKSE/Plugins/AGHallSpike/$g_" 2>/dev/null; done; true
   left=0; for g in "${gone[@]}"; do [ -e "$d/$g" ] && { echo "$t: $g still there - not deployed"; left=1; }; done; [ $left -eq 0 ] || continue
-  targs+=(--target "$t" "$d")
+  targs+=("$t")
 done
 [ ${#targs[@]} -gt 0 ] || { echo "nothing to deploy to"; exit 0; }
 # (2026-11-13) the stair patch is gone: the outdoor navmesh (SKSE/Plugins/AdventurersGuild/Hall/outdoor/, in the build) covers the grand stair
 extra=()
-python "$here/deploy_sync.py" "$ag/build/deploy-backups" "$(date +%Y%m%d-%H%M%S)" --layer "$build" \
-  "${extra[@]}" $(for g in "${gone[@]}"; do printf -- '--drop %q ' "$g"; done) --drop "hall-owners.json" --manifest "$ag/build/deploy-manifests" "${targs[@]}" || { echo "NOT DEPLOYED CLEANLY"; exit 1; }
+ts_="$(date +%Y%m%d-%H%M%S)"
+tt=(); for t in "${targs[@]}"; do tt+=(--target "$t" "${INSTALL_DIR[$t]}"); done
+python "$here/deploy_sync.py" "$ag/build/deploy-backups" "$ts_" --layer "$build" --layer "$faces/vanilla" --layer "$faces/hph" \
+  "${extra[@]}" $(for g in "${gone[@]}"; do printf -- '--drop %q ' "$g"; done) --drop "hall-owners.json" --manifest "$ag/build/deploy-manifests" "${tt[@]}" || { echo "NOT DEPLOYED CLEANLY"; exit 1; }

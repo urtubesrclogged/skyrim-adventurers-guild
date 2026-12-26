@@ -85,6 +85,20 @@ namespace AG::MissiveWatch
 		}
 		std::unordered_map<RE::FormID, std::string> g_hold;       // quest -> Missives hold name (Whiterun, Haafingar, ...)
 		std::unordered_set<RE::FormID> g_taken;  // missives the player has taken and not finished (for "gave it up")
+		// What tells a failure the player caused from one the world did. Only these two cost Reputation; any other
+		// failure of a taken missive (its client killed, a Bad Guys location owner dead, a fail stage of an add-on's own)
+		// costs nothing, as one AG cannot explain.
+		//  - g_failedByPlayer: taken missives that reached Missives' 103, a delivery failed by the player (the date
+		//    passed, the item dropped, or the note discarded with the item collected): the theft bounty, then 105.
+		//  - a discard: the note's script sets 105 the moment the player answers its "discard this missive?" box, which
+		//    it shows when the player reads the note. g_noteRead: when the player last read each taken missive's note;
+		//    g_boxClosed: when a message box last closed.
+		std::unordered_set<RE::FormID>                                         g_failedByPlayer;
+		std::unordered_map<RE::FormID, std::chrono::steady_clock::time_point> g_noteRead;
+		std::chrono::steady_clock::time_point                                 g_boxClosed{};
+		// Missives for the Bad Guys' intel jobs: their "Ledger" alias raises a theft alarm on whoever activates the ledger,
+		// at any stage, so a player who never took the job gets a bounty for it (Guild::ExcuseBounty takes it back)
+		std::vector<RE::FormID> g_ledgerQuests;
 		// Missives that can never be finished, kept off the boards (1.5.2). Missives 2.03's "Gather Common Ore" for Whiterun
 		// (_M_QuestWhiterunGatherOreLow) fills its "Player" alias with the nearest MISSIVE BOARD (GetIsID _M_MissiveBoard)
 		// where its 98 sister quests name the player: the ore count watches the board's inventory, never moves past what
@@ -145,12 +159,9 @@ namespace AG::MissiveWatch
 			return false;
 		}
 
-		// Posted on THIS settlement's board: running, not yet accepted, and its note is actually inside a board
-		// container located here. A hold has several boards (Whiterun hold: Whiterun, Riverwood, ...) sharing
-		// one quest list, so the hold alone isn't enough.
-		bool PostedHere(RE::TESQuest* a_q, const RE::BGSLocation* a_area)
+		// The quest's note is inside its board container (in a_area, if given)
+		bool NoteOnBoard(RE::TESQuest* a_q, const RE::BGSLocation* a_area = nullptr)
 		{
-			if (!Running(a_q) || a_q->GetCurrentStageID() != PostedStage(a_q->GetFormID())) return false;
 			auto* note = AliasRef(a_q, "Missive");
 			auto* board = AliasRef(a_q, "MissiveBoard");
 			if (!note || !board || !note->GetBaseObject()) return false;
@@ -158,6 +169,51 @@ namespace AG::MissiveWatch
 			auto counts = board->GetInventoryCounts();
 			auto it = counts.find(note->GetBaseObject());
 			return it != counts.end() && it->second > 0;
+		}
+
+		// Posted on THIS settlement's board: running, not yet accepted, and its note is actually inside a board
+		// container located here. A hold has several boards (Whiterun hold: Whiterun, Riverwood, ...) sharing
+		// one quest list, so the hold alone isn't enough.
+		bool PostedHere(RE::TESQuest* a_q, const RE::BGSLocation* a_area)
+		{
+			if (!Running(a_q) || a_q->GetCurrentStageID() != PostedStage(a_q->GetFormID())) return false;
+			return NoteOnBoard(a_q, a_area);
+		}
+
+		// Every Missives mod's note script sets stage 20 when the note enters the player's inventory (taken off a board, or
+		// from a guild counter), and nothing else sets it. A stage above the posted one is no proof: some quests move on
+		// while still posted (Missives for the Bad Guys fails a job at stage 250 when a resident of its location dies, by
+		// anyone's hand, and its intel jobs reach 40 when their ledger is activated; Monster Hunt's contract reaches 40 when
+		// its target dies).
+		constexpr int kTakenStage = 20;
+		constexpr int kPlayerFailStage = 103;  // see g_failedByPlayer
+
+		// The stage that just reached 105 is the player's discard: they read this missive's note, and a message box (the
+		// note's "discard?" box) closed a moment ago. Under g_lock.
+		bool DiscardedNow(RE::FormID a_quest)
+		{
+			const auto it = g_noteRead.find(a_quest);
+			if (it == g_noteRead.end()) return false;
+			const auto now = std::chrono::steady_clock::now();
+			return g_boxClosed >= it->second && now - g_boxClosed < std::chrono::seconds(3) && now - it->second < std::chrono::minutes(30);
+		}
+
+		// The player activated a ledger: one of an intel job they have not taken gets its theft alarm's bounty excused
+		void LedgerActivated(RE::TESObjectREFR* a_ref)
+		{
+			RE::TESQuest* job = nullptr;
+			{
+				std::lock_guard l(g_lock);
+				for (auto id : g_ledgerQuests) {
+					if (g_taken.contains(id)) continue;
+					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
+					if (q && Running(q) && AliasRef(q, "Ledger") == a_ref) {
+						job = q;
+						break;
+					}
+				}
+			}
+			if (job) Guild::ExcuseBounty(std::format("the ledger of a missive not taken: {}", QuestBoard::StripRank(job->GetFullName())));
 		}
 
 		std::string StripRank(std::string a_s)
@@ -215,9 +271,12 @@ namespace AG::MissiveWatch
 
 		class Sink :
 			public RE::BSTEventSink<RE::TESQuestStageEvent>,
+			public RE::BSTEventSink<RE::TESQuestStartStopEvent>,
 			public RE::BSTEventSink<RE::TESTriggerEnterEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
-			public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
+			public RE::BSTEventSink<RE::TESCellAttachDetachEvent>,
+			public RE::BSTEventSink<RE::TESEquipEvent>,
+			public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
 			static Sink* Get()
@@ -241,15 +300,50 @@ namespace AG::MissiveWatch
 				}
 				// accepted (20), withdrawn (110), done: the counter's board list must follow
 				if (Counter::IsOpen()) Counter::Refresh();
-				// Taken, then given up (110: the note discarded) or failed (105): the Guild takes note. A missive
-				// withdrawn from the board (0 -> 110) was never taken.
+				// Taken (kTakenStage), then failed (105, which goes on to 110) by the player (see g_failedByPlayer): the Guild
+				// takes note. A missive withdrawn from the board (0 -> 110) was never taken.
 				bool abandoned = false;
+				bool notTaken  = false;  // a 103 on a job the player never took (its theft bounty is excused, below)
 				{
 					std::lock_guard l(g_lock);
-					if (a_event->stage == 100) g_taken.erase(a_event->formID);
-					// one that could never be finished (g_broken) costs nothing to give up
-					else if (a_event->stage == 105 || a_event->stage == 110) abandoned = g_taken.erase(a_event->formID) > 0 && !g_broken.contains(a_event->formID);
-					else if (a_event->stage > PostedStage(a_event->formID)) g_taken.insert(a_event->formID);
+					const auto id = a_event->formID;
+					if (a_event->stage == 100) {
+						g_taken.erase(id);
+						g_failedByPlayer.erase(id);
+						g_noteRead.erase(id);
+					} else if (a_event->stage == kPlayerFailStage) {
+						if (g_taken.contains(id)) g_failedByPlayer.insert(id);
+						else notTaken = true;
+					} else if (a_event->stage == 105 || a_event->stage == 110) {
+						const bool taken = g_taken.erase(id) > 0;
+						const bool byPlayer = g_failedByPlayer.erase(id) > 0 || (a_event->stage == 105 && DiscardedNow(id));
+						g_noteRead.erase(id);
+						// one that could never be finished (g_broken) costs nothing to give up
+						abandoned = taken && byPlayer && !g_broken.contains(id);
+					} else if (a_event->stage == kTakenStage) g_taken.insert(id);
+				}
+				// Missives' 103 adds its theft bounty as its stage runs, after this event: a job nobody took (a courier
+				// missive's deadline timer runs whether its quest does or not, and can fail one long rolled down) costs the
+				// player nothing, its bounty taken back as it lands
+				// ... and once it has gone on to 110 and stopped it goes back to stage 0, as a job AG rolls down does
+				// (AG_QuestHelper ResetRolledDown): left at 110, the same timer fails it again a few hours on. On a timer,
+				// so it does not hang on the order of the events a quest started again by SetStage(103) sends.
+				if (notTaken) {
+					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(a_event->formID);
+					const std::string title = q ? std::string(QuestBoard::StripRank(q->GetFullName())) : std::format("{:08X}", a_event->formID);
+					Guild::ExcuseBounty(std::format("a missive not taken failed: {}", title));
+					std::thread([id = a_event->formID, title] {
+						std::this_thread::sleep_for(std::chrono::seconds(3));
+						SKSE::GetTaskInterface()->AddTask([id, title] {
+							auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+							auto* quest = RE::TESForm::LookupByID<RE::TESQuest>(id);
+							if (!vm || !quest) return;
+							std::vector<RE::TESQuest*> one{ quest };
+							RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+							vm->DispatchStaticCall("AG_QuestHelper", "ResetRolledDown", RE::MakeFunctionArguments(std::move(one)), cb);
+							SKSE::log::info("MissiveWatch: {} failed without being taken - reset once it stops at 110", title);
+						});
+					}).detach();
 				}
 				if (abandoned) {
 					std::string title = Loc::T("$AG_Title_GuildMissive", "Guild Missive");
@@ -258,6 +352,44 @@ namespace AG::MissiveWatch
 				}
 				if (a_event->stage != 100) return RE::BSEventNotifyControl::kContinue;
 				Announce(tier, a_event->formID);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			// A missive starts again: a new posting, nobody's yet. One run can end without 100, 105 or 110 (Missives for
+			// the Bad Guys' stage 250 and Monster Hunt's discard stop the quest outright), and what was taken in that run
+			// must not be charged when this posting is withdrawn.
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESQuestStartStopEvent* a_event, RE::BSTEventSource<RE::TESQuestStartStopEvent>*) override
+			{
+				if (!a_event || !a_event->started) return RE::BSEventNotifyControl::kContinue;
+				std::lock_guard l(g_lock);
+				if (g_watch.contains(a_event->formID)) {
+					g_taken.erase(a_event->formID);
+					g_failedByPlayer.erase(a_event->formID);
+					g_noteRead.erase(a_event->formID);
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			// The player reads a note (a book read from the inventory is equipped): which taken missives it is the note of
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*) override
+			{
+				if (!a_event || !a_event->equipped || !a_event->actor || !a_event->actor->IsPlayerRef()) return RE::BSEventNotifyControl::kContinue;
+				std::lock_guard l(g_lock);
+				const auto now = std::chrono::steady_clock::now();
+				for (auto id : g_taken) {
+					auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
+					auto* note = q ? AliasRef(q, "Missive") : nullptr;
+					if (note && note->GetBaseObject() && note->GetBaseObject()->GetFormID() == a_event->baseObject) g_noteRead[id] = now;
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (a_event && !a_event->opening && a_event->menuName == RE::MessageBoxMenu::MENU_NAME) {
+					std::lock_guard l(g_lock);
+					g_boxClosed = std::chrono::steady_clock::now();
+				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
@@ -319,8 +451,10 @@ namespace AG::MissiveWatch
 			// The player opens a board
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
 			{
-				if (!a_event || g_boardContainers.empty() || !a_event->objectActivated || !a_event->actionRef || !a_event->actionRef->IsPlayerRef())
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef || !a_event->actionRef->IsPlayerRef())
 					return RE::BSEventNotifyControl::kContinue;
+				if (!g_ledgerQuests.empty()) LedgerActivated(a_event->objectActivated.get());
+				if (g_boardContainers.empty()) return RE::BSEventNotifyControl::kContinue;
 				auto* base = a_event->objectActivated->GetBaseObject();
 				if (base && g_boardContainers.contains(base->GetFormID())) RelabelTitles();  // before the board's list is drawn
 				if (base && g_boardContainers.contains(base->GetFormID()))
@@ -336,6 +470,77 @@ namespace AG::MissiveWatch
 	namespace
 	{
 		std::uint32_t Hex(const nlohmann::json& a_v) { return static_cast<std::uint32_t>(std::stoul(a_v.get<std::string>(), nullptr, 16)); }
+
+		// Missives 2026's ESL edition (Nexus 202759): Missives.esp flagged light, its 2,083 records renumbered, not in their
+		// old order. missives_esl.json (tools/EspGen, MissivesPatch.EslMap): each record AG may look up, by its ID in
+		// Missives 2.03 -> its ID in that edition. Filled only while that edition is loaded (LoadEslIds).
+		std::unordered_map<RE::FormID, RE::FormID> g_eslIds;
+		bool                                       g_esl{ false };
+
+		// A record of a_plugin by its local ID as AG's files and code name it (Missives 2.03's numbering), or nullptr
+		template <class T = RE::TESForm>
+		T* Lookup(RE::TESDataHandler* a_dh, RE::FormID a_local, std::string_view a_plugin)
+		{
+			if (!a_dh) return nullptr;
+			if (g_esl && a_plugin.size() == 12 && _strnicmp(a_plugin.data(), "Missives.esp", 12) == 0) {
+				const auto it = g_eslIds.find(a_local & 0xFFFFFF);
+				if (it == g_eslIds.end()) return nullptr;
+				a_local = it->second;
+			}
+			auto* form = a_dh->LookupForm(a_local, a_plugin);
+			if constexpr (std::is_same_v<T, RE::TESForm>)
+				return form;
+			else
+				return form ? form->As<T>() : nullptr;
+		}
+
+		// Missives.esp, light: missives_esl.json is read, and each record checked to be where it says (its record type, and
+		// its editor ID where the game keeps one). False if one is not: another renumbering (a later version of that
+		// edition, or a plugin compacted by hand), whose IDs AG does not know. Not light: nothing to translate.
+		bool LoadEslIds(RE::TESDataHandler* a_dh, const RE::TESFile* a_file)
+		{
+			g_esl = false;
+			g_eslIds.clear();
+			if (!a_file->IsLight()) return true;
+			std::ifstream f("Data/SKSE/Plugins/AdventurersGuild/missives_esl.json");
+			if (!f) {
+				SKSE::log::error("MissiveWatch: Missives.esp is a light plugin and SKSE/Plugins/AdventurersGuild/missives_esl.json is missing - reinstall Adventurers Guild; missive features inactive");
+				return false;
+			}
+			try {
+				const auto j = nlohmann::json::parse(f, nullptr, true, true);
+				int bad = 0, total = 0;
+				for (const auto& [from, e] : j.at("ids").items()) {
+					++total;
+					const auto to = Hex(e.at(0));
+					const auto type = e.at(1).get<std::string>();
+					const auto edid = e.size() > 2 ? e.at(2).get<std::string>() : std::string();
+					auto*       form = a_dh->LookupForm(to, "Missives.esp");
+					const char* have = form ? form->GetFormEditorID() : nullptr;
+					if (!form || RE::FormTypeToString(form->GetFormType()) != type || (have && *have && !edid.empty() && _stricmp(have, edid.c_str()) != 0)) {
+						if (++bad <= 5)
+							SKSE::log::warn("MissiveWatch: {} ({} {}) is not at {} in the light Missives.esp (found {} {})", from, type, edid, e.at(0).get<std::string>(),
+								form ? RE::FormTypeToString(form->GetFormType()) : "nothing", have ? have : "");
+						continue;
+					}
+					g_eslIds[static_cast<RE::FormID>(std::stoul(from, nullptr, 16))] = to;
+				}
+				if (bad > 0 || total == 0) {
+					SKSE::log::error("MissiveWatch: Missives.esp is a light plugin, but {} of its {} records AG knows are not where {} has them - another version or "
+									 "a plugin compacted by hand; missive features inactive",
+						bad, total, j.value("source", std::string("Missives 2026's ESL edition")));
+					g_eslIds.clear();
+					return false;
+				}
+				g_esl = true;
+				SKSE::log::info("MissiveWatch: Missives.esp is {} - {} record IDs translated", j.value("source", std::string("Missives 2026's ESL edition")), total);
+				return true;
+			} catch (const std::exception& e) {
+				SKSE::log::error("MissiveWatch: missives_esl.json error: {} - missive features inactive", e.what());
+				g_eslIds.clear();
+				return false;
+			}
+		}
 
 		void Label(RE::TESFullName* a_named, char a_tier)
 		{
@@ -421,7 +626,7 @@ namespace AG::MissiveWatch
 		{
 			const auto bar = a_key.find('|');
 			if (bar == std::string::npos) return nullptr;
-			return a_dh->LookupForm(static_cast<RE::FormID>(std::stoul(a_key.substr(bar + 1), nullptr, 16)), a_key.substr(0, bar));
+			return Lookup(a_dh, static_cast<RE::FormID>(std::stoul(a_key.substr(bar + 1), nullptr, 16)), a_key.substr(0, bar));
 		}
 
 		// "Missives - Voice and Quest Expansion" (MissivesExpansion.esp), when it is loaded: its missives are Guild
@@ -450,7 +655,7 @@ namespace AG::MissiveWatch
 			}
 			if (!missive) return 0;
 			// untyped lookup + As<>: LookupForm<T> matches T::FORMTYPE exactly, so <TESBoundObject> never finds a book
-			auto* fromForm = a_dh->LookupForm(Hex(a_from), "Missives.esp");
+			auto* fromForm = Lookup(a_dh, Hex(a_from), "Missives.esp");
 			auto* from = fromForm ? fromForm->As<RE::TESBoundObject>() : nullptr;
 			auto* to = a_dh->LookupForm(Hex(a_to), "AdventurersGuild.esp");
 			auto*& obj = missive->fillData.created.object;
@@ -535,7 +740,7 @@ namespace AG::MissiveWatch
 			}
 			int gated = 0, ungated = 0, labeled = 0, retargeted = 0, keptPatched = 0;
 			for (auto& entry : a_j.value("quests", nlohmann::json::array())) {
-				auto* quest = a_dh->LookupForm<RE::TESQuest>(Hex(entry.at("formId")), a_plugin);
+				auto* quest = Lookup<RE::TESQuest>(a_dh, Hex(entry.at("formId")), a_plugin);
 				const auto tier = entry.value("tier", "");
 				if (!quest || tier.empty()) continue;
 				Label(quest, tier[0]);
@@ -563,7 +768,7 @@ namespace AG::MissiveWatch
 				}
 			}
 			for (auto& b : a_j.value("books", nlohmann::json::array())) {
-				auto* book = a_dh->LookupForm<RE::TESObjectBOOK>(Hex(b.at("formId")), a_plugin);
+				auto* book = Lookup<RE::TESObjectBOOK>(a_dh, Hex(b.at("formId")), a_plugin);
 				const auto tier = b.value("tier", "");
 				if (book && !tier.empty()) {
 					Label(book, tier[0]);
@@ -582,17 +787,17 @@ namespace AG::MissiveWatch
 			int resolved = 0, missing = 0;
 			for (auto& b : a_j.value("boardTriggers", nlohmann::json::array())) {
 				const auto localId = static_cast<std::uint32_t>(std::stoul(b.get<std::string>(), nullptr, 16));
-				if (auto* act = a_dh->LookupForm(localId, a_plugin)) g_boardBases.insert(act->GetFormID());
+				if (auto* act = Lookup(a_dh, localId, a_plugin)) g_boardBases.insert(act->GetFormID());
 			}
 			for (auto& b : a_j.value("boardContainers", nlohmann::json::array())) {
 				const auto localId = static_cast<std::uint32_t>(std::stoul(b.get<std::string>(), nullptr, 16));
-				if (auto* c = a_dh->LookupForm(localId, a_plugin)) g_boardContainers.insert(c->GetFormID());
+				if (auto* c = Lookup(a_dh, localId, a_plugin)) g_boardContainers.insert(c->GetFormID());
 			}
 			for (auto& entry : a_j.value("quests", nlohmann::json::array())) {
 				const auto localId = static_cast<std::uint32_t>(std::stoul(entry.at("formId").get<std::string>(), nullptr, 16));
 				const auto tierStr = entry.at("tier").get<std::string>();
 				if (tierStr.empty()) continue;
-				auto* quest = a_dh->LookupForm<RE::TESQuest>(localId, a_plugin);
+				auto* quest = Lookup<RE::TESQuest>(a_dh, localId, a_plugin);
 				if (!quest) {
 					missing++;
 					continue;
@@ -644,8 +849,10 @@ namespace AG::MissiveWatch
 	void Register()
 	{
 		auto* dh = RE::TESDataHandler::GetSingleton();
-		if (!dh || !dh->LookupLoadedModByName("Missives.esp")) {
-			SKSE::log::info("MissiveWatch: Missives.esp not loaded - watch inactive");
+		const auto* missives = dh ? dh->LookupModByName("Missives.esp") : nullptr;  // a regular plugin, or light (Missives 2026's ESL edition)
+		const bool  loaded = missives && missives->compileIndex != 0xFF;
+		if (!loaded || !LoadEslIds(dh, missives)) {
+			if (!loaded) SKSE::log::info("MissiveWatch: Missives.esp not loaded - watch inactive");
 			if (dh) {
 				std::lock_guard l(g_lock);
 				LoadAddons(dh);   // none can be loaded without it: their globals go to 0
@@ -695,9 +902,20 @@ namespace AG::MissiveWatch
 
 		g_boardList = dh->LookupForm<RE::BGSListForm>(0xA49, "MissivesSharedResources.esp");  // the two add-ons' board list; absent without them
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESQuestStageEvent>(Sink::Get());
+		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESQuestStartStopEvent>(Sink::Get());
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESTriggerEnterEvent>(Sink::Get());
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESCellAttachDetachEvent>(Sink::Get());
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESActivateEvent>(Sink::Get());
+		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESEquipEvent>(Sink::Get());
+		if (auto* ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(Sink::Get());
+		for (auto& [id, tier] : g_watch)
+			if (auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id))
+				for (auto* a : q->aliases)
+					if (a && a->aliasName == "Ledger") {
+						g_ledgerQuests.push_back(id);
+						break;
+					}
+		if (!g_ledgerQuests.empty()) SKSE::log::info("MissiveWatch: {} intel job ledger(s): a bounty for one of a job not taken is excused", g_ledgerQuests.size());
 		g_active = true;
 		SKSE::log::info("MissiveWatch: registered");
 	}
@@ -709,7 +927,8 @@ namespace AG::MissiveWatch
 	int  BadGuysState() { return g_active ? g_badGuys.load() : 0; }
 	int  WorldspaceState() { return g_active ? g_worldspace.load() : 0; }
 
-	// After a load: which missives the player is carrying (running, past the board, not finished)
+	// After a load: which missives the player took (running, taken and not finished, its note no longer on its board: a
+	// quest the world moved on while it was posted still has its note there)
 	void OnGameLoaded()
 	{
 		{
@@ -720,9 +939,11 @@ namespace AG::MissiveWatch
 		{
 			std::lock_guard l(g_lock);
 			g_taken.clear();
+			g_failedByPlayer.clear();
+			g_noteRead.clear();
 			for (auto& [id, tier] : g_watch) {
 				auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
-				if (q && Running(q) && q->GetCurrentStageID() > PostedStage(id) && q->GetCurrentStageID() < 100) g_taken.insert(id);
+				if (q && Running(q) && q->GetCurrentStageID() >= kTakenStage && q->GetCurrentStageID() < 100 && !NoteOnBoard(q)) g_taken.insert(id);
 			}
 		}
 		QueueVampireCheck();  // a save from before this check, or the Hall burned in it
@@ -916,7 +1137,7 @@ namespace AG::MissiveWatch
 		RE::TESBoundObject* HallBoardBase()
 		{
 			auto* dh = RE::TESDataHandler::GetSingleton();
-			auto* f = dh ? dh->LookupForm(0x0012CB, "Missives.esp") : nullptr;  // _M_MissiveBoard
+			auto* f = Lookup(dh, 0x0012CB, "Missives.esp");  // _M_MissiveBoard
 			return f ? f->As<RE::TESBoundObject>() : nullptr;
 		}
 
@@ -982,7 +1203,7 @@ namespace AG::MissiveWatch
 		float MissivesGlobal(RE::FormID a_id, float a_default)
 		{
 			auto* dh = RE::TESDataHandler::GetSingleton();
-			auto* g = dh ? dh->LookupForm<RE::TESGlobal>(a_id, "Missives.esp") : nullptr;
+			auto* g = Lookup<RE::TESGlobal>(dh, a_id, "Missives.esp");
 			return g ? g->value : a_default;
 		}
 
@@ -1255,9 +1476,9 @@ namespace AG::MissiveWatch
 		if (!g_active) return 0;
 		int n = 0;
 		std::lock_guard l(g_lock);
-		for (auto& [id, tier] : g_watch) {
+		for (auto id : g_taken) {
 			auto* q = RE::TESForm::LookupByID<RE::TESQuest>(id);
-			if (q && Running(q) && q->GetCurrentStageID() > PostedStage(q->GetFormID()) && !q->IsCompleted()) ++n;  // up to the posted stage is "on a board"
+			if (q && Running(q) && !q->IsCompleted()) ++n;
 		}
 		return n;
 	}

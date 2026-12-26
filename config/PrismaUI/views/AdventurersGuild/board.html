@@ -356,6 +356,9 @@ function move(dir) {
   for (const b of targets()) {
     if (b === c) continue;
     const q = center(b), dx = q.x - p.x, dy = q.y - p.y;
+    /* left and right keep to the line they start on (a row's buttons share one); at its end the highlight stays.
+       Weighing distance alone let a filter button just below beat the next tab along, whose centre stands further away */
+    if (!vert && Math.abs(dy) > 12) continue;
     const ahead = dir === "up" ? -dy : dir === "down" ? dy : dir === "left" ? -dx : dx;
     if (ahead <= 4) continue;
     cand.push({ b, ahead, side: vert ? Math.abs(dx) : Math.abs(dy) });

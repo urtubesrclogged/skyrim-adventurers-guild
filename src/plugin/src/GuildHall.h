@@ -61,7 +61,8 @@ namespace AG::GuildHall
 	// player's taken or slain one, the same, with state and payer), and the bounties it can request (BountyRequests).
 	void CounterData(nlohmann::json& a_data);
 	// The bounties a counter can request (BountyWatch::RequestCities): "requests" [{city, hold, holdName}], every hold's
-	// at the hall or a_onlyCity's alone at an inn; and "requestWhy" when none can be (all four kinds out).
+	// at the hall or a_onlyCity's alone at an inn; and "requestWhy" when none can be (all four kinds out, or no hold with a
+	// target for a kind still free).
 	void BountyRequests(nlohmann::json& a_data, const std::string& a_onlyCity);
 	std::string HoldNameOfCity(const std::string& a_city);  // the hold of a counter city, in the player's language
 	void NameHold(nlohmann::json& a_row);  // an Intel row with its "city": its hold and holdName too, for the hall's filter
@@ -90,5 +91,19 @@ namespace AG::GuildHall
 	// "It's time for us to part ways." does (vanilla's follower quest, so a follower framework takes over). Returns how many of each.
 	bool PlayerInHall();
 	bool InHall(const RE::TESObjectREFR* a_ref);   // a_ref in one of those three cells
+	// On the five-second beat, with the player in the hall: anyone there seated in one of its seats with their reference off
+	// it (above its floor or aside from its markers) is got up on the seat's spot and sits again. A seat taken while the
+	// player was outside, or one another mod moved its sitter from (NPC AI Process Position Fix NG after a wait), seats the
+	// actor where they stood: Willem on a long table's top, Margot in the air over the guild counter. Nobody seated right
+	// is touched. GuildHall.cpp has the measured limits
+	void SeatBeat();
 	std::pair<int, int> PrepareUninstall();
+
+	// The hall folk dressed in their outfits in a save made before those last changed: once per save and outfit change,
+	// each NPC when first loaded (followers left as they are). GuildHall.cpp says why.
+	void InstallFolkOutfits();                 // at kDataLoaded
+	void FolkOutfitsLoaded(bool a_newGame);    // at every load or new game, after the co-save is read
+	nlohmann::json SaveFolkOutfits();          // the co-save's part (Guild's record, "hallOutfits")
+	void LoadFolkOutfits(const nlohmann::json& a_j);  // absent or from an older change: none done
+	void RevertFolkOutfits();
 }

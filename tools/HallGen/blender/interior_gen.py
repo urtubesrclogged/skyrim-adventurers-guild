@@ -1766,13 +1766,14 @@ if HEARTH:
             shelf_books((366, yc2_ - 30), (366, yc2_ + 30), ZG + zb_ * LS, 0, f"R{k_}{j_}", room=room_)
     shelf_books((366, 80), (366, 144), ZG + 117.1 * LS, 0, "Rtop", room=26, fill=0.6)   # (the low case's top, under the recess)
     # the recess's boards (x 354..380, y 74..150; 23 and 17 clear: too low for books stood): a stack, a journal and notes
-    # below, a rolled map above (55 long: along the recess)
+    # below, above a scroll of Call to Arms (2026-12-16; a rolled map till then): vanilla's Master-level Illusion scroll, the
+    # guild's (a registered member, in the guild's faction, takes it freely); 32 long, 8.2 thick, along the recess
     for k_, bk_ in enumerate(("Book05a", "Book03", "Book01")):
         piece(f"meshes/clutter/books/{LIB_BOOKS[bk_]}.nif", "AGHall2" + bk_, (367, 92, ZG + 142.9 + 2.15 + 4.15 * k_), (k_ * 7) % 9 - 4, exact=True, bake="library")
     piece("meshes/clutter/books/journallowpoly01.nif", "AGHall2Journal", (367, 122, ZG + 142.9 + 1.0), 6, exact=True, bake="library")
     for k_ in range(2):
         piece(f"meshes/clutter/books/note0{k_ + 3}.nif", f"AGHall2Note0{k_ + 3}", (366 + k_ * 0.8, 139, ZG + 142.9 + 0.35 + 0.3 * k_), 92 + k_ * 5, exact=True, bake="library")
-    piece("meshes/clutter/quest/tgparchment01.nif", "PaperRoll", (367, 112, ZG + 168.9 + 2.8), 90, owner="guild", settled=True)
+    piece("meshes/clutter/common/scroll01.nif", "CallToArmsScroll", (367, 112, ZG + 168.9 + 4.1), 90, owner="guild", settled=True)
     for xc2_ in (-142.5, 29.5):                               # the back wall's two cases (books to -y)
         for j_, zb_ in enumerate((15.5, 61, 103.7, 146.4)):
             room_ = ((15.5, 61, 103.7, 146.4, 202)[j_ + 1] - zb_) - 3
@@ -2993,8 +2994,11 @@ if TAVERN_OPEN:
         TY_ = 437                                             # (the long tables' axis: 478 until 2026-11-12)
         # (since the hall2t walk, 2026-10-26: the hall is no slum: upper-class pieces in place of the
         # farm and common ones; UpperTableBench02 is table and both benches in one, 110 either side of its axis)
+        # (2026-12-20, diners' arms and mugs over the board on FUS and MGO: vanilla's has its top 23.9 over its seats, where every
+        # table vanilla seats NPCs at has its 29.2..29.8 and the table idles are made for that) our copy, its table half raised to
+        # a top of 63.3 (blender/table_raise_nif.py; Hall2.cs puts the record on it, so the ed stays vanilla's)
         for x_ in (-829, -611):                               # the middle row
-            piece("meshes/clutter/upperclass/uppertablebench02.nif", "UpperTableBench02", (x_, TY_, 0), 0)
+            piece("meshes/adventurersguild/hall2/agh2cuppertablebench02.nif", "UpperTableBench02", (x_, TY_, 0), 0)
             SEAT += [("bench", x_ + dx_, TY_ + dy_) for dx_ in (-40, 40) for dy_ in (-83, 83)]
             # (at 0.75, 221 square, with the tables 218 apart: each 2 out from its table, 1.5 apart)
             piece("meshes/architecture/whiterun/wrclutter/wrjorrvaskrrugsquare01.nif", "WRJorrvaskrRugSquare01", (x_ - 2 if x_ < -700 else x_ + 2, TY_, 0), 0, 0.75)
@@ -3004,8 +3008,13 @@ if TAVERN_OPEN:
             piece("meshes/clutter/upperclass/upperchair01.nif", "UpperChair01LR", (cx_, cy_, 0), yw_); SEAT.append(("chair", cx_, cy_))   # (side-entry, as vanilla sets them at its round tables: 2026-11-07, NPCs stood up onto the tables)
         # (the walk of 2026-11-13: room for 4 stools instead of 3, as they stood well spaced: vanilla's bar stools stand
         # 70-90 apart (pairs WoodenBarStool, every inn); four 70 apart keep every seat and way green, the sandbox stools4.py)
+        # (2026-12-20, arms and knees in the bar on MGO: the stools stood 58 out from the bar's centreline, closer than any of
+        # vanilla's 29 beside a BarStraight01, 63.8..78.5, median 68.4. The stool seats its sitter 4.8 toward the bar; the
+        # stool idles (vanilla aobarstoolidle, NPCAR's) put the hands 32..42 ahead of the sitter, the elbows 22..43, the knees 28.
+        # The bar's top is 13 thick (65..78) to 32 out, its lower front 25 out: at 58 the elbows sat inside the top's edge and
+        # the knees in the front; at vanilla's 68 the hands rest just over the edge, the elbows 7..10 before it, knees 10 clear)
         for x_ in (-657, -587, -517, -447):                   # the bar's stools
-            piece("meshes/furniture/woodenbarstool.nif", "WoodenBarStool", (x_, BY_ - 58, 0), 0); SEAT.append(("stool", x_, BY_ - 58))
+            piece("meshes/furniture/woodenbarstool.nif", "WoodenBarStool", (x_, BY_ - 68, 0), 0); SEAT.append(("stool", x_, BY_ - 68))
         # (2026-11-18: no drink stain before the bar for now: the AGH2XSpill decal read badly in VR; its texture and key are kept)
         # (2026-11-12, after the décor renders: the corner curio shelf, ivy on the wall that may still hang from under the
         # gallery, and an urn with a plant) the south-east corner's curio, a noble corner
@@ -3049,37 +3058,46 @@ if TAVERN_OPEN:
         # a bar top a few tankards, a bottle, cheese and a rag; behind it the bottles). Each table a little different: one
         # mid-meal, one being cleared
         T_ = "meshes/clutter/"
-        TBT = 56.5                                              # (the long tables' board, measured: 59 is only its rim, which
-                                                                # set everything 2.5 up in hall2ar)
-        def place_setting(x, y, side, full=True, plate=True):   # a diner's place: plate before the bench, tankard by it; each
+        TBT = 61.75                                             # (the long tables' board, measured: the rim stands 1.7 over it,
+                                                                # which set everything 2.5 up in hall2ar; vanilla's board 56.5,
+                                                                # raised with the table, 2026-12-20: table_raise_check.py)
+        # (2026-12-25) the loose things on the long tables are references of their own since they were raised: each named and fresh
+        # (its table, its record, its count). A save holds a loose piece the engine once settled at that spot, over the plugin's
+        # place, by its FormID: those on the old boards stayed 3.8 inside the raised ones. A new FormID is one no save holds;
+        # the old reference stays, disabled (as the raised hearth fire, 83486bd)
+        TABLE_N = {}
+        def tsit(k, m, ed, x, y, zs, yaw=0):
+            n_ = TABLE_N[(k, ed)] = TABLE_N.get((k, ed), 0) + 1
+            sit(m, ed, x, y, zs, yaw, name=f"AGHall2LongTable{k + 1}{ed}_{n_}", fresh=True)
+        def place_setting(k, x, y, side, full=True, plate=True):   # a diner's place: plate before the bench, tankard by it; each
             r_ = random.Random(f"seat {x:.0f} {y:.0f}")         # diner's own (pushed, turned, the tankard either hand), not a
             px_, py_ = x + r_.uniform(-7, 7), y + side * r_.uniform(-3, 5)   # mirror of the next (2026-10-27)
             a_ = r_.uniform(-28, 28)                             # (plate=False: its tankard alone, where it stood: the draws kept)
-            if plate: sit(T_ + "dining set/basicwoodenplate01.nif", "BasicWoodenPlate01", px_, py_, TBT, a_)
+            if plate: tsit(k, T_ + "dining set/basicwoodenplate01.nif", "BasicWoodenPlate01", px_, py_, TBT, a_)
             if full:
                 b_ = (px_ + r_.uniform(-8, 4), py_ + r_.uniform(-2, 2), r_.uniform(0, 360))
-                if plate: sit(T_ + "food/bread01b.nif", "FoodBread01B", b_[0], b_[1], TBT + 4, b_[2])
+                if plate: tsit(k, T_ + "food/bread01b.nif", "FoodBread01B", b_[0], b_[1], TBT + 4, b_[2])
             hand_ = r_.choice((-1, 1, 1))
-            sit(T_ + "dining set/basictankard01.nif", "BasicTankard01", px_ + hand_ * r_.uniform(29, 36), py_ - side * r_.uniform(-2, 9), TBT, r_.uniform(0, 360))
+            tsit(k, T_ + "dining set/basictankard01.nif", "BasicTankard01", px_ + hand_ * r_.uniform(29, 36), py_ - side * r_.uniform(-2, 9), TBT, r_.uniform(0, 360))
         for k_, x_ in enumerate((-829, -611)):                  # the long tables (194 x 112), diners on y +-
             for dx_ in (-48, 48):
                 for side_ in (-1, 1):
                     if k_ == 1 and dx_ > 0 and side_ > 0: continue   # (a diner gone from the table being cleared)
                     # (the test walk of 2026-11-06, more clutter on the tavern tables than needed: cut, the first table's two
                     # far-side plates with their bread and the second's empty plate; their tankards stay)
-                    place_setting(x_ + dx_ + side_ * 4, TY_ + side_ * 30, side_, full=(k_ == 0 or dx_ < 0),
+                    place_setting(k_, x_ + dx_ + side_ * 4, TY_ + side_ * 30, side_, full=(k_ == 0 or dx_ < 0),
                                   plate=not ((k_ == 0 and side_ > 0) or (k_ == 1 and dx_ > 0)))
-            sit(T_ + "candles/candlehorntable01.nif", "CandleHornTable01", x_ - 20, TY_, TBT, 90 if k_ else 84)
+            sit(T_ + "candles/candlehorntable01.nif", "CandleHornTable01", x_ - 20, TY_, TBT, 90 if k_ else 84)   # (a static: no save holds its place)
             NEW_LIGHTS.append((x_ - 20, TY_, TBT + 30, 0.35e6, (1.0, 0.72, 0.45), "candle_small"))
             if k_ == 0:
-                sit(T_ + "food/bread01a.nif", "FoodBread01A", x_ + 22, TY_ - 8, TBT, 15)
-                sit(T_ + "food/cheesewheel02a.nif", "FoodCheeseWheel02A", x_ + 50, TY_ + 8, TBT, 0)
-                sit(T_ + "wine/winebottle02b.nif", "FoodWineBottle02", x_ - 62, TY_ + 4, TBT, 0)
+                tsit(k_, T_ + "food/bread01a.nif", "FoodBread01A", x_ + 22, TY_ - 8, TBT, 15)
+                tsit(k_, T_ + "food/cheesewheel02a.nif", "FoodCheeseWheel02A", x_ + 50, TY_ + 8, TBT, 0)
+                tsit(k_, T_ + "wine/winebottle02b.nif", "FoodWineBottle02", x_ - 62, TY_ + 4, TBT, 0)
                 # (its second bottle, at the right end, cut with the plates, 2026-11-06)
             else:                                               # (being cleared: a bowl, the bottle, a rag)
-                sit(T_ + "dining set/basicwoodenbowl01.nif", "BasicWoodenBowl01", x_ + 30, TY_ - 4, TBT, 0)
-                sit(T_ + "ingredients/mead01.nif", "FoodMead", x_ - 58, TY_ + 2, TBT, 0)
-                sit(T_ + "common/rag01.nif", "Rag01", x_ + 62, TY_ + 6, TBT, 70)
+                tsit(k_, T_ + "dining set/basicwoodenbowl01.nif", "BasicWoodenBowl01", x_ + 30, TY_ - 4, TBT, 0)
+                tsit(k_, T_ + "ingredients/mead01.nif", "FoodMead", x_ - 58, TY_ + 2, TBT, 0)
+                tsit(k_, T_ + "common/rag01.nif", "Rag01", x_ + 62, TY_ + 6, TBT, 70)
         # the round table at the back window (top 62, radius 39): two sharing a flagon, each tankard before its drinker, the candle
         # at the back by the wall (its light within 130 of the window's daylight: lit at night only, by the rule below)
         sit(T_ + "candles/candlehorntable01.nif", "CandleHornTable01", RT_[0] + 12, RT_[1] + 24, 62, 90)
@@ -3225,7 +3243,9 @@ if HEARTH:
     # cellar's hatch between them (76 square in their 64 gap: the placement gate found the table 7 and the counter 5 over its
     # frame); KTY and KSY carry everything laid on them)
     KTY, KSY = 10, -8
-    piece("meshes/clutter/upperclass/uppertable01.nif", "UpperTable01", (-1343, 520 + KTY, 0), 90)   # (its long side 0.5 off the wall)
+    # (2026-12-21) our copy of UpperTable01, its collision on the board (blender/table_raise_nif.py; Hall2.cs puts the record on it,
+    # so the ed stays vanilla's)
+    piece("meshes/adventurersguild/hall2/agh2cuppertable01.nif", "UpperTable01", (-1343, 520 + KTY, 0), 90)   # (its long side 0.5 off the wall)
     for y_ in (290 + KSY, 790):                               # counters under the end wall's windows (63 high, the sills at 90)
         piece("meshes/clutter/upperclass/uppershelf02.nif", "UpperShelf02", (-1366, y_, 0), 270)   # (a low cabinet: the counter's footprint)
     piece("meshes/clutter/upperclass/uppershelf01.nif", "UpperShelf01", (-1127, 270, 0), 90)   # the pantry, its back to the partition
@@ -3394,7 +3414,9 @@ if HEARTH:
     box("wood", (CT[0], 207.6, 0), (CT[1], 570, CZ_))
     # (its free end plaster over the slate base as its faces, since the MGO walk of 2026-11-04: the guild counter's side wall had the wrong
     # texture on its edge, not matching the plaster; it was a bare-stone dressed end)
-    partition(CT[0], 570, 1054, 594, 0, 400, key="stone", timbers=False, ends=(True, False))      # the pen's wall
+    # (2026-12-18: the end 0.5 proud of the counter's face, as above: at CT[0] the last module's top, 2.4 into the wall,
+    # had its front edge in the end face's plane and flickered through the plaster)
+    partition(CT[0] - 0.5, 570, 1054, 594, 0, 400, key="stone", timbers=False, ends=(True, False))      # the pen's wall
     partition(1054, 210, BRF, 890, 0, 400, holes=[(775, 871, 0, DOOR_H)], key="stone", arches=[(230, 350, 300)])
     face("stone", (Vector((BRF, 186, 0)), Vector((0, 1, 0)), Vector((1, 0, 0))), 0, 24, 0, 400)   # its backroom face, on to the front
     # (2026-11-01: the counter's back office door locked at Adept, openable by both clerks, the GM and the assistant: their own key, the Guild Hall

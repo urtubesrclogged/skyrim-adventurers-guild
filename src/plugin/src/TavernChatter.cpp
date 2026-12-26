@@ -243,7 +243,7 @@ namespace AG::TavernChatter
 
 		RE::TESObjectCELL* MainCell() { return Hall<RE::TESObjectCELL>(kMainCell); }
 
-		// who sits in the tavern: anyone on its floor, alive and enabled, but the player and the staff
+		// who sits in the tavern: anyone on its floor, alive and enabled, but the player, the staff and the player's followers
 		int Count(RE::TESObjectCELL* a_cell, const RE::NiPoint3& a_offset)
 		{
 			static std::atomic<bool> said{ false };
@@ -252,7 +252,7 @@ namespace AG::TavernChatter
 			int n = 0;
 			a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
 				auto* a = a_ref ? a_ref->As<RE::Actor>() : nullptr;
-				if (!a || a->IsPlayerRef() || a->IsDead() || a->IsDisabled() || a->IsDeleted()) return RE::BSContainer::ForEachResult::kContinue;
+				if (!a || a->IsPlayerRef() || a->IsPlayerTeammate() || a->IsDead() || a->IsDisabled() || a->IsDeleted()) return RE::BSContainer::ForEachResult::kContinue;
 				if (!kTavernFloor.In(a->GetPosition() - a_offset)) return RE::BSContainer::ForEachResult::kContinue;
 				if (auto* base = staff ? a->GetActorBase() : nullptr; base && staff->HasForm(base)) return RE::BSContainer::ForEachResult::kContinue;
 				++n;
@@ -261,7 +261,7 @@ namespace AG::TavernChatter
 			return n;
 		}
 
-		int TierOf(int a_count) { return a_count <= 1 ? 0 : a_count <= 4 ? 1 : a_count <= 7 ? 2 : 3; }  // 2-4, 5-7, 8 or more
+		int TierOf(int a_count) { return a_count <= 2 ? 0 : a_count <= 5 ? 1 : a_count <= 7 ? 2 : 3; }  // 3-5, 6-7, 8 or more
 
 		// the player's room: 1 on the tavern's floor; where it is heard, less with distance from the floor to carryDb at carryDistance; else 0
 		float ZoneOf(const RE::NiPoint3& p, const Settings& c, const char*& a_room)

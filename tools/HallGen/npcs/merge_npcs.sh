@@ -44,14 +44,19 @@ strength="$here/build/rescue_strength.json"
 # the named parties: their records' and aliases' IDs (npcgen's; NamedParties.cpp reads them beside the hall's layout)
 named="$here/build/named_parties.json"
 [ -s "$named" ] || { echo "merge_npcs: npcgen wrote no $named; nothing merged"; exit 1; }
+# the High Poly Head face records, paired with the people they carry a face for (npcgen's; Faces.cpp reads it)
+hphf="$here/build/hph_faces.json"
+[ -s "$hphf" ] || { echo "merge_npcs: npcgen wrote no $hphf; nothing merged"; exit 1; }
 mv "$esp" "$esp.unmerged"
 cp "$out" "$esp"
-mkdir -p "$dir/SKSE/Plugins/AdventurersGuild/Hall"; cp "$strength" "$named" "$dir/SKSE/Plugins/AdventurersGuild/Hall/"
+mkdir -p "$dir/SKSE/Plugins/AdventurersGuild/Hall"; cp "$strength" "$named" "$hphf" "$dir/SKSE/Plugins/AdventurersGuild/Hall/"
 mkdir -p "$dir/SEQ"; cp "$seq" "$dir/SEQ/"   # the clerks' dialogue quest is start-game-enabled: listed in SEQ, or its topic can fail to appear
 # the clerks' voice files (voice_clerks.py packs them into build/Sound): named from the merged INFO IDs, so they ship as they are
 [ -d "$here/build/Sound" ] && cp -r "$here/build/Sound" "$dir/" || echo "merge_npcs: WARNING no build/Sound yet: the clerks' lines ship silent (run voice_clerks.py)"
 # the routines' package fragments (build_scripts.sh compiles npcs/papyrus into build/Scripts): the archery practice's bow
 [ -f "$here/build/Scripts/PF_AGHallPracticeBow.pex" ] && { mkdir -p "$dir/Scripts"; cp "$here/build/Scripts/"*.pex "$dir/Scripts/"; } || echo "merge_npcs: WARNING no build/Scripts yet: archery practice runs without its bow (run build_scripts.sh)"
-# only the hair someone wears: KS Hairdos' three styles (Vanilla hair remake's four are no longer worn, CREDITS.md)
+# only the hair someone wears: KS Hairdos' styles (Vanilla hair remake's four are no longer worn, CREDITS.md), and the
+# Guild Master's moustache from Beards of Power (meshes only: it uses the game's own beard textures)
 for sub in meshes textures; do mkdir -p "$dir/$sub/AdventurersGuild/Hair"; cp -r "$here/../../hall-private/npcs/hair/$sub/AdventurersGuild/Hair/KS" "$dir/$sub/AdventurersGuild/Hair/"; done
+cp -r "$here/../../hall-private/npcs/hair/meshes/AdventurersGuild/Hair/BoP" "$dir/meshes/AdventurersGuild/Hair/"
 echo "merge_npcs: $name merged ($(sha256sum "$esp" | cut -c1-12), unmerged $(sha256sum "$esp.unmerged" | cut -c1-12)); hair copied into $(basename "$dir")"

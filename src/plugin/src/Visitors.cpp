@@ -121,6 +121,8 @@ namespace AG::Visitors
 		int                  g_target = 0;            // how many visits the hall holds in this part of the day
 		int                  g_targetOf = -1;         // the day and part that number was picked for
 		float                g_lastTick = -1.0f;
+		float                g_outSince = -1.0f;   // the game hour the player last left the hall (-1: in it, or no visit to keep)
+		constexpr float      kAwayHours = 0.25f;   // out of the hall this long, its visitors are taken away
 		int                  g_nextParty = 1;
 
 		int PeopleCap() { return std::max(1, static_cast<int>(std::lround(kMax * g_percent.load() / 100.0))); }
@@ -1596,6 +1598,7 @@ namespace AG::Visitors
 		std::lock_guard l(g_lock);
 		g_visitors.clear();
 		g_held.clear();
+		g_outSince = -1.0f;
 		std::vector<RE::TESObjectREFR*> saved;
 		{
 			std::lock_guard d(g_doomLock);
@@ -1813,6 +1816,11 @@ namespace AG::Visitors
 		if (!inHall) fill = false;
 		if (inHall && InMainHall(pc) && (!wasIn || g_visitors.empty())) Adopt();
 		wasIn = inHall;
+		if (inHall) g_outSince = -1.0f;
+		else if (g_outSince < 0.0f) g_outSince = now;
+		// out for a while (or a wait, a sleep, a fast travel): by then its cell is out and nobody sees one go. Taken away at once
+		// on leaving, they waited out the loading screens (WaitsOnNow) and went after a quick return, in front of the player
+		const bool away = !inHall && now - g_outSince >= kAwayHours;
 
 		// the one the player is talking to, and their party: kept where they are until the talk ends, none of them sent on or
 		// out (a job asked of a party's leader found the party gone out of the door by the answer)
@@ -1826,8 +1834,8 @@ namespace AG::Visitors
 				}
 		auto inTalk = [&](const Visitor& v) { return talkTo && (v.actor == talkTo || (talkParty != 0 && v.party == talkParty)); };
 
-		// the ones here: gone once the player has left the hall; out of the door, or done, once unseen. A body is left
-		// lootable where they fell (Fallen.cpp: taken away only once far and unseen)
+		// the ones here: gone once the player has been out of the hall for a while (away); out of the door, or done, once
+		// unseen. A body is left lootable where they fell (Fallen.cpp: taken away only once far and unseen)
 		std::erase_if(g_visitors, [&](Visitor& v) {
 			auto a = v.actor.get();
 			if (!a) {   // (only one made temporary, as a save from an older version can hold: the engine freed him with his cell)
@@ -1838,7 +1846,7 @@ namespace AG::Visitors
 				Fallen::Keep(a.get());
 				return true;
 			}
-			if (!inHall || (skipped && !Seen(a.get()))) { Remove(a.get()); return true; }
+			if (away || (skipped && !Seen(a.get()))) { Remove(a.get()); return true; }
 			if (v.step == kLeave && !inTalk(v) && (!InMainHall(a.get()) || now > v.until) && !Seen(a.get())) {
 				SKSE::log::info("Visitors: {:08X} gone out", a->GetFormID());
 				Remove(a.get());

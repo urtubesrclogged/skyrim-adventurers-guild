@@ -55,7 +55,7 @@ AG_STAGE=1 AG_SRC="$S" AG_MOD_DIR="$st/00 Core" bash "$R/deploy.sh" > "$st/deplo
 main="$(cd "$(git -C "$R" rev-parse --git-common-dir)/.." && { pwd -W 2>/dev/null || pwd; })"
 mkdir -p "$main/release"
 out="$main/release/Adventurers Guild $label.zip"
-python "$R/packaging/package.py" --stage "$st" --hall "$R/build/hall" --hall2 "$H2" --src "$S" --fomod "$R/packaging/fomod" \
+python "$R/packaging/package.py" --stage "$st" --hall "$R/build/hall" --hall2 "$H2" --faces "$R/build/hall-faces" --src "$S" --fomod "$R/packaging/fomod" \
 	--label "$label" --version "$num" --out "$out" || { echo "PACKAGING STOPPED" >&2; rm -f "$out"; exit 1; }
 python "$R/packaging/fomod_check.py" "$out" "$st" || { echo "PACKAGED, BUT THE INSTALLER CHECK FAILED: $out" >&2; exit 1; }
 echo "PACKAGED $out ($commit)"

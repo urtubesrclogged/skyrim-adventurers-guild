@@ -23,7 +23,8 @@ using Mutagen.Bethesda.Skyrim;
 // The text is the game's English here; the DLL replaces it at load with the game's own records' text (the player's
 // language, or whatever a mod changed it to). Mods that change the game's bounties (reward, objectives, a head to bring
 // back) change the game's records only, not these: so a request starts the game's own quest of a kind whenever it is
-// free (the second node below), and a copy only for a kind whose game quest is already running.
+// free (the second node below), and a copy only for a kind whose game quest is already running. With a mod loaded whose
+// changes a copy would skip (the DLL's kGameOnlyMods, HeadHunter), no request starts these.
 static class HallBounties
 {
     static readonly (uint quest, uint reward, string edid)[] Kinds =

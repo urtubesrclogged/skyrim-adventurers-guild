@@ -424,12 +424,13 @@ namespace AG::Recruit
 			return Chance(Odds(a_actor, false)) ? kAgrees : kRefuses;
 		}
 
-		// a party's member, rolled once: the leader always refuses; an Arrogant one never leaves their party; a Friendly or
-		// Coin-minded one leaves it for the player at half a lone one's odds, while a recruit record of their kind is free
+		// a party's member, rolled once: the leader always refuses; an Arrogant one or a Brute never leaves their party; a
+		// Friendly or Coin-minded one leaves it for the player at half a lone one's odds, while a recruit record of their kind
+		// is free
 		int RollInParty(RE::Actor* a_actor, int a_temper)
 		{
 			if (Leads(a_actor)) return kLeads;
-			if (a_temper == 2) return kInParty;
+			if (a_temper == 2 || a_temper == 3) return kInParty;
 			const auto kind = KindOf(a_actor);
 			if (!kind || !FreeRecord(kind)) return kInParty;
 			if (g_forced >= 0) return std::exchange(g_forced, -1) ? kLeaves : kInParty;
@@ -910,9 +911,9 @@ namespace AG::Recruit
 			if (const auto why = Swap(a_actor, a_paid, a_why); !why.empty()) Note("not joined: " + why);
 		}
 
-		// lone random adventurers in reach rolled once (in the roll's faction from then on); a party's members (not Brutes)
-		// marked "in a party" (they refuse to leave it; one in no party any more is rolled again as a lone one); Brutes and the
-		// tag-along's marked as never asked. None is rolled while the player is not registered (the ask waits for it). One won
+		// lone random adventurers in reach rolled once (in the roll's faction from then on); a party's members marked "in a
+		// party" (they refuse to leave it; one in no party any more is rolled again as a lone one); a lone Brute who does not
+		// want the fight marked as refusing, the tag-along's as never asked. None is rolled while the player is not registered (the ask waits for it). One won
 		// over (WonOver) is never rolled: "agrees" while a recruit record of their kind is free (their answer is the won-over
 		// yes, npcgen), else "answered" (the ask does not show) until one is. Every visitor in reach is kept in the in-party
 		// faction while they are in a party, out of it when not (their party greeting, npcgen)
@@ -966,25 +967,25 @@ namespace AG::Recruit
 				if (now >= 0 && !(partyRoll && lone)) continue;
 				const int temper = Visitors::Temper(a.get());
 				// a lone Brute: the challenge again if fight-minded (the challenge's own roll, Challenge::FightMinded), the fight
-				// won rolled by BruteBeaten; else never asked
+				// won rolled by BruteBeaten; else refuses (never without the fight)
 				if (temper == 3 && lone && !TagAlong::OnJob(a.get())) {
 					const bool forced = g_forced >= 0;
 					const bool fight = forced ? std::exchange(g_forced, -1) != 0 : Challenge::FightMinded(a.get());
-					a->AddToFaction(roll, static_cast<std::int8_t>(fight ? kFightFirst : kAnswered));
-					SKSE::log::info("Recruit: {:08X} (a Brute) {}{}", a->GetFormID(), fight ? "answers with the challenge" : "is never asked", forced ? " (DevBench)" : "");
+					a->AddToFaction(roll, static_cast<std::int8_t>(fight ? kFightFirst : kRefuses));
+					SKSE::log::info("Recruit: {:08X} (a Brute) {}{}", a->GetFormID(), fight ? "answers with the challenge" : "refuses", forced ? " (DevBench)" : "");
 					continue;
 				}
-				if (temper < 0 || temper == 3 || TagAlong::OnJob(a.get())) {
+				if (temper < 0 || TagAlong::OnJob(a.get())) {
 					a->AddToFaction(roll, kAnswered);
 					SKSE::log::info("Recruit: {:08X} never asked: {}", a->GetFormID(),
-						temper < 0 ? "no temperament (a voice with none of our lines)" : temper == 3 ? "a Brute in a party" : "on a tag-along's job");
+						temper < 0 ? "no temperament (a voice with none of our lines)" : "on a tag-along's job");
 					continue;
 				}
 				if (!lone) {
-					// the leader, an Arrogant one, or one with no recruit record of their kind free: answered now; else the odds
-					// at the first talk (Decide)
+					// the leader, an Arrogant one or a Brute, or one with no recruit record of their kind free: answered now; else
+					// the odds at the first talk (Decide)
 					const auto kind = KindOf(a.get());
-					const bool odds = !Leads(a.get()) && temper != 2 && kind && FreeRecord(kind);
+					const bool odds = !Leads(a.get()) && temper != 2 && temper != 3 && kind && FreeRecord(kind);
 					const int  r = odds ? kPending : RollInParty(a.get(), temper);
 					a->AddToFaction(roll, static_cast<std::int8_t>(r));
 					// (one left to the first talk says so then, with the odds: Decide)

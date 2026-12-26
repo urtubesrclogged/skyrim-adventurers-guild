@@ -100,6 +100,7 @@ namespace
 		AG::SkyrimNetData::OnGameLoaded();  // SkyrimNet reads this save's Guild record from now on
 		AG::ChimData::OnGameLoaded();       // ... and CHIM's server is sent it
 		AG::Wares::OnGameLoaded();
+		AG::BountyWatch::OnGameLoaded();  // with HeadHunter, a Guild copy of a bounty posted and never taken: taken down
 		AG::Visitors::OnGameLoaded();  // visitors and road adventurers a save left behind: taken up again, or taken away
 		AG::Roads::OnGameLoaded();
 		AG::TavernChatter::OnGameLoaded();
@@ -111,6 +112,7 @@ namespace
 		AG::Fallen::OnGameLoaded();     // fallen adventurers' bodies near the player kept, the rest taken away
 		AG::GuildHall::SwitchVanillaLights();  // every load, so a save follows Light Limit Fix being added or removed
 		AG::GuildHall::SwitchWindowGlow();     // ... and Lux
+		AG::GuildHall::FolkOutfitsLoaded(a_newGame);  // a save from before the hall folk's outfits changed: dressed in them once
 		// Taking a posted job down cannot be undone, and here it would be done on what the save said a moment ago.
 		// Only a save read whole is believed; otherwise it waits until the player walks up to a board.
 		if (AG::Guild::SaveState() == AG::Guild::SaveData::kClean) {
@@ -209,6 +211,7 @@ namespace
 			AG::GuildHall::BasementAcoustics();  // the basement hears no weather mod's rain; its reverb follows vanilla's stone cellar
 			AG::GuildHall::VanillaLighting();  // without Light Limit Fix: fewer lights, more ambient (after Lux's template)
 			AG::GuildHall::JoinVoiceLists();  // the hall folk's own voices on vanilla's follower and marriage voice lists
+			AG::GuildHall::InstallFolkOutfits();  // ... and dressed in their outfits once, in a save from before those changed
 			AG::GuildBoard::Install();  // the Guild Hall's board (2.0): its page, opened by activating it
 			AG::LeaderBoard::Install();  // the hall's party leader board (2.0): its page, opened by activating it
 			AG::LeaderBoard::Register();

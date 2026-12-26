@@ -35,6 +35,9 @@ SHARED = "01 Guild Hall Shared"
 OWN = {"Riverwood": "02 Guild Hall Riverwood", "Solitude": "03 Guild Hall Solitude"}
 LOOK = ("04 Guild Hall Textures Shared", {"Riverwood": "05 Guild Hall Textures Riverwood", "Solitude": "06 Guild Hall Textures Solitude"})
 YOURS = ("07 Your Textures Shared", {"Riverwood": "08 Your Textures Riverwood", "Solitude": "09 Your Textures Solitude"})
+# the hall folk's baked faces (tools/HallGen/npcs/bake_faces.sh): both sets, in every hall (either hall's people alike, the
+# same records), side by side in one folder (each face named by its own record); AG's DLL picks at run time (Faces.cpp)
+FACE_SETS = ("vanilla", "hph")
 VANILLA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vanilla_textures.json")
 BS = "\\"
 # a texture path in a mesh (a BSShaderTextureSet's strings), with or without its leading textures\
@@ -106,7 +109,7 @@ def scrub_pex(path):
 
 def main():
     a = argparse.ArgumentParser()
-    for k in ("stage", "hall", "hall2", "src", "fomod", "label", "version", "out"):
+    for k in ("stage", "hall", "hall2", "faces", "src", "fomod", "label", "version", "out"):
         a.add_argument("--" + k, required=True)
     for k in ("deployed", "deployed2"):                    # (optional: a test install's folder to compare with, byte for byte)
         a.add_argument("--" + k)
@@ -128,10 +131,22 @@ def main():
             dst = os.path.join(a.stage, top, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(p, dst)
+        nf = 0
+        for set_ in FACE_SETS:
+            got = {rel: p for rel, p in files(os.path.join(a.faces, set_)).items() if rel != "stamp"}
+            if not got:
+                sys.exit(f"REFUSED - no {set_} faces in {a.faces}")
+            for rel, p in got.items():
+                dst = os.path.join(a.stage, top, rel)
+                if os.path.exists(dst):
+                    sys.exit(f"REFUSED - the {set_} faces' {rel} is already in the {site} hall")
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(p, dst)
+                nf += 1
         halls[top] = files(os.path.join(a.stage, top))
         if not halls[top]:
             sys.exit(f"REFUSED - the {site} hall staged nothing")
-        print(f"staged: the {site} hall {len(halls[top])} files ({skipped} build-only files left out)")
+        print(f"staged: the {site} hall {len(halls[top])} files, {nf} of them the faces ({skipped} build-only files left out)")
     print(f"staged: core {len(core)} files")
 
     # 2. against what was tested: the core with each hall, against that site's deployed folder

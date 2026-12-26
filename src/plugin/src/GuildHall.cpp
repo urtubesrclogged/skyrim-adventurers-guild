@@ -16,6 +16,12 @@
 #include <filesystem>
 #include <fstream>
 #include <atomic>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <unordered_set>
 #include <vector>
 
@@ -325,8 +331,11 @@ namespace AG::GuildHall
 		a_data["requests"] = std::move(rows);
 		// the reason only where a bounty could be requested at all (Solstheim posts none)
 		const auto* only = a_onlyCity.empty() ? nullptr : HoldByCity(a_onlyCity);
-		if (BountyWatch::AllKindsHeld() && (a_onlyCity.empty() || (only && std::string_view(only->key) != "Solstheim")))
-			a_data["requestWhy"] = Loc::T("$AG_Bounty_AllKinds", "You already have a bounty of every kind the Jarls post. Collect one before you request another.");
+		if (a_onlyCity.empty() || (only && std::string_view(only->key) != "Solstheim")) {
+			// every kind out, or a kind free with no target in any hold offered here
+			if (BountyWatch::AllKindsHeld() || (a_data["requests"].empty() && BountyWatch::Requestable()))
+				a_data["requestWhy"] = Loc::T("$AG_Bounty_NoneLeft", "You already have a bounty of every kind the Jarls post, or they have none left to offer. Complete one or come back later.");
+		}
 	}
 
 	std::string HoldNameOfCity(const std::string& a_city)
@@ -805,5 +814,268 @@ namespace AG::GuildHall
 			}
 		}
 		SKSE::log::info("GuildHall: the hall folk's voices joined to {} of vanilla's voice lists", joined);
+	}
+
+	// ---- the hall folk's clothes in a save from before their outfits last changed ----
+	// When the hall gives one of its people another outfit (another record, or other pieces in theirs), a save made before
+	// it does not dress them in it: on a test install, 2026-12-24, after the hall folk each got an outfit record of their own
+	// (58287f5), Ylva carried four sets of hers and wore none, Old Henriette two of hers and wore none, and Marius, Willem and
+	// Merila still wore their old outfits' pieces. The cure is vanilla's Papyrus SetOutfit, which takes an outfit's pieces
+	// away and puts the new outfit's on, but it does nothing when the outfit is the one the NPC already has (CommonLib's
+	// Actor::SetDefaultOutfit returns at once), so each is put in AG's bare outfit and straight back in their own: every copy
+	// of their outfit's pieces goes, one set comes back worn (tested in game, Ylva and Henriette, 2026-12-24).
+	// Only an NPC the change left that way is touched: one who still has their own outfit and carries pieces the engine
+	// marked with an outfit that is neither it nor their sleep outfit (the outfit the hall gave them before). Those pieces
+	// are taken away; what the player or another mod gave them carries no such mark and stays. They are then put back in
+	// their own outfit only if nothing unmarked is worn where it goes: one the player or another mod dressed (SeverActions'
+	// outfits are unmarked pieces, and it clears the marks of the pieces it keeps) keeps those clothes on. Looked at once
+	// per save for each outfit change (kFolkOutfits), each NPC as the save loads, wherever they are (one the hall's plugin
+	// does not place: when first loaded), and never again, needed or not. A follower is left as they are and counted done.
+	namespace
+	{
+		constexpr int        kFolkOutfits = 1;         // raise when npcgen changes a hall NPC's outfit
+		constexpr RE::FormID kBareOutfit = 0xA30F;     // AG's empty outfit (npcgen; Recruit.cpp gives it to recruits)
+		constexpr RE::FormID kOwnOutfitsFirst = 0x9FA0, kOwnOutfitsLast = 0x9FAF;  // the hall folk's own outfits (npcgen)
+		constexpr RE::FormID kGuildMasterOutfit = 0x8024;                         // Willem's
+
+		std::mutex          g_folkLock;
+		std::set<RE::FormID> g_folkDone;   // actor bases (the hall plugin's local IDs) dressed for kFolkOutfits in this save
+
+		// a_npc's outfit when it is one of the hall folk's own, else nullptr
+		RE::BGSOutfit* OwnOutfit(RE::TESNPC* a_npc)
+		{
+			auto* own = a_npc ? a_npc->defaultOutfit : nullptr;
+			if (!own) return nullptr;
+			const auto o = own->GetLocalFormID();
+			if (!((o >= kOwnOutfitsFirst && o <= kOwnOutfitsLast) || o == kGuildMasterOutfit) || HallForm<RE::BGSOutfit>(o) != own) return nullptr;
+			return own;
+		}
+
+		// a_actor's own outfit when they are one of the hall folk (a_local: their actor base's ID in the hall's plugin)
+		RE::BGSOutfit* FolkOutfit(RE::Actor* a_actor, RE::FormID& a_local)
+		{
+			auto* npc = a_actor ? a_actor->GetActorBase() : nullptr;
+			if (!npc) return nullptr;
+			a_local = npc->GetLocalFormID();
+			return HallForm<RE::TESNPC>(a_local) == npc ? OwnOutfit(npc) : nullptr;
+		}
+
+		void DressFolk(RE::Actor* a_actor)
+		{
+			RE::FormID local = 0;
+			auto* own = FolkOutfit(a_actor, local);
+			if (!own || a_actor->IsDead() || a_actor->IsDisabled()) return;
+			{
+				std::lock_guard l(g_folkLock);
+				if (!g_folkDone.insert(local).second) return;
+			}
+			const auto name = a_actor->GetDisplayFullName();
+			if (a_actor->IsPlayerTeammate()) {
+				SKSE::log::info("GuildHall: {} follows the player: their clothes left as they are (outfit {:X})", name ? name : "?", own->GetFormID());
+				return;
+			}
+			auto* bare = HallForm<RE::BGSOutfit>(kBareOutfit);
+			if (!bare) return;
+			auto* npc = a_actor->GetActorBase();
+			const auto ownID = own->GetFormID();
+			const auto sleepID = npc && npc->sleepOutfit ? npc->sleepOutfit->GetFormID() : 0;
+			std::uint32_t ownSlots = 0;   // where their outfit's pieces go
+			for (auto* f : own->outfitItems)
+				if (auto* arm = f ? f->As<RE::TESObjectARMO>() : nullptr) ownSlots |= arm->GetSlotMask().underlying();
+			// what the outfit change left: pieces the engine marked with an outfit that is neither their outfit nor their sleep
+			// outfit (the outfit the hall gave them before), collected first and removed after; and where they wear something
+			// with no outfit mark, which the player or another mod put on them (SeverActions' outfits are such pieces)
+			std::vector<std::pair<RE::TESBoundObject*, RE::ExtraDataList*>> old;
+			std::uint32_t othersWorn = 0;
+			if (auto* inv = a_actor->GetInventoryChanges(); inv && inv->entryList)
+				for (auto* e : *inv->entryList) {
+					if (!e || !e->object || !e->extraLists) continue;
+					for (auto* xl : *e->extraLists) {
+						if (!xl) continue;
+						if (auto* mark = xl->GetByType<RE::ExtraOutfitItem>()) {
+							if (mark->id != ownID && mark->id != sleepID) old.emplace_back(e->object, xl);
+						} else if (xl->HasType<RE::ExtraWorn>() || xl->HasType<RE::ExtraWornLeft>()) {
+							if (auto* arm = e->object->As<RE::TESObjectARMO>()) othersWorn |= arm->GetSlotMask().underlying();
+						}
+					}
+				}
+			// nothing the outfit change left: the save is from after it, or they were dressed since; nothing done
+			if (old.empty()) return;
+			int removed = 0;
+			for (auto& [obj, xl] : old) {
+				const auto n = std::max<std::int32_t>(1, xl->GetCount());
+				a_actor->RemoveItem(obj, n, RE::ITEM_REMOVE_REASON::kRemove, xl, nullptr);
+				removed += n;
+			}
+			if (othersWorn & ownSlots) {   // dressed by the player or another mod where their outfit goes: that stays on
+				SKSE::log::info("GuildHall: {}: {} piece(s) of an old outfit taken away; they wear clothes not of their outfit {:X} "
+								"(the player's or another mod's): left on", name ? name : "?", removed, ownID);
+				return;
+			}
+			a_actor->SetDefaultOutfit(bare, false);
+			a_actor->SetDefaultOutfit(own, a_actor->Is3DLoaded());
+			SKSE::log::info("GuildHall: {} dressed in their outfit {:X} again ({} piece(s) of an old outfit taken away)", name ? name : "?", ownID, removed);
+		}
+
+		class FolkLoadSink : public RE::BSTEventSink<RE::TESObjectLoadedEvent>
+		{
+		public:
+			static FolkLoadSink* Get()
+			{
+				static FolkLoadSink s;
+				return &s;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_e, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
+			{
+				if (!a_e || !a_e->loaded) return RE::BSEventNotifyControl::kContinue;
+				RE::FormID local = 0;
+				if (!FolkOutfit(RE::TESForm::LookupByID<RE::Actor>(a_e->formID), local)) return RE::BSEventNotifyControl::kContinue;
+				const auto id = a_e->formID;
+				SKSE::GetTaskInterface()->AddTask([id] {   // (inventory and outfit changes from inside the load event: deferred)
+					DressFolk(RE::TESForm::LookupByID<RE::Actor>(id));
+				});
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
+	void InstallFolkOutfits()
+	{
+		if (!Loaded()) return;
+		if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) events->AddEventSink<RE::TESObjectLoadedEvent>(FolkLoadSink::Get());
+	}
+
+	void FolkOutfitsLoaded(bool a_newGame)
+	{
+		if (!Loaded()) return;
+		if (a_newGame) {   // a new game's hall folk are dressed by the engine from their records: all done
+			std::lock_guard l(g_folkLock);
+			for (RE::FormID id = 0x8000; id < 0xB000; ++id)
+				if (auto* npc = HallForm<RE::TESNPC>(id); npc && OwnOutfit(npc)) g_folkDone.insert(id);
+			return;
+		}
+		// every one of the hall's people wherever they are, loaded or not: on a test install, 2026-12-25, Old Henriette slept in the
+		// basement (a cell of its own) as the save loaded, so she was not among those loaded around the player, and walking up
+		// into the main hall later sent no load event that dressed her; then those loaded with the save that are no reference
+		// of the hall's plugin
+		SKSE::GetTaskInterface()->AddTask([] {
+			for (RE::FormID id = 0x8000; id < 0xB000; ++id)
+				if (auto* a = HallForm<RE::Actor>(id)) DressFolk(a);
+			if (auto* pl = RE::ProcessLists::GetSingleton())
+				pl->ForEachHighActor([](RE::Actor* a) { DressFolk(a); return RE::BSContainer::ForEachResult::kContinue; });
+		});
+	}
+
+	nlohmann::json SaveFolkOutfits()
+	{
+		std::lock_guard l(g_folkLock);
+		return { { "v", kFolkOutfits }, { "done", std::vector<RE::FormID>(g_folkDone.begin(), g_folkDone.end()) } };
+	}
+
+	void LoadFolkOutfits(const nlohmann::json& a_j)
+	{
+		std::lock_guard l(g_folkLock);
+		g_folkDone.clear();
+		if (a_j.is_object() && a_j.value("v", 0) == kFolkOutfits)
+			for (auto id : a_j.value("done", std::vector<RE::FormID>{})) g_folkDone.insert(id);
+	}
+
+	void RevertFolkOutfits()
+	{
+		std::lock_guard l(g_folkLock);
+		g_folkDone.clear();
+	}
+
+	namespace
+	{
+		// SeatBeat: one seated with their reference more than kSeatUp above or below their seat's floor, or more than
+		// kSeatAside from every one of its markers' floor points, is off it. Measured in game (2026-12-09, 2026-12-24): one
+		// seated in view stands on the floor within 10 of a marker point (a bench 9.6 in toward the table, a stool 4.5, a
+		// counter leaner 0 to 5); those off it stood 26 to 31 up and 16 to 25 aside (Willem and Caralion on a long table's top,
+		// Margot over the guild counter). Off on kSeatLooks beats running before anything is done, so one still sitting down
+		// is never taken; kSeatTries goes at each person a session, then they are left and the log says so once
+		constexpr float kSeatUp = 10.0f, kSeatAside = 20.0f;
+		constexpr int   kSeatLooks = 2, kSeatTries = 3;
+		struct SeatWatch
+		{
+			int  looks = 0;          // beats running seen off their seat
+			int  tries = 0;          // times got up this session
+			bool released = false;   // got up on the last beat: their package is evaluated on this one
+		};
+		std::map<RE::FormID, SeatWatch> g_seatWatch;   // (the main thread's only)
+
+		struct SeatOff { float up, aside; RE::NiPoint3 spot; };
+
+		// where a_actor's reference stands against a_seat: up or down from the seat's floor (its reference) and aside from the
+		// nearest of its markers' floor points (the seat's model's BSFurnitureMarkerNode), with that point; none without the
+		// seat's 3D or markers
+		std::optional<SeatOff> OffSeat(RE::Actor* a_actor, RE::TESObjectREFR* a_seat)
+		{
+			auto* root = a_seat->Get3D();
+			auto* node = root ? RE::BSFurnitureMarkerNode::FindBSFurnitureMarkerNode(root) : nullptr;
+			if (!node || node->markers.empty()) return std::nullopt;
+			const auto  p = a_actor->GetPosition();
+			const auto  s = a_seat->GetPosition();
+			const float rz = a_seat->GetAngleZ(), sc = a_seat->GetScale(), c = std::cos(rz), n = std::sin(rz);
+			SeatOff off{ std::abs(p.z - s.z), std::numeric_limits<float>::max(), s };
+			for (const auto& m : node->markers) {
+				const RE::NiPoint3 at(s.x + sc * (m.offset.x * c + m.offset.y * n), s.y + sc * (-m.offset.x * n + m.offset.y * c), s.z);
+				if (const float d = std::hypot(p.x - at.x, p.y - at.y); d < off.aside) off.aside = d, off.spot = at;
+			}
+			return off;
+		}
+	}
+
+	void SeatBeat()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		auto* lists = RE::ProcessLists::GetSingleton();
+		if (!pc || !lists || !PlayerInHall()) return;
+		RE::Actor* talking = nullptr;
+		if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME))
+			if (auto* mtm = RE::MenuTopicManager::GetSingleton())
+				if (auto sp = mtm->speaker.get()) talking = sp->As<RE::Actor>();
+		std::set<RE::FormID> seen;
+		for (auto& h : lists->highActorHandles) {
+			auto a = h.get();
+			if (!a || a->IsPlayerRef() || a->IsDead() || a->IsDisabled() || !a->Is3DLoaded() || a->IsInCombat() || a.get() == talking || !InHall(a.get())) continue;
+			const auto  id = a->GetFormID();
+			auto        it = g_seatWatch.find(id);
+			const auto* st = a->AsActorState();
+			const auto  state = st ? st->GetSitSleepState() : RE::SIT_SLEEP_STATE::kNormal;
+			// got up on the last beat: their package seats them again, with the hall loaded (the way everyone who sits in view
+			// sits right)
+			if (it != g_seatWatch.end() && it->second.released) {
+				seen.insert(id);
+				it->second.released = false;
+				it->second.looks = 0;
+				if (state == RE::SIT_SLEEP_STATE::kNormal) a->EvaluatePackage(true, false);
+				continue;
+			}
+			if (state != RE::SIT_SLEEP_STATE::kIsSitting) continue;
+			auto  seatRef = a->GetOccupiedFurniture().get();
+			auto* seat = seatRef.get();
+			auto* base = seat ? seat->GetBaseObject() : nullptr;
+			if (!base || !base->Is(RE::FormType::Furniture) || !InHall(seat)) continue;
+			const auto off = OffSeat(a.get(), seat);
+			if (!off || (off->up <= kSeatUp && off->aside <= kSeatAside)) continue;
+			seen.insert(id);
+			auto& w = g_seatWatch[id];
+			if (w.tries >= kSeatTries || ++w.looks < kSeatLooks) continue;
+			// out of the seat, on the floor at its nearest marker's point (not dropped from where they hung), and their
+			// package evaluated on the next beat
+			++w.tries;
+			w.released = true;
+			a->StopInteractingQuick(true);
+			a->SetPosition(RE::NiPoint3(off->spot.x, off->spot.y, off->spot.z + 10.0f), true);
+			SKSE::log::info("GuildHall: {} ({:08X}) sat in {:08X} with their reference {:.0f} off its floor and {:.0f} from its nearest marker: got up on that marker's spot to sit again (try {} of {})",
+				a->GetName(), id, seat->GetFormID(), off->up, off->aside, w.tries, kSeatTries);
+			if (w.tries == kSeatTries)
+				SKSE::log::warn("GuildHall: {} ({:08X}): the last try at their seat this session; if they are off it again they are left there", a->GetName(), id);
+		}
+		// one back on their seat (or up and about) starts counting again; their tries stay for the session
+		for (auto& [id, w] : g_seatWatch)
+			if (!seen.contains(id)) w.looks = 0, w.released = false;
 	}
 }

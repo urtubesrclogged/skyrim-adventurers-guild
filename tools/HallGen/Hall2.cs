@@ -74,6 +74,7 @@ static partial class Build
                      .Concat(mods.SelectMany(m => m.Activators)).Concat(mods.SelectMany(m => m.MiscItems)).Concat(mods.SelectMany(m => m.Florae)).Concat(mods.SelectMany(m => m.Books)).Concat(mods.SelectMany(m => m.Ingestibles)).Concat(mods.SelectMany(m => m.Ingredients))   // the fit-out: the rack, baskets; a purse; books
                      .Concat(mods.SelectMany(m => m.Weapons)).Concat(mods.SelectMany(m => m.Armors))   // (2026-10-29: the basement's racks' weapons)
                      .Concat(mods.SelectMany(m => m.Ammunitions))   // (2026-10-29: the archery range's arrows and its prop quiver, DummyArrow)
+                     .Concat(mods.SelectMany(m => m.Scrolls))       // (2026-12-16: the library's scroll of Call to Arms)
                      .Concat(mods.SelectMany(m => m.IdleMarkers)))   // (2026-11-04: the readers' and Merila's markers at the boards)
             if (r.EditorID is { } e) byEd.TryAdd(e, r.FormKey);
         // (2026-10-29) the hall's own meshes that the outside's pieces place (the guild's banner): fixed IDs in a block of their
@@ -182,6 +183,17 @@ static partial class Build
         // (lit iron torches at the front door, the higher-resolution ones) vanilla's lit torch, its flame in the mesh, on our copy: blender/own_copies.py
         { var t_ = mods.SelectMany(m => m.MoveableStatics).Last(r => r.EditorID == "TorchPermanantOn").Duplicate(new FormKey(mod.ModKey, 0x7F19)); t_.EditorID = "AGHall2CTorchPermanantOn";
           t_.Model!.File = @"AdventurersGuild\Hall2\AGH2Ctorchpermanent01.nif"; t_.Model.Data = null; mod.MoveableStatics.Add(t_); byEd["TorchPermanantOn"] = t_.FormKey; }
+        // (2026-12-20, the tavern's long tables: diners' arms and mugs over the board) vanilla's UpperTableBench02 on our copy of its mesh, its
+        // table half raised to the height the table idles are made for (blender/table_raise_nif.py); its benches, seats and markers vanilla's.
+        // The two placed tables keep their IDs: the ledger and RefDiff read an own copy as the piece it was
+        { var t0_ = mods.SelectMany(m => m.Furniture).Last(r => r.EditorID == "UpperTableBench02"); var k_ = new FormKey(mod.ModKey, 0x7F49);
+          var t_ = t0_.Duplicate(k_); t_.EditorID = "AGHall2CUpperTableBench02"; t_.Model!.File = @"AdventurersGuild\Hall2\AGH2Cuppertablebench02.nif"; t_.Model.Data = null;
+          mod.Furniture.Add(t_); OwnCopyOf[t0_.FormKey] = k_; byEd["UpperTableBench02"] = k_; }
+        // (2026-12-21, the kitchen's prep table) vanilla's UpperTable01 on our copy of its mesh, at its own height, its collision on the
+        // board where its food stands (blender/table_raise_nif.py: vanilla's slab tops out at the rim, 1.6 over it)
+        { var t0_ = mods.SelectMany(m => m.Statics).Last(r => r.EditorID == "UpperTable01"); var k_ = new FormKey(mod.ModKey, 0x7F4A);
+          var t_ = t0_.Duplicate(k_); t_.EditorID = "AGHall2CUpperTable01"; t_.Model!.File = @"AdventurersGuild\Hall2\AGH2Cuppertable01.nif"; t_.Model.Data = null;
+          mod.Statics.Add(t_); OwnCopyOf[t0_.FormKey] = k_; byEd["UpperTable01"] = k_; }
 
         var P = new List<(FormKey b, float x, float y, float z, float a, float s, int site)>();
         var sx = new List<float>(); var sy = new List<float>(); var syaw = new List<float>();

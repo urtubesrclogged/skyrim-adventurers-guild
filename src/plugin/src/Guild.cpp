@@ -169,6 +169,11 @@ namespace AG::Guild
 		double                     g_bountyCarry{ 0.0 };  // the fraction of a Reputation point small bounties have not yet cost
 		std::atomic<bool>          g_bountyActive{ false };
 		std::string                g_bountyWhere;         // where it is, for the counter: "Whiterun (40 gold)", more joined by commas
+		// ExcuseBounty: each crime faction's non-violent bounty when it was excused, until when a rise above it is taken back,
+		// and why (for the log)
+		std::map<RE::TESFaction*, int>        g_excusedBase;
+		std::chrono::steady_clock::time_point g_excusedUntil{};
+		std::string                           g_excusedWhy;
 		RE::TESTopic*  g_replaceTopic{ nullptr };  // the player's "I've lost my guild card" line: the DLL writes the fee into it
 		// Liaison dialogue lines by role (dialogue.resolved.json). Staff/referral lines are not listed,
 		// so choosing a topic at a non-guild inn only gets the innkeeper's pointer to the right city.
@@ -814,6 +819,7 @@ namespace AG::Guild
 			j["namedParties"] = NamedParties::Save();
 			j["bands"] = Visitors::SaveBands();   // the random parties' names and leaders
 			j["doomed"] = Visitors::SaveDoomed();  // what is being taken away: its actors deleted at the next load
+			j["hallOutfits"] = GuildHall::SaveFolkOutfits();  // the hall folk dressed for their outfits' last change
 			const auto s = GameText::Dump(j);
 			a->WriteRecord(kRec, 2, s.data(), static_cast<std::uint32_t>(s.size()));
 			Hall::Save(a);  // the Guild Hall's outside: what it placed and hid (its own record, only with the hall installed)
@@ -873,6 +879,7 @@ namespace AG::Guild
 			NamedParties::Revert();
 			Visitors::RevertBands();
 			Visitors::RevertDoomed();
+			GuildHall::RevertFolkOutfits();
 			SetSLevel(DefaultSLevel());  // a save this mod has never been in: as a new game
 			g_repScale = kRepScaleDefault;
 			g_workAbove = WorkAboveIni();
@@ -972,6 +979,7 @@ namespace AG::Guild
 					NamedParties::Load(j.value("namedParties", nlohmann::json::object()));  // absent before the named parties: none placed yet
 					Visitors::LoadBands(j.value("bands", nlohmann::json()));   // absent before 2026-12-02: none (each party's name forgotten, as before)
 					Visitors::LoadDoomed(j.value("doomed", nlohmann::json()));  // absent before 2026-12-05: none
+					GuildHall::LoadFolkOutfits(j.value("hallOutfits", nlohmann::json()));  // absent before 2026-12-24: none dressed
 					g_saveData = SaveData::kClean;
 				} catch (const std::exception& e) {
 					SKSE::log::error("Guild: co-save parse error: {}; this session takes no posted job down", e.what());
@@ -1003,6 +1011,7 @@ namespace AG::Guild
 			NamedParties::Revert();
 			Visitors::RevertBands();
 			Visitors::RevertDoomed();
+			GuildHall::RevertFolkOutfits();
 			SetSLevel(DefaultSLevel());
 			g_repScale = kRepScaleDefault;
 			g_workAbove = WorkAboveIni();
@@ -1411,6 +1420,33 @@ namespace AG::Guild
 		GuildCard::WatchNoStampers();
 	}
 
+	namespace
+	{
+		// ExcuseBounty's window: a non-violent bounty above what each crime faction had when it was excused is taken back
+		void TakeBackExcused()
+		{
+			std::vector<std::pair<RE::TESFaction*, int>> back;
+			std::string                                  why;
+			{
+				std::lock_guard l(g_lock);
+				if (g_excusedBase.empty()) return;
+				for (auto& [faction, base] : g_excusedBase) {
+					const int nv = faction->GetCrimeGoldNonViolent();
+					if (nv > base) back.emplace_back(faction, base);
+					else base = nv;  // paid or served since: a later rise counts from here
+				}
+				why = g_excusedWhy;
+				if (std::chrono::steady_clock::now() >= g_excusedUntil) g_excusedBase.clear();
+			}
+			for (auto& [faction, base] : back) {
+				const int nv = faction->GetCrimeGoldNonViolent();
+				faction->SetCrimeGold(base);
+				const char* n = faction->GetName();
+				SKSE::log::info("Guild: {} gold bounty in {} taken back ({})", nv - base, n && *n ? n : Adventurers::StableKey(faction), why);
+			}
+		}
+	}
+
 	void ConductTick()
 	{
 		SkyrimNetData::Tick();
@@ -1422,6 +1458,7 @@ namespace AG::Guild
 		MemberCards::Sync();
 		AugmentTick();
 		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (pc) TakeBackExcused();
 		if (!pc || !pc->Is3DLoaded() || Dormant()) return;
 		struct Rise
 		{
@@ -1440,7 +1477,10 @@ namespace AG::Guild
 			const auto  crimeFactions = CrimeFactions();
 			std::string where;
 			for (auto* faction : crimeFactions) {
-				const int bounty = faction->GetCrimeGold();
+				int bounty = faction->GetCrimeGold();
+				// an excused rise the game added after this beat took it back: not counted, taken back on the next
+				if (const auto ex = g_excusedBase.find(faction); ex != g_excusedBase.end())
+					bounty -= std::max(0, faction->GetCrimeGoldNonViolent() - ex->second);
 				if (bounty <= 0) continue;
 				any = true;
 				{
@@ -1495,7 +1535,20 @@ namespace AG::Guild
 		}
 	}
 
-	// A missive or notice the player took and then gave up or failed
+	void ExcuseBounty(std::string_view a_why)
+	{
+		std::lock_guard l(g_lock);
+		const auto now = std::chrono::steady_clock::now();
+		if (now >= g_excusedUntil) {
+			g_excusedBase.clear();
+			for (auto* f : CrimeFactions()) g_excusedBase[f] = f->GetCrimeGoldNonViolent();
+		}
+		g_excusedUntil = now + std::chrono::seconds(30);
+		g_excusedWhy = a_why;
+		SKSE::log::info("Guild: a bounty in the next 30 seconds is excused ({})", a_why);
+	}
+
+		// A missive or notice the player took and then gave up or failed
 	void OnMissiveAbandoned(int a_rank, std::string_view a_title)
 	{
 		const int loss = std::max(1, static_cast<int>(std::lround(MissiveRep(a_rank) * g_cfg.abandonShare)));

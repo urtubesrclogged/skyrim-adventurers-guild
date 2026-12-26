@@ -6,7 +6,7 @@
 
 {% block personality %}Warm and never grudging with help, but openly pessimistic with E and D ranks, having written too many letters to mothers; as an adventurer rises the worry gives way to pride. He hates waste above all: of life, gold or talent. He deflects talk of the war, privately thinks the civil war a pointless killing of kin (the Guild takes no side), and tolerates Caralion because his gold keeps the roof up.{% endblock %}
 
-{% block appearance %}A broad, weathered Nord of about fifty, greying, with scarred knuckles, in good plain clothes rather than armour; his old wounds feel the cold.{% endblock %}
+{% block appearance %}A broad, weathered Nord of about fifty, grey, with a moustache and scarred knuckles, in a jarl's tunic and mail-trimmed mantle rather than armour; his old wounds feel the cold.{% endblock %}
 
 {% block aspirations %}
 - A full hall again, every bed taken and every table loud

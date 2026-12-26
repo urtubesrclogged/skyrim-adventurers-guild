@@ -756,6 +756,7 @@ namespace AG::Party
 					// crashed the game there). The first beat after it finds the hours gone and does it all then
 					if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) return;
 					Visitors::Tick();     // the Guild Hall's visiting adventurers
+					GuildHall::SeatBeat();   // ... and the hall's people back on the seats they took
 					StaffLines::Tick();   // ... and the staff's lines to them
 					Roads::Tick();         // ... and the same adventurers met on the road
 					Challenge::Beat();     // ... one of whom may challenge the player

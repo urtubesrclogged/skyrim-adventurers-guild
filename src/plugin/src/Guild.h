@@ -139,6 +139,9 @@ namespace AG::Guild
 	// missive given up costs a share of what it would have paid. No rank is ever taken away.
 	void  ConductTick();                                              // every few seconds, game thread
 	void  OnMissiveAbandoned(int a_rank, std::string_view a_title);
+	// A non-violent bounty the game adds in the next half minute is taken back, at no Reputation cost: one the player did
+	// not earn (a Missives ledger of a job never taken raises a theft alarm). Game thread.
+	void  ExcuseBounty(std::string_view a_why);
 	int   CardFee();                            // gold for a replacement guild card
 	int   RegistrationFee();                    // gold to register (the player, or a follower registered by hand)
 	void  RegistrationRouteChanged();           // MCM > Guild Hall > Registration changed: the running quest's objective follows

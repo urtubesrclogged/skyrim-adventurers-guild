@@ -204,6 +204,85 @@ namespace
 	Applied g_app;
 	void    UnlinkDoors();   // (stage 2, below)
 
+	// The engine's path search may read an info's lists (neighbours, doors) without the map's lock, so a list and its length can be
+	// read from either side of an edit: a reader holding a length longer than the array it then reads goes past its end (a junk
+	// PathingDoor). So an info's array is never left shorter than a length it had: a list made shorter keeps its array (or gets a
+	// padded one) and only its length is lowered; a grown array goes in under the old length, and the length is raised a moment
+	// later (RaiseSoon), once no reader can still hold the old array
+	struct Raise
+	{
+		RE::BSNavmeshInfo*                    info;
+		bool                                  doors;   // connectedDoors (else adjacentMeshes)
+		const void*                           arr;     // raised only while the info still holds this array ...
+		std::uint16_t                         from;    // ... at this length
+		std::uint16_t                         to;
+		std::chrono::steady_clock::time_point at;
+	};
+	constexpr auto     kRaiseAfter = std::chrono::milliseconds(100);
+	std::vector<Raise> g_raises;   // (the main thread's)
+	std::atomic_bool   g_raiseQueued{ false };
+	// an info's list length counting a raise still to come: the slots up to it are in its array already
+	std::uint16_t Upcoming(const RE::BSNavmeshInfo* a_info, bool a_doors)
+	{
+		const std::uint16_t now = a_doors ? a_info->connectedDoorCount : a_info->adjacentMeshCount;
+		const void*         arr = a_doors ? static_cast<const void*>(a_info->connectedDoorsArray) : static_cast<const void*>(a_info->adjacentMeshesArray);
+		for (const auto& r : g_raises)
+			if (r.info == a_info && r.doors == a_doors && r.arr == arr && r.from == now) return r.to;
+		return now;
+	}
+	void ApplyRaises()
+	{
+		const auto now = std::chrono::steady_clock::now();
+		auto*      tes = RE::TES::GetSingleton();
+		auto*      map = tes ? tes->GetRuntimeData2().navMeshInfoMap : nullptr;
+		if (map) map->mapLock.LockForWrite();
+		std::erase_if(g_raises, [&](const Raise& r) {
+			if (now - r.at < kRaiseAfter) return false;
+			if (r.doors) {
+				if (r.info->connectedDoorsArray == r.arr && r.info->connectedDoorCount == r.from) r.info->connectedDoorCount = r.to;
+			} else if (r.info->adjacentMeshesArray == r.arr && r.info->adjacentMeshCount == r.from)
+				r.info->adjacentMeshCount = r.to;
+			return true;
+		});
+		if (map) map->mapLock.UnlockForWrite();
+	}
+	void QueueRaises()
+	{
+		if (g_raiseQueued.exchange(true)) return;
+		std::thread([] {
+			std::this_thread::sleep_for(kRaiseAfter);
+			SKSE::GetTaskInterface()->AddTask([] {
+				g_raiseQueued = false;
+				ApplyRaises();
+				if (!g_raises.empty()) QueueRaises();   // (one put in after this one was queued: its own wait)
+			});
+		}).detach();
+	}
+	// a grown array put in under the info's current length; the length raised to a_to once kRaiseAfter has passed
+	void RaiseSoon(RE::BSNavmeshInfo* a_info, bool a_doors, const void* a_arr, std::uint16_t a_to)
+	{
+		std::erase_if(g_raises, [&](const Raise& r) { return r.info == a_info && r.doors == a_doors; });   // (this array holds those slots too)
+		const auto from = a_doors ? a_info->connectedDoorCount : a_info->adjacentMeshCount;
+		g_raises.push_back({ a_info, a_doors, a_arr, from, a_to, std::chrono::steady_clock::now() });
+		QueueRaises();
+	}
+	// the fit's neighbour links taken out: each info's length back to what it was before our first edit; its array stays ours (every
+	// slot holds what the engine's own held, or a neighbour we added). Under the map's lock, as an edit
+	void GiveBackNeighbours()
+	{
+		std::erase_if(g_raises, [](const Raise& r) { return !r.doors; });
+		if (g_app.infos.empty()) return;
+		std::map<RE::BSNavmeshInfo*, std::pair<std::uint16_t, std::uint32_t*>> was;   // info: its length before our first edit, our last array
+		for (const auto& e : g_app.infos)
+			if (auto [it, fresh] = was.try_emplace(e.info, e.oldCount, e.newArr); !fresh) it->second.second = e.newArr;
+		auto* tes = RE::TES::GetSingleton();
+		auto* map = tes ? tes->GetRuntimeData2().navMeshInfoMap : nullptr;
+		if (map) map->mapLock.LockForWrite();
+		for (const auto& [info, w] : was)
+			if (info->adjacentMeshesArray == w.second) info->adjacentMeshCount = w.first;
+		if (map) map->mapLock.UnlockForWrite();
+	}
+
 	bool              g_override = false;   // the swap runs the fit on its copies only (LoadedMeshes answers with them)
 	std::vector<Mesh> g_overrideMeshes;
 	std::vector<Mesh> LoadedMeshes()
@@ -307,14 +386,7 @@ namespace
 		std::map<RE::NavMesh*, RE::FormID> ids;
 		for (const auto& m : g_app.meshes) ids[m.nm] = m.id;
 		int restored = 0;
-		if (!g_app.infos.empty()) {   // (the new arrays are left: a few bytes, and nothing can still be reading them)
-			auto* tes = RE::TES::GetSingleton();
-			auto* map = tes ? tes->GetRuntimeData2().navMeshInfoMap : nullptr;
-			if (map) map->mapLock.LockForWrite();
-			for (auto it = g_app.infos.rbegin(); it != g_app.infos.rend(); ++it)
-				if (it->info->adjacentMeshesArray == it->newArr) { it->info->adjacentMeshesArray = it->oldArr; it->info->adjacentMeshCount = it->oldCount; }
-			if (map) map->mapLock.UnlockForWrite();
-		}
+		GiveBackNeighbours();
 		UnlinkDoors();
 		for (const auto& h : g_app.hosts) {
 			if (!same(h.nm, h.id)) continue;
@@ -542,17 +614,19 @@ namespace
 	{
 		auto* ia = InfoOf(a_a);
 		if (!ia) return;
-		for (std::uint16_t i = 0; i < ia->adjacentMeshCount; ++i)
+		const std::uint16_t n = Upcoming(ia, false);   // (a neighbour added a moment ago is in the array already, its length still to come)
+		for (std::uint16_t i = 0; i < n; ++i)
 			if (ia->adjacentMeshesArray[i] == a_b) return;
-		auto* arr = static_cast<std::uint32_t*>(RE::malloc(sizeof(std::uint32_t) * (ia->adjacentMeshCount + 1u)));
+		auto* arr = static_cast<std::uint32_t*>(RE::malloc(sizeof(std::uint32_t) * (n + 1u)));
 		if (!arr) return;
-		for (std::uint16_t i = 0; i < ia->adjacentMeshCount; ++i) arr[i] = ia->adjacentMeshesArray[i];
-		arr[ia->adjacentMeshCount] = a_b;
-		g_app.infos.push_back({ ia, ia->adjacentMeshesArray, ia->adjacentMeshCount, arr });
+		for (std::uint16_t i = 0; i < n; ++i) arr[i] = ia->adjacentMeshesArray[i];
+		arr[n] = a_b;
+		g_app.infos.push_back({ ia, ia->adjacentMeshesArray, n, arr });
 		auto* map = RE::TES::GetSingleton()->GetRuntimeData2().navMeshInfoMap;   // (the info looked up first: the lookup may lock it)
 		map->mapLock.LockForWrite();
-		ia->adjacentMeshesArray = arr; ia->adjacentMeshCount = static_cast<std::uint16_t>(ia->adjacentMeshCount + 1);
+		ia->adjacentMeshesArray = arr;   // (under its current length: RaiseSoon raises it)
 		map->mapLock.UnlockForWrite();
+		RaiseSoon(ia, false, arr, static_cast<std::uint16_t>(n + 1));
 	}
 
 	// is a point inside a triangle seen from above, the triangle's surface within a_dz of it
@@ -587,8 +661,9 @@ namespace
 	// lazily), and a link is one-way: the interior's info (the plugin's NAVI) lists the inside door, which takes NPCs out; in
 	// needs the outside door in the info under its landing. Each is made by the engine's own builder, PathingDoor vfunc 0x0F, which
 	// makes the PathingDoor of a door's teleport partner, from the inside door's own entry. The info's array is replaced, never
-	// written in place (copy-on-write under the map's lock, as the neighbour lists above; the old array is kept and put back on
-	// revert). The array is laid out as the engine's new[] lays its own: an 8-byte count before the elements, from the game's heap
+	// written in place (copy-on-write under the map's lock, as the neighbour lists above), and never left shorter than a length
+	// it had (RaiseSoon, above). The array is laid out as the engine's new[] lays its own: an 8-byte count before the elements, from
+	// the game's heap
 	std::vector<Nav::OutdoorDoor> g_doorLinks;
 	constexpr std::size_t         kPathingDoorFormID = 0x10;
 	std::uintptr_t PathingDoorVtbl()
@@ -603,7 +678,7 @@ namespace
 	}
 	bool InfoListsDoor(const RE::BSNavmeshInfo* a_info, RE::FormID a_door)
 	{
-		for (std::uint16_t i = 0; i < a_info->connectedDoorCount; ++i)
+		for (std::uint16_t i = 0, n = Upcoming(a_info, true); i < n; ++i)
 			if (IsPathingDoorFor(a_info->connectedDoorsArray[i].get(), a_door)) return true;
 		return false;
 	}
@@ -654,11 +729,15 @@ namespace
 			}
 			if (gone.empty()) continue;
 			const auto n = static_cast<std::uint16_t>(keep.size());
-			auto* raw = static_cast<std::uint64_t*>(RE::malloc(sizeof(std::uint64_t) + sizeof(DoorPtr) * std::max<std::size_t>(n, 1)));
+			if (!n) { line += std::format("{} NOT taken off {}'s list: no way out would be left; ", gone, Hex(info->navMeshID)); continue; }
+			// as many slots as the list had: past the doors kept, copies of the first of them, so a reader still holding the old
+			// length reads a real door (RaiseSoon, above)
+			const std::uint16_t slots = info->connectedDoorCount;
+			auto* raw = static_cast<std::uint64_t*>(RE::malloc(sizeof(std::uint64_t) + sizeof(DoorPtr) * slots));
 			if (!raw) { line += std::format("{} NOT taken off {}'s list: out of memory; ", gone, Hex(info->navMeshID)); continue; }
-			raw[0] = n;
+			raw[0] = slots;
 			auto* arr = reinterpret_cast<DoorPtr*>(raw + 1);
-			for (std::uint16_t k = 0; k < n; ++k) new (&arr[k]) DoorPtr(info->connectedDoorsArray[keep[k]]);
+			for (std::uint16_t k = 0; k < slots; ++k) new (&arr[k]) DoorPtr(info->connectedDoorsArray[keep[k < n ? k : 0]]);
 			map->mapLock.LockForWrite();
 			info->connectedDoorsArray = arr; info->connectedDoorCount = n;
 			map->mapLock.UnlockForWrite();
@@ -666,15 +745,21 @@ namespace
 		}
 		return line;
 	}
+	// the outside doors taken out: each info's length back to what it was before our first link; its array stays ours (every slot
+	// holds a door the engine's own held, or one we made, with its reference: a few bytes)
 	void UnlinkDoors()
 	{
+		std::erase_if(g_raises, [](const Raise& r) { return r.doors; });
 		if (g_app.doors.empty()) return;
+		std::map<RE::BSNavmeshInfo*, std::pair<std::uint16_t, DoorPtr*>> was;   // info: its length before our first link, our last array
+		for (const auto& e : g_app.doors)
+			if (auto [it, fresh] = was.try_emplace(e.info, e.oldCount, e.newArr); !fresh) it->second.second = e.newArr;
 		auto* map = RE::TES::GetSingleton()->GetRuntimeData2().navMeshInfoMap;
 		if (map) map->mapLock.LockForWrite();
-		for (auto it = g_app.doors.rbegin(); it != g_app.doors.rend(); ++it)
-			if (it->info->connectedDoorsArray == it->newArr) { it->info->connectedDoorsArray = it->oldArr; it->info->connectedDoorCount = it->oldCount; }
+		for (const auto& [info, w] : was)
+			if (info->connectedDoorsArray == w.second) info->connectedDoorCount = w.first;
 		if (map) map->mapLock.UnlockForWrite();
-		g_app.doors.clear();   // (the new arrays are left, with their references: a few bytes, and nothing can still be reading them)
+		g_app.doors.clear();
 	}
 	void LinkDoors(const char* a_why)
 	{
@@ -707,7 +792,7 @@ namespace
 				line += std::format("{} NOT linked: the builder gave {} for it; ", Hex(d.outside), made ? "another door" : "nothing");
 				continue;
 			}
-			const std::uint16_t n = info->connectedDoorCount;
+			const std::uint16_t n = Upcoming(info, true);   // (a door linked a moment ago is in the array already, its length still to come)
 			auto* raw = static_cast<std::uint64_t*>(RE::malloc(sizeof(std::uint64_t) + sizeof(DoorPtr) * (n + 1u)));
 			if (!raw) { line += std::format("{} NOT linked: out of memory; ", Hex(d.outside)); continue; }
 			raw[0] = n + 1u;
@@ -717,8 +802,9 @@ namespace
 			g_app.doors.push_back({ info, info->connectedDoorsArray, n, arr, d.outside });
 			auto* map = RE::TES::GetSingleton()->GetRuntimeData2().navMeshInfoMap;
 			map->mapLock.LockForWrite();
-			info->connectedDoorsArray = arr; info->connectedDoorCount = static_cast<std::uint16_t>(n + 1);
+			info->connectedDoorsArray = arr;   // (under its current length: RaiseSoon raises it)
 			map->mapLock.UnlockForWrite();
+			RaiseSoon(info, true, arr, static_cast<std::uint16_t>(n + 1));
 			++linked;
 			line += std::format("{} in {}'s door list (from {}); ", Hex(d.outside), Hex(host), Hex(d.inside));
 		}
@@ -2042,12 +2128,7 @@ namespace
 		}
 		if (map) map->mapLock.UnlockForWrite();
 		for (auto* c : released) c->DecRef();   // (our own reference keeps the copy)
-		if (map && !g_app.infos.empty()) {   // the fit's info-map neighbours, taken out (the new arrays are left: a few bytes)
-			map->mapLock.LockForWrite();
-			for (auto it = g_app.infos.rbegin(); it != g_app.infos.rend(); ++it)
-				if (it->info->adjacentMeshesArray == it->newArr) { it->info->adjacentMeshesArray = it->oldArr; it->info->adjacentMeshCount = it->oldCount; }
-			map->mapLock.UnlockForWrite();
-		}
+		GiveBackNeighbours();   // the fit's info-map neighbours, taken out
 		UnlinkDoors();
 		// our hold on each source let go: no entry points at one unless its cell still lists it (and so holds it too)
 		for (const auto& e : g_swap) static_cast<RE::BSNavmesh*>(e.src)->DecRef();

@@ -71,13 +71,62 @@ Function CompleteRegistrationQuest(Quest akQuest) Global
 	akQuest.SetStage(100)
 EndFunction
 
-; Missives' own "withdraw a posted, unaccepted missive" step (its board script does exactly this on a
-; refresh: stage 0 -> SetStage(110)). Used to take down postings above the player's guild rank that
-; were put up before the rank gate applied (e.g. on a save from before Adventurers Guild).
+; Missives' own "withdraw a posted, unaccepted missive" step (its board script does this on a refresh:
+; stage 0 -> SetStage(110); Good Guys' then resets the quest, and so does this). Used to take down postings
+; above the player's guild rank that were put up before the rank gate applied (e.g. on a save from before
+; Adventurers Guild).
 Function WithdrawMissive(Quest akQuest) Global
 	If akQuest && akQuest.IsRunning() && akQuest.GetStage() == 0
 		akQuest.SetStage(110)
+		Quest[] one = new Quest[1]
+		one[0] = akQuest
+		ResetRolledDown(one)
 	EndIf
+EndFunction
+
+; A missive rolled down (stage 110) goes back to stage 0 once it has stopped, as Missives for the Good Guys' board does it
+; (SetStage(110), then Reset()). Missives' clean-up at 110 takes the note and stops the quest, but a stopped quest still reads
+; stage 110, and a courier missive's deadline timer, which runs whether its quest does or not, takes a stage past 20 with
+; its date gone for a late delivery: it sets 103, and the theft bounty falls on a player who never took the job.
+; Waits up to 5 seconds for the stops; returns how many were still running then (those are left as they are).
+Int Function ResetRolledDown(Quest[] akQuests) Global
+	Int waited = 0
+	Bool stopping = True
+	While stopping && waited < 20
+		stopping = False
+		Int j = 0
+		While j < akQuests.Length && !stopping
+			If akQuests[j] && akQuests[j].IsRunning() && akQuests[j].GetStage() == 110
+				stopping = True
+			EndIf
+			j += 1
+		EndWhile
+		If stopping
+			Utility.Wait(0.25)
+			waited += 1
+		EndIf
+	EndWhile
+	Int left = 0
+	Int i = 0
+	While i < akQuests.Length
+		If akQuests[i] && akQuests[i].GetStage() == 110
+			If akQuests[i].IsRunning()
+				left += 1
+			Else
+				akQuests[i].Reset()
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	Return left
+EndFunction
+
+; HallRoll's log: the rolled-down missives ResetRolledDown left as they were
+String Function Unreset(Int aiLeft) Global
+	If aiLeft > 0
+		Return " (" + aiLeft + " still running at 110 after 5 s, not reset)"
+	EndIf
+	Return ""
 EndFunction
 
 ; Missives' vampire missives (2.0): the report's marker (aiAlias, its "HallMarker") moved to akMarker. Chosen by the DLL
@@ -93,8 +142,8 @@ Function PointVampireReport(Quest akQuest, Int aiAlias, ObjectReference akMarker
 EndFunction
 
 ; The Guild Hall posts the holds' work (2.0): its roll, chosen by the DLL (MissiveWatch.cpp, HallRoll), run as Missives' own
-; board script runs it. akStops: posted and not taken, rolled down (stage 110). akStarts: started with the hall's Missives
-; board loaded, so the note lands in it. Missives for the Good Guys makes its board alias optional and creates the note
+; board script runs it. akStops: posted and not taken, rolled down (stage 110, then reset: ResetRolledDown). akStarts:
+; started with the hall's Missives board loaded, so the note lands in it. Missives for the Good Guys makes its board alias optional and creates the note
 ; with the quest giver: with it installed (abGoodGuys), as its own board script does, the alias is pointed at the board
 ; and the note put into it.
 Function HallRoll(Quest[] akStarts, Quest[] akStops, ObjectReference akBoard, Bool abGoodGuys) Global
@@ -131,7 +180,8 @@ Function HallRoll(Quest[] akStarts, Quest[] akStops, ObjectReference akBoard, Bo
 		EndIf
 		i += 1
 	EndWhile
-	AG_Native.Log("AG_QuestHelper.HallRoll: " + posted + " posted, " + failed + " could not start, " + akStops.Length + " rolled down", failed == 0)
+	Int unreset = ResetRolledDown(akStops)
+	AG_Native.Log("AG_QuestHelper.HallRoll: " + posted + " posted, " + failed + " could not start, " + akStops.Length + " rolled down" + Unreset(unreset), failed == 0 && unreset == 0)
 EndFunction
 
 ; Take a posted missive from the guild counter exactly as if the player had picked its note off the board:

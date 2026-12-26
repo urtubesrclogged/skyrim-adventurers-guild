@@ -1419,11 +1419,19 @@ function move(dir) {
   /* up and down go by line: the nearest line of buttons that way (a row's buttons share one), then the one in it nearest
      across. Weighing distance alone let the pager straight below beat the rows, whose buttons stand at their far right */
   let pool = cand;
+  const col = (b) => b.closest(".sections") ? "side" : b.closest("#main") ? "main" : "top";
+  if (!vert) {
+    /* left and right keep to the line they start on (a row's buttons share one); at its end the highlight stays, unless
+       another column lies that way (the Services side menu and the content beside it, whose buttons stand at different
+       heights). Weighing distance alone let a row's end jump to the next row */
+    const line = cand.filter((x) => x.side <= 12);
+    pool = line.length ? line : cand.filter((x) => col(x.b) !== col(c));
+    if (!pool.length) return;
+  }
   if (vert) {
     /* within the column it starts in (the Services side menu, the content beside it, the tab bar), leaving it only when
        nothing is further that way: the side menu's buttons and the content's rows stand at different heights, so the
        nearest line was often the other column's */
-    const col = (b) => b.closest(".sections") ? "side" : b.closest("#main") ? "main" : "top";
     const mine = cand.filter((x) => col(x.b) === col(c));
     if (mine.length) pool = mine;
     const near = Math.min(...pool.map((x) => x.ahead)); pool = pool.filter((x) => x.ahead <= near + 12);

@@ -30,6 +30,7 @@ if (-not $Only -or $Only -eq "esp") {
   $env:MISSIVES_EXPANSION_ESP = $cfg["MISSIVES_EXPANSION_ESP"]  # optional: regenerates missives_expansion.json
   $env:MISSIVES_GOODGUYS = $cfg["MISSIVES_GOODGUYS"]  # optional: regenerates missives_goodguys.json
   $env:MISSIVES_BADGUYS = $cfg["MISSIVES_BADGUYS"]    # optional: regenerates missives_badguys.json
+  $env:MISSIVES_ESL_ESP = $cfg["MISSIVES_ESL_ESP"]    # optional: regenerates missives_esl.json (Missives 2026's esl/Missives.esp)
   dotnet run -c Release --project "$root\tools\EspGen" -- "$root\build\esp" "$root\config\SKSE\Plugins\AdventurersGuild" (Need "MISSIVES_ESP")
   if ($LASTEXITCODE -ne 0) { throw "EspGen failed" }
   # (2026-11-25) the plugin localized, as Skyrim.esm is (tools/Localize): build\esp\loc holds the shipped plugin and its Strings

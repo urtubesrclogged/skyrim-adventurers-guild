@@ -65,7 +65,10 @@ FormKey Key(uint id)
     // ... and the tavern chatter, 0x9F40-0x9F4F (spike 0x2740-0x274F, 2026-12-06): its sound records and the staff's working packages
     // ... and the adventurers' interactions' switches, 0x9F50-0x9F5F (spike 0x2750-0x275F, 2026-12-10): the MCM's globals
     // ... and the hall's stamps, 0x9F60-0x9F7F (spike 0x2760-0x277F, 2026-12-10): the clerks' stamp for a hold with no one left
-    if (merge && (at < 0x8000 || (at > 0x9F7F && at < 0xA000) || at > 0xAFFF)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9F7F and 0xA000-0xAFFF of the hall's plugin");
+    // ... and the Guild Master's High Poly Head beard, 0x9F80-0x9F8F (spike 0x2780-0x278F, 2026-12-18)
+    // ... and the High Poly Head face records, 0x9F90-0x9F9F (spike 0x2790-0x279F, 2026-12-21)
+    // ... and the hall folk's own outfits, 0x9FA0-0x9FAF (spike 0x27A0-0x27AF, 2026-12-23)
+    if (merge && (at < 0x8000 || (at > 0x9FAF && at < 0xA000) || at > 0xAFFF)) throw new Exception($"ID 0x{at:X} is outside the NPC blocks 0x8000-0x9FAF and 0xA000-0xAFFF of the hall's plugin");
     if (merge && hallIds.Contains(at)) throw new Exception($"ID 0x{at:X} is already used by the hall's plugin");
     return new(mod.ModKey, at);
 }
@@ -101,6 +104,16 @@ T InIds<T>(uint from, uint to, string what, Func<T> make)
     next = keep;
     return made;
 }
+
+// the factions the adventurers (AGHallVisitorFaction) attack on sight, by group: people who attack anyone, the undead and
+// wild vampires, dangerous beasts, dragons (decided 2026-12-20)
+var adventurerFoes = new[] {
+    "BanditFaction", "ForswornFaction", "NecromancerFaction", "WarlockFaction", "HagravenFaction",
+    "DraugrFaction", "SkeletonFaction", "DragonPriestFaction", "FalmerFaction", "VampireFaction",
+    "WolfFaction", "BearFaction", "SabreCatFaction", "TrollFaction", "SpiderFaction", "SkeeverFaction", "ChaurusFaction",
+    "IceWraithFaction", "SprigganFaction", "DwarvenAutomatonFaction", "DLC2RieklingFaction", "DLC2AshSpawnFaction",
+    "DragonFaction",
+};
 
 var edCache = new Dictionary<(Type, string), object>();
 T Ed<T>(string editorId) where T : class, IMajorRecordGetter
@@ -316,8 +329,8 @@ void Clone(Npc npc, string donorEd, string? hairEd, ColorRecord? hairColour)
         && types.FirstOrDefault(kv => kv.Value == "SkinTone") is { Value: "SkinTone" } st)
         npc.TintLayers.Insert(0, new TintLayer { Index = (ushort)st.Key, Color = q, InterpolationValue = 1.0f, Preset = -1 });
     npc.HeadParts.Clear();
-    // our own hair (ourHair), or a vanilla one by its editor ID (Willem gets HairMaleElder6; Jod's
-    // HairMaleRedguard2 showed patches on MGO, where High Poly Head replaces that mesh)
+    // our own hair (ourHair), or a vanilla one by its editor ID (Jod's HairMaleRedguard2 showed patches on MGO, where High
+    // Poly Head replaces that mesh)
     if (hairEd != null) npc.HeadParts.Add(ourHair.TryGetValue(hairEd, out var ownHair) ? ownHair.ToLink()
         : Ed<IHeadPartGetter>(hairEd).ToLink());
     foreach (var hp in d.HeadParts.Select(h => cache.Resolve<IHeadPartGetter>(h.FormKey)).Where(h => h.Type is HeadPart.TypeEnum.Eyes
@@ -334,6 +347,17 @@ void Clone(Npc npc, string donorEd, string? hairEd, ColorRecord? hairColour)
             if (!npc.HeadParts.Any(h => h.FormKey == dp.FormKey)) npc.HeadParts.Add(dp.ToLink());
     if (hairColour != null) npc.HairColor.SetTo(hairColour); else npc.HairColor.SetTo(d.HairColor.FormKeyNullable);
     recipes.Add(new { editorId = npc.EditorID, clonedFrom = donorEd, race = race.EditorID, hair = hairEd ?? "donor's", hairColour = hairColour?.EditorID ?? "donor's" });
+}
+// one tint layer on a face, by its mask texture's name in the NPC's race (MaleHeadDirt_03): the race numbers its masks, and two
+// races number the same mask apart. Replaces any layer already on that mask.
+void TintByMask(Npc npc, bool female, string mask, int r, int g, int b, float strength)
+{
+    var race = cache.Resolve<IRaceGetter>(npc.Race.FormKey);
+    var t = ((female ? race.HeadData?.Female : race.HeadData?.Male)?.TintMasks ?? new List<ITintAssetsGetter>())
+        .FirstOrDefault(m => m.Index != null && string.Equals(Path.GetFileNameWithoutExtension(m.FileName ?? ""), mask, StringComparison.OrdinalIgnoreCase))
+        ?? throw new Exception($"{npc.EditorID}: {race.EditorID} has no tint mask {mask}");
+    npc.TintLayers.RemoveAll(x => x.Index == t.Index);
+    npc.TintLayers.Add(new TintLayer { Index = t.Index, Color = System.Drawing.Color.FromArgb(0, r, g, b), InterpolationValue = strength, Preset = -1 });
 }
 // hair colours from two reference pictures: copper-blonde (braided bun), auburn (twin buns)
 var copper = HairColour("AGHairColourCopper", 158, 94, 51);
@@ -444,6 +468,11 @@ for (int i = 11; i <= 12; i++)
 // the evening clerk (after the audition so every earlier ID stays put): a young Breton, in the elf twin buns, at the pen's other end
 var evening = Make("AGHallClerkEvening", "Nessa", "BretonRace", true, "FemaleYoungEager", "FarmClothesOutfit02", "DefaultStayAtEditorLocation", false, "AGHairClerkTwinBuns", clean: true);
 Clone(evening, "Mena", "AGHairClerkLowBuns", auburnBrown);
+// (2026-12-20, hands under the guild counter on MGO) both clerks are Breton women from their donors, whose race stands
+// them at 0.95: the counter idles are made for 1.0 (vanilla's hands 79..81 over the floor, on the bar kit's 78), so at
+// 0.95 the hands sank 1..3 under the counter's 78.1, and MGO's female counter set 2..8. They stand at 1.0, as an
+// Imperial or Redguard woman does
+foreach (var clerkNpc in new[] { clerk, evening }) clerkNpc.Height = 1f / 0.95f;
 cell.Persistent.Add(new PlacedNpc(NewKey(), SkyrimRelease.SkyrimSE)
 {
     EditorID = "AGHallClerkEveningRef",
@@ -459,6 +488,56 @@ cell.Persistent.Add(new PlacedNpc(NewKey(), SkyrimRelease.SkyrimSE)
 // After every other hair record, so their IDs stay put.
 KsPart("HairFemaleNord17", "AGHairServerChignon", "Chignon.nif", "Chignon.tri", "HeadPartsAllRacesMinusBeast",
     KsPart("HairLineFemaleNord17", "AGHairServerChignonHL", "ChignonHl.nif", "Chignon.tri", "HeadPartsAllRacesMinusBeast"));
+// The Guild Master's hair, moustache and clothes, after the hair records above and clear of the NPCs at 0x830 (0x81E-0x824),
+// so no earlier record moves. Haunting 2 from KS Hairdos, built as KS builds it: the hair, its HL second pass, and KS's
+// curly male hairline.
+var ksMaleHairline = KsPart("HairLineMaleNord01", "AGHairLineKSCurlyHumanMale", @"hairline\scalpHUMAN_MALE.nif", @"hairline\scalpHUMAN_MALE.tri", "HeadPartsHumansandVampires");
+KsPart("HairMaleNord01", "AGHairGuildMaster", "Haunting2.nif", "Haunting2.tri", "HeadPartsHumansandVampires",
+    KsPart("HairLineMaleNord01", "AGHairGuildMasterHL", "Haunting2Hl.nif", "Haunting2.tri", "HeadPartsHumansandVampires"), ksMaleHairline);
+// The moustache: Beards of Power's moustache 13 by Mharlek1 (Nexus SE 42635; asset use with credit, kept out of the public
+// source, CREDITS.md) over vanilla's short stubble (HumanBeardShort17), built as Beards of Power builds it: a facial hair
+// part with no mesh of its own, the two meshes as extra parts, each with its race, expression and chargen morphs so it
+// follows the face's shape. Under meshes\AdventurersGuild\Hair\BoP; the moustache keeps the game's own beard textures.
+HeadPart BeardPart(string newEd, string nif, string races, string tri, string chargen, HeadPart.TypeEnum type)
+{
+    var h = Ed<IHeadPartGetter>("HumanBeard16").Duplicate(Key(hairNext++));
+    h.EditorID = newEd;
+    h.Type = type;
+    h.Model = nif.Length == 0 ? null : new Model { File = nif };
+    h.Parts.Clear();
+    if (nif.Length > 0)
+        foreach (var (t, f) in new[] { (Mutagen.Bethesda.Skyrim.Part.PartTypeEnum.RaceMorph, races), (Mutagen.Bethesda.Skyrim.Part.PartTypeEnum.Tri, tri), (Mutagen.Bethesda.Skyrim.Part.PartTypeEnum.ChargenMorph, chargen) })
+            h.Parts.Add(new Mutagen.Bethesda.Skyrim.Part { PartType = t, FileName = f });
+    h.ExtraParts.Clear();
+    h.Flags &= ~HeadPart.Flag.Playable;
+    if (type == HeadPart.TypeEnum.Misc) h.Flags |= HeadPart.Flag.IsExtraPart;
+    mod.HeadParts.Add(h);
+    return ourHair[newEd] = h;
+}
+const string vb = @"Actors\Character\Character Assets\Beards\HumanBeardShort17";
+const string bop = @"AdventurersGuild\Hair\BoP\new_mustache_13";
+var willemMoustache = BeardPart("AGBeardGuildMaster", "", "", "", "", HeadPart.TypeEnum.FacialHair);
+willemMoustache.ExtraParts.Add(BeardPart("AGBeardGuildMasterStubble", vb + ".nif", vb + "Races.tri", vb + ".tri", vb + "Chargen.tri", HeadPart.TypeEnum.Misc).ToLink());
+willemMoustache.ExtraParts.Add(BeardPart("AGBeardGuildMasterMoustache", bop + ".nif", bop + "_races.tri", bop + ".tri", bop + "_chargen.tri", HeadPart.TypeEnum.Misc).ToLink());
+// ... and its twin for High Poly Head's head, named as High Poly Head names its own ("00KLH_" + the editor ID): AG's DLL swaps it
+// in when High Poly Head is loaded (Faces.cpp), and the High Poly Head face set is baked on it (facebake). High Poly Head's own
+// short stubble (its twin of HumanBeard16, the same mesh's High Poly version, read from its plugin) and Beards of Power's High
+// Poly Head version of moustache 13 (the same author's, Nexus SE 42635; under ...\BoP\HPH). Its own IDs, 0x2780 on, so nothing
+// moves; the stubble's mesh is High Poly Head's, there only when High Poly Head is, which is the only time the twin is worn.
+{
+    const string kb = @"KL\High Poly Head\Beards\HumanBeardShort17";
+    const string bopH = @"AdventurersGuild\Hair\BoP\HPH\new_mustache_13";
+    var keep = hairNext; hairNext = 0x2780;
+    var twin = BeardPart("00KLH_AGBeardGuildMaster", "", "", "", "", HeadPart.TypeEnum.FacialHair);
+    twin.ExtraParts.Add(BeardPart("00KLH_AGBeardGuildMasterStubble", kb + ".nif", kb + "Races.tri", kb + ".tri", kb + "Chargen.tri", HeadPart.TypeEnum.Misc).ToLink());
+    twin.ExtraParts.Add(BeardPart("00KLH_AGBeardGuildMasterMoustache", bopH + ".nif", bopH + "_races.tri", bopH + ".tri", bopH + "_chargen.tri", HeadPart.TypeEnum.Misc).ToLink());
+    hairNext = keep;
+}
+// vanilla's Jarl tunic (ClothesJarl03_var1, the High King's in Sovngarde) and its shoes, without his circlet
+var willemOutfit = new Outfit(Key(hairNext++), SkyrimRelease.SkyrimSE) { EditorID = "AGHallGuildMasterOutfit" };
+willemOutfit.Items = new() { Ed<IArmorGetter>("ClothesJarl03_var1").ToLink<IOutfitTargetGetter>(), Ed<IArmorGetter>("ClothesJarlShoes03").ToLink<IOutfitTargetGetter>() };
+mod.Outfits.Add(willemOutfit);
+if (hairNext != 0x825u) throw new Exception($"the Guild Master's look ran to 0x{hairNext:X}: its records belong in 0x81E-0x824, before the NPCs at 0x830");
 next = 0x830;
 var placed = 2;
 Npc Staff(string ed, string name, string donor, bool female, string voice, string outfit, string marker, string? hair = null, ColorRecord? colour = null, (short Preset, System.Drawing.Color Rgb, float Value)? lips = null)
@@ -486,7 +565,19 @@ Npc Staff(string ed, string name, string donor, bool female, string voice, strin
     return npc;
 }
 // voices: the Guild Master's is a placeholder until a voice type of his own exists
-Staff("AGHallGuildMaster", "Willem", "Jod", false, "MaleCommander", "FineClothesOutfit02", "AGHallGuildMasterMarker", "HairMaleElder6");
+{
+    var gm = Staff("AGHallGuildMaster", "Willem", "Jod", false, "MaleCommander", "FineClothesOutfit02", "AGHallGuildMasterMarker", "AGHairGuildMaster");
+    // his own look on Jod's face: grey, the moustache in place of Jod's beard, the left-cheek gash in place of Jod's scar,
+    // the Nord man's Age40 complexion (lined; vanilla's male Age50 detail map is darker than neutral and darkens a face built
+    // at run time on vanilla textures), the Jarl's clothes
+    var jodsBeard = gm.HeadParts.Where(h => !mod.HeadParts.ContainsKey(h.FormKey) && cache.Resolve<IHeadPartGetter>(h.FormKey).Type is HeadPart.TypeEnum.FacialHair or HeadPart.TypeEnum.Scars).ToList();
+    foreach (var h in jodsBeard) gm.HeadParts.Remove(h);
+    gm.HeadParts.Add(willemMoustache.ToLink());
+    gm.HeadParts.Add(Ed<IHeadPartGetter>("MarksMaleHumanoid03LeftGash").ToLink());
+    gm.HairColor.SetTo(Ed<IColorRecordGetter>("HairColor14Grey").FormKey);
+    gm.HeadTexture.SetTo(Ed<ITextureSetGetter>("SkinHeadMaleNordComplexion_Age40").FormKey);
+    gm.DefaultOutfit.SetTo(willemOutfit.FormKey);
+}
 Staff("AGHallAssistant", "Merila Andalen", "DLC2RRDreylaAlor", true, "FemaleDarkElf", "FineClothesOutfit01Variant", "AGHallAssistantMarker");
 // the barkeeper is Imperial (his donor's race): MaleEvenToned, as vanilla's Imperial innkeeper Corpulus Vinius and the donor
 Staff("AGHallBarkeeper", "Cassius Varro", "TG04EECDockmaster", false, "MaleEvenToned", "BarkeepClothes02", "AGHallBarLeanMarker");
@@ -501,14 +592,49 @@ Staff("AGHallServer", "Brynja", "IdgrodTheYounger", true, "FemaleSultry", "Cloth
 // The resident adventurers (chosen from the face galleries), with the design page's voices. Names are
 // their roles until named; placed once the hall session gives each a marker where they live.
 Staff("AGHallResidentOrc", "Ghrulek", "Ghorbash", false, "MaleOrc", "ArmorOrcStrongholdNoHelmetOutfit", "AGHallResidentOrcMarker");
-Staff("AGHallResidentRanger", "Ylva", "Threki", true, "FemaleCommander", "DA05HunterOutfit2", "AGHallResidentRangerMarker");
+{
+    var ylva = Staff("AGHallResidentRanger", "Ylva", "Threki", true, "FemaleCommander", "DA05HunterOutfit2", "AGHallResidentRangerMarker");
+    // Threki's eye shape (5) set the eyeballs further out past the lids than any other woman in the hall's (bug-eyed on the
+    // High Poly Head bake); shape 18 sits them as the others' do, the rest of her face kept (chosen 2026-12-20)
+    ylva.FaceParts!.Eyes = 18;
+    // a hunter's look (chosen 2026-12-23): teal cheek stripes (vanilla's war paint 03, in the teal of Aela's and Mjoll's paint),
+    // trail dirt, and a gash on her left cheek
+    TintByMask(ylva, true, "FemaleHeadWarPaint_03", 26, 73, 87, 1.0f);
+    TintByMask(ylva, true, "FemaleHeadDirt_01", 86, 49, 18, 0.6f);
+    // (in place of Threki's "no gash" part, which has no mesh)
+    foreach (var h in ylva.HeadParts.Where(h => !mod.HeadParts.ContainsKey(h.FormKey) && cache.Resolve<IHeadPartGetter>(h.FormKey).Type == HeadPart.TypeEnum.Scars).ToList()) ylva.HeadParts.Remove(h);
+    ylva.HeadParts.Add(Ed<IHeadPartGetter>("MarksFemaleHumanoid01LeftGash").ToLink());
+}
 Staff("AGHallResidentScout", "Zhasim", "Majhad", false, "MaleKhajiit", "ArmorLeatherNoHelmetOutfit", "AGHallResidentScoutMarker");   // (with gauntlets)
 {
-    var marius = Staff("AGHallResidentVeteran", "Marius Crassus", "SailorXander", false, "MaleOldGrumpy", "MerchantClothesOutfit01NoHat", "AGHallResidentVeteranMarker");
-    // older than his donor (a sailor in his prime) for thirty years' service: vanilla's steel grey hair and beard, and the
-    // Imperial man's Age50 complexion (its detail map deepens the creases; the same diffuse and normal map as before)
-    marius.HairColor.SetTo(Ed<IColorRecordGetter>("HairColor15SteelGrey").FormKey);
-    marius.HeadTexture.SetTo(Ed<ITextureSetGetter>("SkinHeadMaleImperialComplexion_Age50").FormKey);
+    // a gruff old veteran of the Legion's wars (chosen 2026-12-23): General Falx Carius's face made old the way vanilla ages its
+    // Imperials past sixty (the Elder race: its head, its lined skin), Eorlund Gray-Mane's weathering, grey hair and a full
+    // beard, a cheek gash, a heavy build, and a farmer's clothes in retirement
+    var marius = Staff("AGHallResidentVeteran", "Marius Crassus", "DLC2GeneralCarius", false, "MaleOldGrumpy", "FarmClothesOutfit03", "AGHallResidentVeteranMarker", "HairMaleElder1");
+    // Carius's blind eyes, goatee and scar out; brown eyes, beard 42 and gash 10 in
+    foreach (var h in marius.HeadParts.Where(h => !mod.HeadParts.ContainsKey(h.FormKey) && cache.Resolve<IHeadPartGetter>(h.FormKey).Type is HeadPart.TypeEnum.Eyes
+        or HeadPart.TypeEnum.FacialHair or HeadPart.TypeEnum.Scars).ToList()) marius.HeadParts.Remove(h);
+    foreach (var ed in new[] { "MaleEyesHumanBrown", "HumanBeard42", "MarksMaleHumanoid10RightGashR" }) marius.HeadParts.Add(Ed<IHeadPartGetter>(ed).ToLink());
+    // the Elder race: its own tint masks are numbered apart from the Imperial's, so each of Carius's layers moves to the Elder
+    // mask of the same texture (the face's default head, MaleHeadElder, comes with the race)
+    var impMasks = cache.Resolve<IRaceGetter>(marius.Race.FormKey).HeadData?.Male?.TintMasks ?? throw new Exception("Marius: no Imperial tint masks");
+    marius.Race.SetTo(Ed<IRaceGetter>("ElderRace").FormKey);
+    var elderMasks = cache.Resolve<IRaceGetter>(marius.Race.FormKey).HeadData?.Male?.TintMasks ?? throw new Exception("Marius: no Elder tint masks");
+    string MaskFile(ITintAssetsGetter t) => Path.GetFileNameWithoutExtension(t.FileName ?? "").ToLowerInvariant();
+    var elderByFile = elderMasks.Where(t => t.Index != null).ToDictionary(MaskFile, t => t.Index);
+    foreach (var layer in marius.TintLayers.ToList())
+    {
+        var from = impMasks.FirstOrDefault(t => t.Index == layer.Index);
+        if (from != null && elderByFile.TryGetValue(MaskFile(from), out var to)) layer.Index = to;
+        else marius.TintLayers.Remove(layer);
+    }
+    marius.HeadTexture.SetTo(Ed<ITextureSetGetter>("SkinHeadMaleOld").FormKey);
+    marius.HairColor.SetTo(Ed<IColorRecordGetter>("HairColor14Grey").FormKey);
+    marius.Weight = 100;
+    // Eorlund's own weathering layers and colours
+    TintByMask(marius, false, "MaleHeadDirt_03", 47, 32, 19, 1.0f);
+    TintByMask(marius, false, "MaleHead_Cheeks2", 47, 32, 19, 1.0f);
+    foreach (var m in new[] { "MaleHeadHuman_Chin", "MaleHeadHuman_Neck", "MaleHead_FrownLines" }) TintByMask(marius, false, m, 80, 9, 1, 0.5f);
 }
 // (after the veteran, so the earlier IDs stay put) the fifth resident, the arrogant rival: the noble's son with a bought rank who sneers at
 // commoners. An Altmer character-creation preset (no one's face in the game), gilded Elven armour, the haughty elf voice.
@@ -4433,6 +4559,10 @@ if (merge)
         foreach (var x in hp.ExtraParts) Wear(x.FormKey);
     }
     foreach (var n in mod.Npcs) foreach (var h in n.HeadParts) Wear(h.FormKey);
+    // ... and the High Poly Head twin of a worn part ("00KLH_" + its editor ID, the Guild Master's beard): worn when the DLL swaps it in
+    var twinOf = mod.HeadParts.Where(h => (h.EditorID ?? "").StartsWith("00KLH_")).ToDictionary(h => h.EditorID!["00KLH_".Length..], h => h.FormKey);
+    foreach (var k in worn.ToList())
+        if (mod.HeadParts.TryGetValue(k, out var hp) && twinOf.TryGetValue(hp.EditorID ?? "", out var tw)) Wear(tw);
     var hairGone = mod.HeadParts.Where(h => h.FormKey.ID >= 0x8000 && !worn.Contains(h.FormKey)).Select(h => h.FormKey).ToList();
     foreach (var k in hairGone) mod.HeadParts.Remove(k);
     var colours = mod.Npcs.Select(n => n.HairColor.FormKeyNullable).Where(k => k != null).Select(k => k!.Value).ToHashSet();
@@ -4442,6 +4572,60 @@ if (merge)
 }
 next = Math.Max(next, hairNext);
 next = Math.Max(next, topNext);
+// Each of the hall folk wears an outfit record of our own holding the vanilla outfit's pieces, as Willem's does: installs
+// re-point vanilla's shared outfits at leveled sets of their own (2026-12-23: one install's outfit mod gave Marius a fur hat
+// and a blue tunic for farm clothes 03; another's swaps Ylva's hunter outfit), and a person's clothes are part
+// of their look. The pieces themselves stay vanilla's, so a texture replacer or a stats fix still reaches them. (Ghrulek's
+// stronghold Orc outfit is vanilla's leveled lists, iron to Orcish by level: kept as they are.) Own IDs, 0x9FA0-0x9FAF
+// (spike 0x27A0-0x27AF), one per person in this fixed order, so none moves when another is added.
+InIds(0x27A0u, 0x27B0u, "the hall folk's own outfits", () =>
+{
+    foreach (var ed in new[] { "AGHallClerkDay", "AGHallClerkEvening", "AGHallAssistant", "AGHallBarkeeper", "AGHallCook", "AGHallServer",
+        "AGHallResidentOrc", "AGHallResidentRanger", "AGHallResidentScout", "AGHallResidentVeteran", "AGHallResidentNoble", "AGHallGoldenHandSellsword" })
+    {
+        var n = mod.Npcs.First(x => x.EditorID == ed);
+        var from = cache.Resolve<IOutfitGetter>(n.DefaultOutfit.FormKey);   // (a vanilla outfit: an own one would not resolve here)
+        var own = new Outfit(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = $"{ed}Outfit", Items = new() };
+        foreach (var i in from.Items ?? new List<IFormLinkGetter<IOutfitTargetGetter>>()) own.Items.Add(new FormLink<IOutfitTargetGetter>(i.FormKey));
+        mod.Outfits.Add(own);
+        n.DefaultOutfit.SetTo(own.FormKey);
+        recipes.Add(new { editorId = ed, outfit = own.EditorID, from = from.EditorID });
+    }
+    return 0;
+});
+
+// Each face of our own has a second record, never placed, that only carries it: the High Poly Head set of the baked faces
+// is baked for these (bake_faces.sh), the vanilla set for the people themselves, so both sets ship in one folder. Where
+// High Poly Head is loaded, AG's DLL points each person's face NPC at their record here (Faces.cpp; the game takes a face's
+// files from its root face NPC, as a templated NPC takes its template's) and swaps both to High Poly Head's head parts.
+// The records hold the vanilla parts: High Poly Head is never a master. Own IDs, 0x9F90-0x9F9F (spike 0x2790-0x279F,
+// 2026-12-21), one per face in this fixed order, so none moves when another is added; hph_faces.json pairs them for the DLL.
+{
+    var hphFaced = new[] { "AGHallClerkDay", "AGHallClerkEvening", "AGHallGuildMaster", "AGHallAssistant", "AGHallBarkeeper", "AGHallCook",
+        "AGHallServer", "AGHallResidentOrc", "AGHallResidentRanger", "AGHallResidentScout", "AGHallResidentVeteran", "AGHallResidentNoble",
+        "AGHallGoldenHandSellsword" };
+    var pairs = InIds(0x2790u, 0x27A0u, "the High Poly Head face records", () =>
+    {
+        var list = new List<(string Ed, FormKey Npc, FormKey Face)>();
+        foreach (var ed in hphFaced)
+        {
+            var n = mod.Npcs.First(x => x.EditorID == ed);
+            var d = n.Duplicate(NewKey());
+            d.EditorID = ed + "HphFace";
+            d.Name = null; d.ShortName = null;
+            d.VirtualMachineAdapter = null;
+            d.Template.Clear(); d.Configuration.TemplateFlags = 0;
+            d.Packages.Clear(); d.Factions.Clear(); d.Items = null; d.Perks = null; d.ActorEffect = null; d.Keywords = null;
+            d.DefaultOutfit.Clear(); d.SleepingOutfit.Clear();
+            mod.Npcs.Add(d);
+            list.Add((ed, n.FormKey, d.FormKey));
+        }
+        return list;
+    });
+    if (merge) File.WriteAllText(Path.Combine(npcsDir, "build", "hph_faces.json"), JsonSerializer.Serialize(
+        pairs.Select(p => new { ed = p.Ed, npc = $"{p.Npc.ID:X8}", face = $"{p.Face.ID:X8}" }), new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"High Poly Head face records: {pairs.Count} ({pairs[0].Face.ID:X}-{pairs[^1].Face.ID:X})");
+}
 // The lived-in pass (2026-11-17): each staff member's and resident's trunk holds a little of their own, from their bios, in a
 // container of its own (the hall's chest duplicated: never respawning, owned as the chest is); the guild's and the player's
 // chests (bunks 6-8) stay on the shared empty one. Caralion's keeps the Cloudrest set, lock, key and persistence, and gains a
@@ -5349,6 +5533,13 @@ InIds(0x2600u, 0x267Fu, "the visiting adventurers", () =>
     // beds and goods are not theirs
     var visitor = new Faction(NewKey(), SkyrimRelease.SkyrimSE) { EditorID = "AGHallVisitorFaction", Name = "Visiting adventurers", Flags = Faction.FactionFlag.HiddenFromPC };
     visitor.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(guildFaction.FormKey), Reaction = CombatReaction.Friend });
+    // not allied to itself: allies help each other in any fight, so onlookers would join a challenge on the challenger's side
+    // the foes they attack on sight, as vanilla's Vigilants of Stendarr do theirs (VigilantOfStendarrFaction: Enemy to
+    // vampires, necromancers, hagravens, skeletons, with Aggressive on the NPC): the engine starts the fight, no script.
+    // Never werewolves (the Companions), the Volkihar court (DLC1VampireFaction: the player may join it), the Thalmor,
+    // giants or mammoths; a vampire or werewolf player is in VampirePCFaction / PlayerWerewolfFaction, not on this list
+    foreach (var foe in adventurerFoes)
+        visitor.Relations.Add(new Relation { Target = new FormLink<IRelatableGetter>(Ed<IFactionGetter>(foe).FormKey), Reaction = CombatReaction.Enemy });
     mod.Factions.Add(visitor);
     // which step of the visit they are on: its rank picks the package (the DLL sets it and re-evaluates their AI), as
     // skyrim-alife drives its squads by a faction rank
@@ -5404,8 +5595,11 @@ InIds(0x2600u, 0x267Fu, "the visiting adventurers", () =>
     v.EditorID = "AGHallVisitor";
     v.Name = "Adventurer";
     v.Configuration.TemplateFlags &= ~(NpcConfiguration.TemplateFlag.BaseData | NpcConfiguration.TemplateFlag.AIData | NpcConfiguration.TemplateFlag.AIPackages);
-    // they fight back and help each other but start nothing; nothing of the hall's is theirs to take (as the staff's)
-    v.AIData.Aggression = Aggression.Unaggressive; v.AIData.Confidence = Confidence.Average;
+    // Aggressive and Foolhardy: they attack the visitor faction's enemies on sight and nobody else, and never flee. Helps
+    // allies only: a registered player is a friend (the Guild's faction), and a friend helped would be helped in a challenge
+    // too; a party tagging along is an ally of the player's (AGAdvTagFaction) and fights beside them. Nothing of the hall's
+    // is theirs to take (as the staff's)
+    v.AIData.Aggression = Aggression.Aggressive; v.AIData.Confidence = Confidence.Foolhardy;
     v.AIData.Responsibility = Responsibility.NoCrime; v.AIData.Assistance = Assistance.HelpsAllies;
     // a crime against a visitor is a crime against the Guild, whose guests they are; a visitor who attacks the player
     // commits none (vanilla's rule for any attacker)
@@ -6334,7 +6528,7 @@ if (File.Exists(advPath)) InIds(0x2800u, 0x37FFu, "the adventurers expansion", (
         Info(tAsk, g, "joinNo1", RL(), no, DialogResponses.Flag.Random | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
         Info(tAsk, g, "joinNo2", RL(), no, DialogResponses.Flag.Random | DialogResponses.Flag.RandomEnd | DialogResponses.Flag.Goodbye, 0, Lone(g)).VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
     }
-    // a random party's member (the roll's rank 5, Recruit.cpp: never Brutes) is asked too and refuses, staying with their
+    // a random party's member (the roll's rank 5, Recruit.cpp; a Brute's answers below) is asked too and refuses, staying with their
     // party: a refusal as final as the others. In the party block (0x2D40, after the greetings)
     foreach (var g in new[] { "Friendly", "FriendlyKhajiit", "Coin", "Arrogant" })
     {
@@ -6392,6 +6586,15 @@ if (File.Exists(advPath)) InIds(0x2800u, 0x37FFu, "the adventurers expansion", (
         .VirtualMachineAdapter = RecruitReply("Fragment_Walk");
     bruteMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRBrawl.FormKey));
     bruteMe.LinkTo.Add(new FormLink<IDialogTopicGetter>(tRWalk.FormKey));
+    // a Brute's refusals (Recruit.cpp: rank 5 a party's member, 6 its leader, 0 a lone one who does not want the fight): the
+    // Arrogant takes, recorded in every Brute voice, each set a random one of its own. After the challenge's answers in the
+    // party block
+    foreach (var (rank, slots) in new[] { (5, new[] { "joinParty1", "joinParty2", "joinParty3", "joinParty4" }), (6, new[] { "joinLead1", "joinLead2", "joinLead3" }),
+        (0, new[] { "joinNo1", "joinNo2", "joinNo3" }) })
+        for (var s = 0; s < slots.Length; s++)
+            Info(tAsk, "Arrogant", slots[s], PB(), new Condition[] { Asked(CompareOperator.EqualTo, rank), Registered() },
+                DialogResponses.Flag.Random | (s == slots.Length - 1 ? DialogResponses.Flag.RandomEnd : 0) | DialogResponses.Flag.Goodbye, 0, Lone("Brute"), "Brute")
+                .VirtualMachineAdapter = RecruitReply("Fragment_Refuse");
     // won: the line said after the fight (Recruit.cpp, through ObjectReference.Say), then they join
     Info(tBeaten, "Arrogant", "joinBeaten", RL(), new Condition[] { Asked(CompareOperator.EqualTo, 3) });
     // the answers to "Here's your fee." and "Not right now.": the approved lines have none yet, and the game drops a reply

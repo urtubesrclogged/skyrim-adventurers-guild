@@ -31,6 +31,22 @@ cp -r "$PRIV/prebuilt/." "$HALL_BUILD/"
 cp -n "$PRIV/prebuilt/textures/AdventurersGuild/Hall2/"*.dds "$TD/"
 # (2026-12-13) the Heroes plaque's meshes (heroes/make_heroes.sh) there too, as they are: the export's checks open what it places
 mkdir -p "$C/meshes/adventurersguild/hall2/heroes"; cp "$PRIV/prebuilt/meshes/AdventurersGuild/Hall2/Heroes/"*.nif "$C/meshes/adventurersguild/hall2/heroes/"
+small() {   # small <script> <out nif> <log> <data root meshes it opens, then -- > <its own arguments...>: the mesh, unless unchanged
+  local s="$1" o="$2" lg="$3" in_=(); shift 3
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do in_+=("$1"); shift; done; shift
+  if python "$B/mesh_cache.py" hit "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"; then echo "$(basename "$o"): unchanged"; return 0; fi
+  "$BL" -b --python-exit-code 1 -P "$s" -- "$C" "$o" "$@" > "$L/$lg" 2>&1 || return 1
+  python "$B/mesh_cache.py" put "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"
+}
+# (2026-12-20) the tavern's long tables, raised to the height the table idles are made for, and the kitchen's prep table, both with
+# their collision on the board (blender/table_raise_nif.py, its check against vanilla's table): made before the export and laid in
+# the data root, as the export's checks open what it places
+(cd "$B" && small table_raise_nif.py "$O/AGH2Cuppertablebench02.nif" table_raise.log "$C/meshes/clutter/upperclass/uppertablebench02.nif" -- bench) || fail "the long table (log: table_raise.log)"
+python "$B/table_raise_check.py" "$C/meshes/clutter/upperclass/uppertablebench02.nif" "$O/AGH2Cuppertablebench02.nif" bench >> "$L/table_raise.log" 2>&1 || fail "the long table's check (log: table_raise.log)"
+cp "$O/AGH2Cuppertablebench02.nif" "$C/meshes/adventurersguild/hall2/agh2cuppertablebench02.nif"
+(cd "$B" && small table_raise_nif.py "$O/AGH2Cuppertable01.nif" table_kitchen.log "$C/meshes/clutter/upperclass/uppertable01.nif" -- table) || fail "the kitchen's table (log: table_kitchen.log)"
+python "$B/table_raise_check.py" "$C/meshes/clutter/upperclass/uppertable01.nif" "$O/AGH2Cuppertable01.nif" table >> "$L/table_kitchen.log" 2>&1 || fail "the kitchen's table's check (log: table_kitchen.log)"
+cp "$O/AGH2Cuppertable01.nif" "$C/meshes/adventurersguild/hall2/agh2cuppertable01.nif"
 
 # ---- the builder, the banner's cloth and the glass (the meshes name them)
 (cd "$HG" && dotnet build -c Release -v q > "$L/dotnet.log" 2>&1) || { grep -E " error " "$L/dotnet.log" | sort -u | head -5; fail "the plugin builder does not compile"; }
@@ -104,13 +120,6 @@ if [ -z "${AG_BOOK_SURVEY:-}" ] && python "$B/mesh_cache.py" hitset "$K" "$O/AGH
 elif timeout 1800 "$BL" -b -P bake_clutter.py -- "$E/hall2_interior.json" "$C" "$O" > "$L/bake.log" 2>&1 && python weld_nif.py "$O"/AGHall2Bake*.nif > "$L/weld_bake.log" 2>&1; then
   [ -n "${AG_BOOK_SURVEY:-}" ] || python "$B/mesh_cache.py" putset "$K" "$O/AGHall2Bake*.nif" "$TD" "${BAKE_KEY[@]}" || bad=1
 else bad=1; fi
-small() {   # small <script> <out nif> <log> <data root meshes it opens, then -- > <its own arguments...>: the mesh, unless unchanged
-  local s="$1" o="$2" lg="$3" in_=(); shift 3
-  while [ $# -gt 0 ] && [ "$1" != "--" ]; do in_+=("$1"); shift; done; shift
-  if python "$B/mesh_cache.py" hit "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"; then echo "$(basename "$o"): unchanged"; return 0; fi
-  "$BL" -b --python-exit-code 1 -P "$s" -- "$C" "$o" "$@" > "$L/$lg" 2>&1 || return 1
-  python "$B/mesh_cache.py" put "$K" "$o" "$TD" "$B/$s" "${in_[@]}" "$@"
-}
 BRY="$C/meshes/architecture/solitude/sbryling house.nif"; BAN="$C/meshes/architecture/whiterun/wrclutter/wrjovaskrbanner02.nif"
 small pool_seat_nif.py "$O/AGHall2PoolSeat.nif" pool_seat.log "$C/meshes/furniture/chairinvisibletriple.nif" "$BRY" -- || bad=1
 python pool_seat_check.py "$O/AGHall2PoolSeat.nif" >> "$L/pool_seat.log" 2>&1 || fail "pool seat check"
@@ -164,6 +173,13 @@ rm -rf "$HALL_BUILD/Sound/Voice"; bash npcs/merge_npcs.sh "$HALL_BUILD" > "$L/me
 # a build could ship a missing take or an idle pool with no chance on it
 python "$PRIV/npcs/check_adventurers.py" "$HALL_BUILD/$ESP" --sound "$HALL_BUILD/Sound" --seq "$HALL_BUILD/SEQ/${ESP%.esp}.seq"   --strength "$HG/npcs/build/rescue_strength.json" > "$L/adventurers.log" 2>&1 || { grep -E "checked|FAIL" "$L/adventurers.log" | head -8; fail "the adventurers' gate (log: adventurers.log)"; }
 tail -1 "$L/adventurers.log" | grep -q "0 failure" || grep -E "checked;" "$L/adventurers.log"
+# (2026-12-18) the hall folk's faces, baked as every NPC mod's people's are (a face the game builds at run time is the dark-face
+# case): npcs/bake_faces.sh runs the Creation Kit unattended for each set (vanilla heads, High Poly Head's) only when what it is made
+# from changed, and checks both sets either way; laid beside the build, in <build>-faces, for the deploy and the package
+fc_="${HALL_BUILD%/}-faces"; rm -rf "$fc_"
+bash npcs/bake_faces.sh "$HALL_BUILD/$ESP" "$AG_ROOT/build/esp/AdventurersGuild.esp" > "$L/faces.log" 2>&1 || { grep -E "^(bake_faces|FAIL)" "$L/faces.log" | tail -6; fail "the faces' bake or gate (log: faces.log)"; }
+grep -E "^bake_faces: OK" "$L/faces.log"
+mkdir -p "$fc_"; for s_ in vanilla hph; do cp -r "$PRIV/npcs/facegen/$s_" "$fc_/" && rm -f "$fc_/$s_/stamp" || fail "the $s_ faces"; done
 timeout 600 dotnet run -c Release --no-build -- verify "$HALL_BUILD/$ESP" > "$L/verify.log" 2>&1 || { tail -5 "$L/verify.log"; fail "verify"; }
 python wrld_check.py "$HALL_BUILD/$ESP" > "$L/wrld_check.log" 2>&1 || { cat "$L/wrld_check.log"; fail "a worldspace record carries an offset table (log: wrld_check.log)"; }
 stamp plugin

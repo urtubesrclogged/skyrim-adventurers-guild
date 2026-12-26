@@ -14,6 +14,7 @@
 #include "RankCore.h"
 
 #include <array>
+#include <map>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -177,6 +178,12 @@ namespace AG::BountyWatch
 		std::atomic<bool>          g_asking{ false };  // a new bounty is being started: a second click does nothing until it is
 		std::atomic<std::uint32_t> g_askRun{ 0 };      // which ask is current: a save loaded mid-ask makes its answer stale
 
+		// Mods whose bounty changes live in the game's own quests and that a copy would skip: with one loaded, a request
+		// starts only the game's own quest, and a kind the game is running is not requested again (as the game posts each
+		// kind once at a time). Read at data load.
+		constexpr std::array<std::string_view, 1> kGameOnlyMods{ "Headhunter - Bounties Redone.esp" };  // proof to bring back
+		bool                                       g_gameOnly = false;
+
 		RE::TESQuest* HallQuest(std::size_t a_i)
 		{
 			auto* dh = RE::TESDataHandler::GetSingleton();
@@ -193,7 +200,7 @@ namespace AG::BountyWatch
 		// Story Manager has answered (and before any save is read), so the game's own nodes find the record as it was.
 		// The location alias's fill data is not mapped in CommonLib: where it sits is read off the copy and the game's
 		// record at data load (the one place they differ as the file says they must), and any other layout leaves the
-		// route off, the copies doing every request as before.
+		// route off, the copies doing every request as before (with a kGameOnlyMods mod loaded, that kind is not requested).
 		constexpr RE::FormID    kGameEvent = 0xFBE, kGameNode = 0xFBF;
 		constexpr std::uint32_t kDataL1 = 0x314C, kDataL2 = 0x324C;  // the event data members "L1" and "L2", as the file writes them
 
@@ -334,12 +341,12 @@ namespace AG::BountyWatch
 			return false;
 		}
 
-		// a kind can still be requested: the game's own quest of it is free, or the Guild's copy is
+		// a kind can still be requested: the game's own quest of it is free, or the Guild's copy is (not with g_gameOnly)
 		bool KindIdle()
 		{
 			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
 				if (GameIdle(i)) return true;
-			return CopyIdle();
+			return !g_gameOnly && CopyIdle();
 		}
 
 		// the hold whose counter is in a_city, when it is one of the nine and has no bounty running
@@ -351,8 +358,153 @@ namespace AG::BountyWatch
 			return nullptr;
 		}
 
+		// ---- which holds a request can find a target in ----
+		// Each kind's quest takes its target from its alias "BountyLocation": a location sharing the town's hold (the
+		// nearest location up its parents with the hold keyword), with the kind's keyword (a bandit camp, a giant camp...)
+		// and a reference of the boss type, which the alias "Bounty" then takes. A hold with no such location still open
+		// cannot start that kind, and the request would come back empty. So the rule is read off the game's record as
+		// loaded (whichever plugin won it), the locations it can pick are listed once at data load, and a hold is offered
+		// only while one of the kinds still free has one there: not cleared (unless the alias allows cleared ones), its
+		// boss neither disabled nor dead (unless the alias "Bounty" allows those), and in or out of any form list the
+		// alias names (HeadHunter adds "not in vf_RadiantExclusion", a list mods fill at run time, so it is read at each
+		// check). A kind whose rule reads otherwise (another condition, an OR) is not judged: every free hold counts for
+		// it, as before.
+		struct TargetRule
+		{
+			RE::BGSKeyword*                                     kind = nullptr;      // LocationHasKeyword
+			RE::BGSLocationRefType*                             boss = nullptr;      // LocationHasRefType
+			RE::BGSKeyword*                                     holdType = nullptr;  // HasSameEditorLocAsRefAlias's keyword
+			bool                                                allowCleared = false, allowDead = false, allowDisabled = false;
+			std::vector<std::pair<RE::BGSListForm*, bool>>      lists;               // GetInCurrentLocFormList: (list, in it)
+			std::vector<std::pair<RE::FormID, RE::BGSLocation*>> places;            // (the hold it is in, the location)
+		};
+		std::array<std::optional<TargetRule>, 4> g_rule;  // per kind; set at data load
+
+		// a condition's form parameter, only if it is one of the forms of that type (found by address, never read through)
+		template <class T>
+		T* FormParam(void* a_param)
+		{
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (!dh || !a_param) return nullptr;
+			for (auto* f : dh->GetFormArray<T>())
+				if (static_cast<void*>(f) == a_param) return f;
+			return nullptr;
+		}
+
+		std::string ReadRule(std::size_t a_i)
+		{
+			auto* q = RE::TESForm::LookupByID<RE::TESQuest>(kGameQuests[a_i]);
+			auto* la = q ? QuestBoard::AliasNamed(q, "BountyLocation") : nullptr;
+			auto* ba = q ? QuestBoard::AliasNamed(q, "Bounty") : nullptr;
+			if (!la || !ba) return "no BountyLocation or Bounty alias";
+			if (la->GetVMTypeID() != RE::BGSLocAlias::VMTYPEID) return "its BountyLocation alias is not a location alias";
+			auto* conds = static_cast<RE::BGSLocAlias*>(la)->conditions;
+			if (!conds) return "its BountyLocation alias has no conditions";
+			TargetRule r;
+			for (auto* c = conds->head; c; c = c->next) {
+				if (c->data.flags.isOR) return "its BountyLocation alias has an OR";
+				const auto fn = c->data.functionData.function.get();
+				if (fn == RE::FUNCTION_DATA::FunctionID::kLocationHasKeyword) r.kind = FormParam<RE::BGSKeyword>(c->data.functionData.params[0]);
+				else if (fn == RE::FUNCTION_DATA::FunctionID::kLocationHasRefType) r.boss = FormParam<RE::BGSLocationRefType>(c->data.functionData.params[0]);
+				else if (fn == RE::FUNCTION_DATA::FunctionID::kHasSameEditorLocAsRefAlias) r.holdType = FormParam<RE::BGSKeyword>(c->data.functionData.params[1]);
+				else if (fn == RE::FUNCTION_DATA::FunctionID::kGetInCurrentLocFormList) {
+					auto*      list = FormParam<RE::BGSListForm>(c->data.functionData.params[0]);
+					const auto op = c->data.flags.opCode;
+					if (!list || c->data.flags.global || (op != RE::CONDITION_ITEM_DATA::OpCode::kEqualTo && op != RE::CONDITION_ITEM_DATA::OpCode::kNotEqualTo))
+						return "its BountyLocation alias has a form-list condition other than == or != a number";
+					const bool one = c->data.comparisonValue.f != 0.0f;
+					r.lists.emplace_back(list, op == RE::CONDITION_ITEM_DATA::OpCode::kEqualTo ? one : !one);
+				} else return std::format("its BountyLocation alias has another condition (function {})", static_cast<int>(fn));
+			}
+			if (!r.kind || !r.boss || !r.holdType) return "its BountyLocation alias names no location keyword, boss type or hold";
+			r.allowCleared = la->flags.any(RE::BGSBaseAlias::FLAGS::kAllowCleared);
+			r.allowDead = ba->flags.any(RE::BGSBaseAlias::FLAGS::kAllowDead);
+			r.allowDisabled = ba->flags.any(RE::BGSBaseAlias::FLAGS::kAllowDisabled);
+			for (auto* loc : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSLocation>()) {
+				if (!loc || !loc->HasKeyword(r.kind)) continue;
+				if (std::none_of(loc->specialRefs.begin(), loc->specialRefs.end(), [&](const RE::SpecialRefData& a_sr) { return a_sr.type == r.boss; })) continue;
+				for (auto* l = loc; l; l = l->parentLoc)
+					if (l->HasKeyword(r.holdType)) {
+						r.places.emplace_back(l->GetFormID(), loc);
+						break;
+					}
+			}
+			const auto n = r.places.size();
+			g_rule[a_i] = std::move(r);
+			SKSE::log::info("BountyWatch: {:08X} finds its target in {} locations", kGameQuests[a_i], n);
+			return {};
+		}
+
+		// a kind can still start: the game's own quest is free, or (without a kGameOnlyMods mod) the Guild's copy is
+		bool KindFree(std::size_t a_i)
+		{
+			if (GameIdle(a_i)) return true;
+			auto* copy = g_gameOnly ? nullptr : HallQuest(a_i);
+			return copy && !QuestBoard::Running(copy);
+		}
+
+		std::uint32_t FreeKinds()
+		{
+			std::uint32_t m = 0;
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+				if (KindFree(i)) m |= 1u << i;
+			return m;
+		}
+
+		// the location, or one it lies in, is in the list (as GetInCurrentLocFormList asks of a location)
+		bool InList(const RE::BGSListForm* a_list, const RE::BGSLocation* a_loc)
+		{
+			for (auto* l = a_loc; l; l = l->parentLoc)
+				if (a_list->HasForm(l)) return true;
+			return false;
+		}
+
+		// the hold has a location the kind's quest can take its target from, as things stand now
+		bool HasTarget(std::size_t a_i, RE::FormID a_hold)
+		{
+			if (!g_rule[a_i]) return true;  // not judged
+			const auto& r = *g_rule[a_i];
+			for (const auto& [hold, loc] : r.places) {
+				if (hold != a_hold || (!r.allowCleared && loc->IsCleared())) continue;
+				if (std::any_of(r.lists.begin(), r.lists.end(), [&](const auto& a_l) { return InList(a_l.first, loc) != a_l.second; })) continue;
+				for (const auto& sr : loc->specialRefs) {
+					if (sr.type != r.boss) continue;
+					auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(sr.refData.refID);
+					if (!ref) return true;  // not in memory: the engine loads it to fill the alias
+					if ((!r.allowDisabled && ref->IsDisabled()) || (!r.allowDead && ref->IsDead())) continue;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// A hold the game still answered with nothing (the rule above missed a reason): not offered again while no
+		// other kind is free than were then, on the same day (a cleared camp fills again in time).
+		struct NoTarget { std::uint32_t freeKinds; int day; };
+		std::map<RE::FormID, NoTarget> g_noTarget;  // game thread
+
+		int Today()
+		{
+			auto* cal = RE::Calendar::GetSingleton();
+			return cal ? static_cast<int>(cal->GetDaysPassed()) : 0;
+		}
+
+		bool HoldHasOne(RE::FormID a_hold)
+		{
+			const auto free = FreeKinds();
+			if (auto it = g_noTarget.find(a_hold); it != g_noTarget.end()) {
+				if ((free & ~it->second.freeKinds) == 0 && it->second.day == Today()) return false;
+				g_noTarget.erase(it);
+			}
+			for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+				if ((free & (1u << i)) && HasTarget(i, a_hold)) return true;
+			return false;
+		}
+
 		struct Asking
 		{
+			RE::FormID                              hold = 0;
+			std::uint32_t                           freeKinds = 0;  // FreeKinds() when asked
 			RE::BGSLocation*                        town = nullptr;
 			std::string                             none;  // what the page says when the hold had nothing to post
 			std::function<void(const std::string&)> done;
@@ -416,7 +568,7 @@ namespace AG::BountyWatch
 						}
 						// no free kind of the game's has a target here: a copy of a kind the game is running may have one
 						ask->viaGame = false;
-						if (CopyIdle()) {
+						if (!g_gameOnly && CopyIdle()) {
 							Ask(ask);
 							return;
 						}
@@ -424,7 +576,8 @@ namespace AG::BountyWatch
 					if (started) Started(ask);
 					else {
 						// the hold had no target left for any kind that may still start (or its Jarl or steward is gone)
-						SKSE::log::info("BountyWatch: no bounty could start for {}", ask->town->GetName());
+						SKSE::log::info("BountyWatch: no bounty could start for {} - not offered again until another kind is free or tomorrow", ask->town->GetName());
+						g_noTarget[ask->hold] = { ask->freeKinds, Today() };
 						Finish(ask, ask->none);
 					}
 				});
@@ -543,7 +696,15 @@ namespace AG::BountyWatch
 		}
 		RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESQuestStageEvent>(Sink::Get());
 		TranslateHallQuests();
+		for (const auto name : kGameOnlyMods)
+			if (dh->LookupLoadedModByName(name) || dh->LookupLoadedLightModByName(name)) {
+				g_gameOnly = true;
+				SKSE::log::info("BountyWatch: {} is loaded - a request starts only the game's own bounty quests, never the Guild's copies", name);
+			}
 		const auto own = PrepareGameStarts();
+		for (std::size_t i = 0; i < kGameQuests.size(); ++i)
+			if (const auto why = ReadRule(i); !why.empty())
+				SKSE::log::warn("BountyWatch: {:08X}'s targets are not judged, every hold is offered for it: {}", kGameQuests[i], why);
 		SKSE::log::info("BountyWatch: watching {}{}", found, own.empty() ? std::string() : "; a request starts the game's own " + own + " while free");
 	}
 
@@ -633,11 +794,13 @@ namespace AG::BountyWatch
 		if (!Guild::Registered() || Guild::Dormant() || g_asking.load() || !KindIdle()) return {};
 		std::vector<std::string> out;
 		for (auto& h : kHallHolds)
-			if (FreeHold(h.city)) out.emplace_back(h.city);
+			if (FreeHold(h.city) && HoldHasOne(h.hold)) out.emplace_back(h.city);
 		return out;
 	}
 
 	bool AllKindsHeld() { return Guild::Registered() && !Guild::Dormant() && HallQuest(0) && !KindIdle(); }
+
+	bool Requestable() { return Guild::Registered() && !Guild::Dormant() && HallQuest(0) && !g_asking.load() && KindIdle(); }
 
 	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done)
 	{
@@ -649,11 +812,17 @@ namespace AG::BountyWatch
 			return;
 		}
 		if (!KindIdle()) {
-			if (a_done) a_done(Loc::T("$AG_Bounty_AllKinds", "You already have a bounty of every kind the Jarls post. Collect one before you request another."));
+			if (a_done) a_done(Loc::T("$AG_Bounty_NoneLeft", "You already have a bounty of every kind the Jarls post, or they have none left to offer. Complete one or come back later."));
+			return;
+		}
+		if (!HoldHasOne(h->hold)) {  // the list was older than the last change: nothing there can start now
+			if (a_done) a_done(none);
 			return;
 		}
 		if (g_asking.exchange(true)) return;  // a second click while the first is being answered
 		auto ask = std::make_shared<Asking>();
+		ask->hold = h->hold;
+		ask->freeKinds = FreeKinds();
 		ask->town = town;
 		ask->none = none;
 		ask->done = std::move(a_done);
@@ -661,7 +830,7 @@ namespace AG::BountyWatch
 			if (auto* q = HallQuest(i)) ask->onOfferBefore[i] = OnOffer(q);
 		for (std::size_t i = 0; i < kGameQuests.size(); ++i) {
 			ask->gameRunningBefore[i] = g_gameStart[i] && QuestBoard::Running(g_gameStart[i]->quest);
-			ask->viaGame = ask->viaGame || GameIdle(i);
+			ask->viaGame = ask->viaGame || g_gameOnly || GameIdle(i);
 		}
 		ask->run = g_askRun.load();
 		Ask(std::move(ask));
@@ -674,6 +843,24 @@ namespace AG::BountyWatch
 		RestoreAll();
 		++g_askRun;
 		g_asking = false;
+		g_noTarget.clear();  // another game: its holds are asked afresh
+	}
+
+	void OnGameLoaded()
+	{
+		// With a kGameOnlyMods mod loaded, a Guild copy still posted from before (never taken, stage 0) is taken down and
+		// its hold freed, as stage 200 frees it, so the copy is not taken from a board. One already taken goes on to its end.
+		if (!g_gameOnly) return;
+		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		auto* taken = RE::TESForm::LookupByID<RE::BGSKeyword>(kTakenKeyword);
+		if (!vm || !taken) return;
+		for (std::size_t i = 0; i < kGameQuests.size(); ++i) {
+			auto* q = HallQuest(i);
+			if (!q || !OnOffer(q)) continue;
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			vm->DispatchStaticCall("AG_QuestHelper", "StopHallBounty", RE::MakeFunctionArguments(static_cast<RE::TESQuest*>(q), static_cast<RE::BGSKeyword*>(taken)), cb);
+			SKSE::log::info("BountyWatch: the Guild's copy {:08X}, posted and never taken, is taken down and its hold freed", q->GetFormID());
+		}
 	}
 
 	void StopHallBounties()

@@ -5,9 +5,11 @@
 
 #include "Faces.h"
 
+#include <nlohmann/json.hpp>
 #include <xbyak/xbyak.h>
 
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <span>
 #include <unordered_map>
@@ -29,8 +31,15 @@
 // most brows and most beards, named "00KLH_" + the vanilla part's editor ID (measured 2026-10-26: 205 of its 218 head
 // parts; all 39 playable faces, 31 of 35 brows, 45 of 52 beards; no hair). It edits no vanilla record, so an NPC only
 // gets its head by naming it. At data load each of our NPCs gets the twin of its face, brows and beard, the face and
-// brows taken from the race's defaults when the NPC names none. In memory only: nothing is written to the save, and a
-// list without High Poly Head keeps the vanilla parts.
+// brows taken from the race's defaults when the NPC names none; a part of our own has its twin in our plugin, named the
+// same way (the Guild Master's beard). In memory only: nothing is written to the save, and a list without High Poly Head
+// keeps the vanilla parts.
+// The hall's people ship baked faces (2026-12-18), in two sets, both always installed (tools/HallGen/npcs/bake_faces.sh):
+// one baked on the vanilla parts for the people's own records, one on these twins for a second record of each, never
+// placed, that only carries the face (npcgen: "<editor ID>HphFace"; Hall/hph_faces.json pairs them). The game takes a
+// face's files from the NPC's root face NPC, as a templated NPC takes its template's (TESNPC::faceNPC, GetRootFaceNPC;
+// RaceSwapper sets it the same way). So with High Poly Head loaded, each person's face NPC becomes their face record,
+// both swapped to the twins; without it nothing changes and the vanilla set is worn. No choice for the player to make.
 
 namespace
 {
@@ -180,6 +189,22 @@ namespace
 		}
 	}
 
+	// the people with baked faces and their High Poly Head face records, by local ID (npcgen's hph_faces.json); empty if unread
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> FacePairs()
+	{
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+		std::ifstream f("Data/SKSE/Plugins/AdventurersGuild/Hall/hph_faces.json");
+		if (!f) return out;
+		try {
+			for (const auto& e : nlohmann::json::parse(f))
+				out.emplace_back(std::stoul(e.at("npc").get<std::string>(), nullptr, 16), std::stoul(e.at("face").get<std::string>(), nullptr, 16));
+		} catch (const std::exception& ex) {
+			SKSE::log::error("heads: hph_faces.json does not read: {}", ex.what());
+			out.clear();
+		}
+		return out;
+	}
+
 	RE::BGSHeadPart* RaceDefault(RE::TESNPC* a_npc, Type a_type)
 	{
 		const auto* race = a_npc->race;
@@ -298,21 +323,38 @@ namespace AG::Faces
 		}
 
 		if (!dh->LookupModByName(kHph)) {
-			g_heads = std::format("High Poly Head not loaded: {} NPC(s) keep vanilla heads", ours.size());
+			g_heads = std::format("High Poly Head not loaded: {} NPC(s) keep vanilla heads and faces", ours.size());
 			SKSE::log::info("heads: {}", g_heads);
 			return;
 		}
+
+		// the baked faces' pairs: a person whose face record is missing keeps the vanilla face and parts it was baked with
+		std::vector<std::pair<RE::TESNPC*, RE::TESNPC*>> pairs;
+		std::set<std::uint32_t> unpaired;   // local IDs
+		for (const auto& [npcId, faceId] : FacePairs()) {
+			auto* npc = dh->LookupForm<RE::TESNPC>(npcId, kOurs[0]);
+			auto* face = dh->LookupForm<RE::TESNPC>(faceId, kOurs[0]);
+			if (npc && face) pairs.emplace_back(npc, face);
+			else unpaired.insert(npcId);
+		}
+		if (pairs.empty()) {
+			g_heads = std::format("High Poly Head loaded, but no High Poly Head faces found (Hall/hph_faces.json): {} NPC(s) keep vanilla heads and faces", ours.size());
+			SKSE::log::critical("heads: {}", g_heads);
+			return;
+		}
+		for (const auto id : unpaired) SKSE::log::error("heads: no High Poly Head face record for {:08X}: kept vanilla", id);
 
 		std::unordered_map<std::string, RE::BGSHeadPart*> twins;
 		for (auto* part : dh->GetFormArray<RE::BGSHeadPart>()) {
 			const auto* file = part ? part->GetFile(0) : nullptr;
 			const std::string_view ed = part ? part->formEditorID.c_str() : "";
-			if (file && file->GetFilename() == kHph && ed.starts_with(kPrefix)) twins.emplace(ed.substr(kPrefix.size()), part);
+			if (file && (file->GetFilename() == kHph || Ours(part)) && ed.starts_with(kPrefix)) twins.emplace(ed.substr(kPrefix.size()), part);
 		}
 
 		int swapped = 0, missing = 0;
 		std::set<std::string> noTwin;   // each head part with no High Poly twin, once
 		for (auto* npc : ours) {
+			if (unpaired.contains(npc->GetLocalFormID())) continue;   // (a baked person with no face record: its vanilla face needs its vanilla parts)
 			std::vector<RE::BGSHeadPart*> parts(npc->headParts, npc->headParts + std::max<std::int8_t>(npc->numHeadParts, 0));
 			std::string log;
 			for (const auto type : { Type::kFace, Type::kEyebrows, Type::kFacialHair }) {
@@ -338,7 +380,9 @@ namespace AG::Faces
 			++swapped;
 			SKSE::log::debug("heads: {:08X} {}:{}", npc->GetFormID(), npc->GetName(), log);
 		}
-		g_heads = std::format("High Poly Head loaded: {} NPC(s) given its heads, {} part(s) with no twin", swapped, missing);
+		// each baked person's face from their face record: the High Poly Head set's files
+		for (auto& [npc, face] : pairs) npc->faceNPC = face;
+		g_heads = std::format("High Poly Head loaded: {} NPC(s) given its heads ({} of them its baked faces), {} part(s) with no twin", swapped, pairs.size(), missing);
 		std::string parts;
 		std::size_t listed = 0;
 		for (const auto& n : noTwin)

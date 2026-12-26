@@ -5,11 +5,12 @@
 
 #pragma once
 
-// The Guild Hall's people ship no FaceGen files: the game builds their faces at run time from their records. Two things
-// make that work (proven in the hall's NPC spike, tools/HallSpike/npcs/facespike, 2026-10-26):
+// The Guild Hall's people ship baked faces (FaceGen files) in two sets, vanilla and High Poly Head; the hall's other NPCs
+// (visitors, adventurers) have their faces built at run time from their records. Two things here:
 //  - the tint fix: a face built at run time keeps its skin tint (Face Discoloration Fix's method; it steps aside when
 //    the game is already patched, and writes nothing where the game's code is not what it expects);
-//  - High Poly Head: when it is loaded, the hall's NPCs are given its twin of their face, brows and beard, in memory.
+//  - High Poly Head: when it is loaded, the hall's NPCs are given its twin of their face, brows and beard, in memory, and
+//    the baked people wear the High Poly Head set (their face NPC set to their face record: Faces.cpp).
 namespace AG::Faces
 {
 	void InstallTint();   // at plugin load, as Face Discoloration Fix patches inside its own load: logs the bytes, the patch

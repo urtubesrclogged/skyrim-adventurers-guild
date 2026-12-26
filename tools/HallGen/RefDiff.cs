@@ -49,7 +49,9 @@ static class RefDiff
             {
                 rebased++;
                 // (a base the NPC merge set, in its own blocks: the merge sets it again on this build, so not a renumbering)
-                if ((!light.Contains(M(r.Base.FormKey)) || !light.Contains(n.Base.FormKey)) && !(Npc(M(r.Base.FormKey)) && M(r.Base.FormKey).ModKey == mb.ModKey))
+                // (2026-12-20) nor a piece put on the hall's own copy of its record (Hall2.cs: "AGHall2C" and the original's name), the same piece
+                if ((!light.Contains(M(r.Base.FormKey)) || !light.Contains(n.Base.FormKey)) && !(Npc(M(r.Base.FormKey)) && M(r.Base.FormKey).ModKey == mb.ModKey)
+                    && Ed(n.Base.FormKey) != "AGHall2C" + Ed(r.Base.FormKey))
                 { renumbered++; Console.WriteLine($"RENUMBERED {cell} {k} was {Ed(r.Base.FormKey)} {r.EditorID} now {Ed(n.Base.FormKey)} {n.EditorID}"); }
                 else if (all) Console.WriteLine($"REBASE {cell} {k} {Ed(r.Base.FormKey)} -> {Ed(n.Base.FormKey)} moved {dist:0}");
             }
@@ -57,7 +59,7 @@ static class RefDiff
             else same++;
         }
         foreach (var (k, (cell, n)) in rb.Where(kv => !ra.ContainsKey(kv.Key))) { added++; if (all) Console.WriteLine($"NEW   {cell} {k} {Ed(n.Base.FormKey)} {n.EditorID}"); }
-        Console.WriteLine($"REFDIFF {ra.Count} -> {rb.Count} refs: {same} unchanged, {moved} moved, {rebased - renumbered} re-based (lights), {retired} retired, {added} new; {clash} IDs changed kind, {renumbered} renumbered, {missing.Count} records gone");
+        Console.WriteLine($"REFDIFF {ra.Count} -> {rb.Count} refs: {same} unchanged, {moved} moved, {rebased - renumbered} re-based (lights, own copies), {retired} retired, {added} new; {clash} IDs changed kind, {renumbered} renumbered, {missing.Count} records gone");
         return clash + renumbered;
     }
 }

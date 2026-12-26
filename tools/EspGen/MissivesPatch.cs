@@ -166,6 +166,29 @@ static class MissivesPatch
         if (dirs.Select(d => Path.Combine(d, "Missives - Solstheim.esp")).FirstOrDefault(File.Exists) is string sol) Lists(SkyrimMod.CreateFromBinaryOverlay(sol, rel));
         else Console.WriteLine($"{s.Name}: Missives - Solstheim.esp not found (MISSIVES_ADDONS) - its Solstheim missives are left out");
 
+        // Every note and title message written below must be a record its plugin has. A script property or an alias
+        // can point at a form that is gone: Missives for the Bad Guys 1.16 gave each of its 45 Gather quests a second,
+        // stale m_Message, a message MissivesSharedResources.esp does not have (removed upstream in 1.17). The DLL
+        // would only skip such an entry, so it is left out here, with a warning. The plugin that owns a form is read
+        // from the mod's folder (MissivesSharedResources.esp ships with both mods), or is Missives.esp or Solstheim's.
+        var owners = plugins.ToDictionary(p => p.ModKey, p => (ISkyrimModGetter?)p);
+        ISkyrimModGetter? Owner(ModKey mk)
+        {
+            if (owners.TryGetValue(mk, out var have)) return have;
+            var file = mk == Missives ? missivesPath
+                : new[] { s.Folder }.Concat(dirs).Select(d => Path.Combine(d, mk.FileName)).FirstOrDefault(File.Exists);
+            return owners[mk] = file is not null && File.Exists(file) ? SkyrimMod.CreateFromBinaryOverlay(file, rel) : null;
+        }
+        var gone = new SortedSet<string>();       // named, but not a record of its plugin: left out
+        var unverified = new SortedSet<string>(); // its plugin is not at hand: kept, but not checked
+        bool Exists(FormKey k, Func<ISkyrimModGetter, bool> has)
+        {
+            if (Owner(k.ModKey) is not { } m) { unverified.Add($"{k.ModKey.FileName}|0x{k.ID:X6}"); return true; }
+            if (has(m)) return true;
+            gone.Add($"{k.ModKey.FileName}|0x{k.ID:X6}");
+            return false;
+        }
+
         var quests = plugins.SelectMany(p => p.Quests).Where(q => plugins.Any(p => p.ModKey == q.FormKey.ModKey)).ToDictionary(q => q.FormKey);
         var questAt = new Dictionary<FormKey, (string hold, int rank)>();
         int lines = 0, otherLists = 0, notOurs = 0;
@@ -201,7 +224,7 @@ static class MissivesPatch
                 {   // one of Missives' notes: its rank variant, as for Missives' own quests
                     if (NoteVariant.TryGetValue((nk, at.rank), out var use) && use != nk) { noteFrom = $"0x{nk.ID:X6}"; noteTo = $"0x{use.ID:X6}"; retarget++; }
                 }
-                else { if (!bookRanks.TryGetValue(K(nk), out var set)) bookRanks[K(nk)] = set = new(); set.Add(at.rank); }
+                else if (Exists(nk, m => m.Books.ContainsKey(nk))) { if (!bookRanks.TryGetValue(K(nk), out var set)) bookRanks[K(nk)] = set = new(); set.Add(at.rank); }
             }
             outQuests.Add(new { form = K(fk), tier = Letter(at.rank).ToString(), hold = at.hold, noteFrom, noteTo, editorId = q.EditorID });
         }
@@ -222,7 +245,7 @@ static class MissivesPatch
             var msgs = (q.VirtualMachineAdapter?.Scripts ?? Enumerable.Empty<IScriptEntryGetter>())
                 .SelectMany(s => s.Properties).OfType<IScriptObjectPropertyGetter>()
                 .Where(p => p.Name.Equals("m_Message", StringComparison.OrdinalIgnoreCase))
-                .Select(p => p.Object.FormKey).Where(k => !k.IsNull).Distinct().ToList();
+                .Select(p => p.Object.FormKey).Where(k => !k.IsNull).Distinct().Where(k => Exists(k, m => m.Messages.ContainsKey(k))).ToList();
             if (msgs.Count > 0) titled++;
             foreach (var k in msgs) { if (!msgRanks.TryGetValue(K(k), out var set)) msgRanks[K(k)] = set = new(); set.Add(r); }
         }
@@ -230,6 +253,8 @@ static class MissivesPatch
         // a board of its own (the Bad Guys' refuge boards): opening one is opening a Missives board
         var boardContainers = plugins.SelectMany(p => p.Containers).Where(c => plugins.Any(p => p.ModKey == c.FormKey.ModKey) && (c.EditorID ?? "").Contains("MissiveBoard"))
             .Select(c => K(c.FormKey)).ToList();
+        foreach (var g in gone) Console.WriteLine($"WARNING {s.Name}: {g} is named by one of its quests but is not in that plugin - left out");
+        foreach (var u in unverified) Console.WriteLine($"WARNING {s.Name}: {u} not checked - its plugin is not in {s.Folder}");
         var outPath = Path.Combine(configDir, s.OutFile);
         File.WriteAllText(outPath, JsonSerializer.Serialize(new
         {
@@ -238,7 +263,7 @@ static class MissivesPatch
         }, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
         Console.WriteLine($"{s.Name}: {boardContainers.Count} board(s) of its own, {lines} list lines ({otherLists} for other lists), {questAt.Count} missives ({gateable} gateable; " +
                           $"{string.Join(" ", questAt.GroupBy(kv => Letter(kv.Value.rank)).OrderBy(g => "EDCB".IndexOf(g.Key)).Select(g => g.Key + ":" + g.Count()))}), " +
-                          $"{notOurs} entries not its own, {books.Count} of {bookRanks.Count} notes labeled, {messages.Count} of {msgRanks.Count} title messages labeled ({titled} quests titled by one), {retarget} Missives notes swapped -> {outPath}");
+                          $"{notOurs} entries not its own, {books.Count} of {bookRanks.Count} notes labeled, {messages.Count} of {msgRanks.Count} title messages labeled ({titled} quests titled by one), {gone.Count} named forms not in their plugin left out, {retarget} Missives notes swapped -> {outPath}");
     }
 
     /// "Missives - Voice and Quest Expansion" (Nexus 166094, MissivesExpansion.esp): 20 more missive types. It overrides
@@ -282,6 +307,85 @@ static class MissivesPatch
             plugin = exp.ModKey.FileName.String, tag = "VQE", quests, books,
         }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"Missives expansion: {quests.Count} missives, {books.Count} notes to label ({string.Join(" ", quests.GroupBy(q => q.tier).OrderBy(g => g.Key).Select(g => g.Key + ":" + g.Count()))}) -> {outPath}");
+    }
+
+    public const string Missives2026Version = "0.6.0";  // confirmed via tools/nexus.sh mod 202759
+
+    // The kinds of Missives record AG looks up by ID: quests, notes, settings, the board trigger and board, messages, lists
+    static IEnumerable<(string type, IMajorRecordGetter rec)> LookedUp(ISkyrimModGetter m) =>
+        m.Quests.Select(r => ("QUST", (IMajorRecordGetter)r))
+            .Concat(m.Books.Select(r => ("BOOK", (IMajorRecordGetter)r)))
+            .Concat(m.Globals.Select(r => ("GLOB", (IMajorRecordGetter)r)))
+            .Concat(m.Activators.Select(r => ("ACTI", (IMajorRecordGetter)r)))
+            .Concat(m.Containers.Select(r => ("CONT", (IMajorRecordGetter)r)))
+            .Concat(m.Messages.Select(r => ("MESG", (IMajorRecordGetter)r)))
+            .Concat(m.FormLists.Select(r => ("FLST", (IMajorRecordGetter)r)))
+            .Where(x => x.Item2.FormKey.ModKey == m.ModKey && !string.IsNullOrEmpty(x.Item2.EditorID));
+
+    /// Missives 2026's ESL edition (Nexus 202759): Missives.esp renumbered into the light range, not in its old order. Writes
+    /// missives_esl.json for the DLL: each record of the kinds AG looks up, by its ID in Missives 2.03 -> its ID in that
+    /// edition, matched by record type and editor ID, with both for the DLL to check it by. Nothing of it is shipped but the
+    /// IDs. Run when that edition updates (set MISSIVES_ESL_ESP in local.env to its esl/Missives.esp).
+    public static void EslMap(string missivesPath, string eslPath, string configDir)
+    {
+        var from = SkyrimMod.CreateFromBinaryOverlay(missivesPath, SkyrimRelease.SkyrimSE);
+        var to = SkyrimMod.CreateFromBinaryOverlay(eslPath, SkyrimRelease.SkyrimSE);
+        var there = LookedUp(to).GroupBy(x => (x.type, x.rec.EditorID!.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.ToList());
+        var ids = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+        var unmatched = new List<string>();
+        foreach (var (type, rec) in LookedUp(from))
+        {
+            if (!there.TryGetValue((type, rec.EditorID!.ToLowerInvariant()), out var hit) || hit.Count != 1) { unmatched.Add($"{type} {rec.EditorID}"); continue; }
+            ids[$"0x{rec.FormKey.ID:X6}"] = new[] { $"0x{hit[0].rec.FormKey.ID:X6}", type, rec.EditorID! };
+        }
+        var outPath = Path.Combine(configDir, "missives_esl.json");
+        File.WriteAllText(outPath, JsonSerializer.Serialize(new
+        {
+            _comment = "Missives 2026's ESL edition (Nexus 202759): its Missives.esp is Missives 2.03 renumbered into the light range. Each record AG looks up, by its ID in Missives 2.03 -> [its ID in that edition, record type, editor ID], generated by tools/EspGen from both plugins (see MissivesPatch.EslMap). Read only while Missives.esp is a light plugin.",
+            source = $"Missives 2026 {Missives2026Version}'s ESL edition",
+            ids,
+        }, new JsonSerializerOptions { WriteIndented = true }));
+        Console.WriteLine($"Missives 2026 ESL edition: {ids.Count} record IDs mapped, {unmatched.Count} not found there{(unmatched.Count > 0 ? ": " + string.Join(", ", unmatched.Take(10)) : "")} -> {outPath}");
+    }
+
+    /// Every Missives.esp ID AG names (missives.json, the notes in the add-ons' manifests, the DLL's own) has its place in
+    /// missives_esl.json, so none is left behind in the ESL edition. Throws (the build stops) on one missing.
+    public static void CheckEslMap(string outDir, string configDir)
+    {
+        var map = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(configDir, "missives_esl.json")))!["ids"]!.AsObject();
+        var need = new SortedDictionary<uint, string>();
+        void Need(string? hex, string where)
+        {
+            if (string.IsNullOrEmpty(hex)) return;
+            need.TryAdd(Convert.ToUInt32(hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? hex[2..] : hex, 16), where);
+        }
+        // the DLL's own (MissiveWatch.cpp): the board (_M_MissiveBoard), and the settings it reads (odds per list, refresh days)
+        foreach (var id in new[] { "0x0012CB", "0x001D93", "0x001D94", "0x001D95", "0x001D96", "0x009450" }) Need(id, "MissiveWatch.cpp");
+        // key: the property a string sits under; main: missives.json, where every ID but rankGlobal and noteTo is Missives'
+        void Walk(System.Text.Json.Nodes.JsonNode? n, string file, bool main, string? key)
+        {
+            switch (n)
+            {
+                case System.Text.Json.Nodes.JsonObject o:
+                    foreach (var (k, v) in o) Walk(v, file, main, k);
+                    break;
+                case System.Text.Json.Nodes.JsonArray a:
+                    foreach (var v in a) Walk(v, file, main, key);
+                    break;
+                case System.Text.Json.Nodes.JsonValue v when v.TryGetValue<string>(out var s):
+                    if (s.StartsWith("Missives.esp|", StringComparison.OrdinalIgnoreCase)) Need(s[13..], file);
+                    else if (key == "noteFrom" || (main && key is "formId" or "boardTriggers" or "boardContainers")) Need(s, file);
+                    break;
+            }
+        }
+        Walk(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "missives.json"))), "missives.json", true, null);
+        foreach (var f in Directory.GetFiles(configDir, "missives*.json").Where(f => !f.EndsWith("missives_esl.json", StringComparison.OrdinalIgnoreCase)))
+            Walk(System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(f)), Path.GetFileName(f), false, null);
+        var missing = need.Where(kv => !map.ContainsKey($"0x{kv.Key:X6}")).Select(kv => $"0x{kv.Key:X6} ({kv.Value})").ToList();
+        if (missing.Count > 0)
+            throw new InvalidOperationException($"missives_esl.json has no place for {missing.Count} Missives.esp ID(s) AG names: {string.Join(", ", missing.Take(20))}. "
+                + "Run EspGen with MISSIVES_ESL_ESP set to Missives 2026's esl/Missives.esp to make it again.");
+        Console.WriteLine($"Missives 2026 ESL edition: all {need.Count} Missives.esp IDs AG names have their place in missives_esl.json");
     }
 
     /// Adds the Missives overrides and rank-variant notes to <paramref name="mod"/>; new books take FormIDs from

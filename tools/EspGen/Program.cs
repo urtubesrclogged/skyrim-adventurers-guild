@@ -2220,6 +2220,11 @@ if (Environment.GetEnvironmentVariable("MISSIVES_GOODGUYS") is { Length: > 0 } g
 // optional: the same for its sister mod, "Missives for the Bad Guys"
 if (Environment.GetEnvironmentVariable("MISSIVES_BADGUYS") is { Length: > 0 } badGuys && Directory.Exists(badGuys))
     MissivesPatch.BadGuys(badGuys, missivesPath, configDir);
+// optional: refresh the IDs of Missives 2026's ESL edition (its esl/Missives.esp; the checked-in file is used otherwise),
+// then the build stops if any Missives ID AG names has no place there
+if (Environment.GetEnvironmentVariable("MISSIVES_ESL_ESP") is { Length: > 0 } eslPath && File.Exists(eslPath))
+    MissivesPatch.EslMap(missivesPath, eslPath, configDir);
+MissivesPatch.CheckEslMap(outDir, configDir);
 
 // ---------- the Guild Hall's "A new bounty?" (2.0) ----------
 HallBounties.Add(mod, masters, FK);

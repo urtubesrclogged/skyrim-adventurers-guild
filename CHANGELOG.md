@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.0-beta.4.2
+
+**Fixes & Improvements**
+- Fixed a crash in NPC pathing near the guild hall.
+- Random adventurers now attack things they should.
+- Willem, Marius, and Ylva looks updated.
+- Hall NPC faces are now baked into the mod.
+- On a controller, left and right on the guild board/counter stay on the row you're on.
+- Adjusted the number of NPCs needed in the tavern before the background loops kick in.
+- NPCs who sit down in the wrong spot get up and sit properly.
+- Hall visitors no longer vanish when you step outside and come straight back.
+- Hall touch-ups: tavern seating, the guild counter, items on the tables, and more.
+- Bounty requests are only offered for holds that have a bounty to post (better HeadHunter support, too).
+- Updated for Missives for the Good Guys 1.41 and Missives for the Bad Guys 1.25: their new missives have Guild ranks too.
+- Support for Missives 2026 (but NOT the ESL version)
+- Bug: Missives you never took no longer cost reputation or land you a bounty, and you only lose reputation for the ones you fail yourself.
+- Adventurers with certain personalities now answer correctly when you try to recruit them.
+
 ## 2.0.0-beta.4.1
 
 **Fixes & Improvements**

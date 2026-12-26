@@ -43,6 +43,12 @@
       "editorId": "_D_QuestFalkreathDeliverBodyPart"
     },
     {
+      "form": "MissivesForTheBadGuys.esp|0x000816",
+      "tier": "D",
+      "hold": "Falkreath",
+      "editorId": "_D_QuestFalkreathCollectBodyPart"
+    },
+    {
       "form": "MissivesForTheBadGuys.esp|0x00081F",
       "tier": "C",
       "hold": "Falkreath",
@@ -167,6 +173,12 @@
       "tier": "D",
       "hold": "Pale",
       "editorId": "_D_QuestDawnstarDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x00089C",
+      "tier": "D",
+      "hold": "Pale",
+      "editorId": "_D_QuestDawnstarCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x0008A5",
@@ -376,8 +388,6 @@
       "form": "MissivesForTheBadGuys.esp|0x00099B",
       "tier": "D",
       "hold": "Falkreath",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestFalkreathCourierLetter"
     },
     {
@@ -415,6 +425,12 @@
       "tier": "D",
       "hold": "Reach",
       "editorId": "_D_QuestMarkarthDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x0009B7",
+      "tier": "D",
+      "hold": "Reach",
+      "editorId": "_D_QuestMarkarthCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x0009C0",
@@ -606,8 +622,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000AA7",
       "tier": "D",
       "hold": "Reach",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestMarkarthCourierLetter"
     },
     {
@@ -645,6 +659,12 @@
       "tier": "D",
       "hold": "Hjaalmarch",
       "editorId": "_D_QuestMorthalDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000AC3",
+      "tier": "D",
+      "hold": "Hjaalmarch",
+      "editorId": "_D_QuestMorthalCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x000AD8",
@@ -818,8 +838,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000BB3",
       "tier": "D",
       "hold": "Hjaalmarch",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestMorthalCourierLetter"
     },
     {
@@ -845,6 +863,18 @@
       "tier": "E",
       "hold": "Solstheim",
       "editorId": "_D_QuestRavenRockPickPocket"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000BCE",
+      "tier": "D",
+      "hold": "Solstheim",
+      "editorId": "_D_QuestRavenRockDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000BCF",
+      "tier": "D",
+      "hold": "Solstheim",
+      "editorId": "_D_QuestRavenRockCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x000BE4",
@@ -1000,8 +1030,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000CBF",
       "tier": "D",
       "hold": "Solstheim",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestRavenRockCourierLetter"
     },
     {
@@ -1039,6 +1067,12 @@
       "tier": "D",
       "hold": "Haafingar",
       "editorId": "_D_QuestSolitudeDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000CDB",
+      "tier": "D",
+      "hold": "Haafingar",
+      "editorId": "_D_QuestSolitudeCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x000CE4",
@@ -1224,8 +1258,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000DCB",
       "tier": "D",
       "hold": "Haafingar",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestSolitudeCourierLetter"
     },
     {
@@ -1263,6 +1295,12 @@
       "tier": "D",
       "hold": "Whiterun",
       "editorId": "_D_QuestWhiterunDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000DE7",
+      "tier": "D",
+      "hold": "Whiterun",
+      "editorId": "_D_QuestWhiterunCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x000DF0",
@@ -1448,8 +1486,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000ED7",
       "tier": "D",
       "hold": "Whiterun",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestWhiterunCourierLetter"
     },
     {
@@ -1487,6 +1523,12 @@
       "tier": "D",
       "hold": "Eastmarch",
       "editorId": "_D_QuestWindhelmDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000EF3",
+      "tier": "D",
+      "hold": "Eastmarch",
+      "editorId": "_D_QuestWindhelmCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x000EFC",
@@ -1672,8 +1714,6 @@
       "form": "MissivesForTheBadGuys.esp|0x000FE3",
       "tier": "D",
       "hold": "Eastmarch",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestWindhelmCourierLetter"
     },
     {
@@ -1711,6 +1751,12 @@
       "tier": "D",
       "hold": "Winterhold",
       "editorId": "_D_QuestWinterholdDeliverBodyPart"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x000FFF",
+      "tier": "D",
+      "hold": "Winterhold",
+      "editorId": "_D_QuestWinterholdCollectBodyPart"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x001014",
@@ -1890,8 +1936,6 @@
       "form": "MissivesForTheBadGuys.esp|0x0010EF",
       "tier": "D",
       "hold": "Winterhold",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestWinterholdCourierLetter"
     },
     {
@@ -1970,8 +2014,6 @@
       "form": "MissivesForTheBadGuys.esp|0x014CC3",
       "tier": "D",
       "hold": "Pale",
-      "noteFrom": "0x00BA9C",
-      "noteTo": "0x000900",
       "editorId": "_D_QuestDawnstarCourierLetter"
     }
   ],
@@ -1999,10 +2041,6 @@
     {
       "form": "MissivesForTheBadGuys.esp|0x023FBE",
       "tier": "D"
-    },
-    {
-      "form": "MissivesForTheBadGuys.esp|0x023FC2",
-      "tier": "C"
     },
     {
       "form": "MissivesForTheBadGuys.esp|0x02E1D9",
@@ -2059,6 +2097,10 @@
     {
       "form": "MissivesForTheBadGuys.esp|0x03843E",
       "tier": "D"
+    },
+    {
+      "form": "MissivesForTheBadGuys.esp|0x102D64",
+      "tier": "D"
     }
   ],
   "messages": [
@@ -2096,174 +2138,6 @@
     },
     {
       "form": "MissivesSharedResources.esp|0x0009ED",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009EE",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009EF",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F0",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F1",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F3",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F4",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F5",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F6",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F7",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F8",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009F9",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FA",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FB",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FC",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FD",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FE",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x0009FF",
-      "tier": "E"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A00",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A01",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A02",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A03",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A04",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A05",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A06",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A07",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A08",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A09",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0A",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0B",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0C",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0D",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0E",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A0F",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A10",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A11",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A12",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A13",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A14",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A15",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A16",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A17",
-      "tier": "C"
-    },
-    {
-      "form": "MissivesSharedResources.esp|0x000A1A",
       "tier": "C"
     },
     {

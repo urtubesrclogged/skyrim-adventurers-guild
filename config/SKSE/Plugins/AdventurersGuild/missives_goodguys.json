@@ -622,6 +622,12 @@
       "editorId": "_M_QuestEastmarchGatherWizardClothing"
     },
     {
+      "form": "MissivesforTheGoodGuys.esp|0x000AE6",
+      "tier": "E",
+      "hold": "Solstheim",
+      "editorId": "_M_QuestSolstheimClearDraugr"
+    },
+    {
       "form": "MissivesforTheGoodGuys.esp|0x000AE8",
       "tier": "E",
       "hold": "Whiterun",
@@ -634,6 +640,18 @@
       "editorId": "_M_QuestRiftClearDraugr"
     },
     {
+      "form": "MissivesforTheGoodGuys.esp|0x000AEA",
+      "tier": "E",
+      "hold": "Falkreath",
+      "editorId": "_M_QuestFalkreathClearDraugr"
+    },
+    {
+      "form": "MissivesforTheGoodGuys.esp|0x000AEB",
+      "tier": "E",
+      "hold": "Haafingar",
+      "editorId": "_M_QuestHaafingarClearDraugr"
+    },
+    {
       "form": "MissivesforTheGoodGuys.esp|0x000AEC",
       "tier": "E",
       "hold": "Hjaalmarch",
@@ -644,6 +662,18 @@
       "tier": "E",
       "hold": "Eastmarch",
       "editorId": "_M_QuestEastmarchClearDraugr"
+    },
+    {
+      "form": "MissivesforTheGoodGuys.esp|0x000AEE",
+      "tier": "E",
+      "hold": "Pale",
+      "editorId": "_M_QuestPaleClearDraugr"
+    },
+    {
+      "form": "MissivesforTheGoodGuys.esp|0x000AEF",
+      "tier": "E",
+      "hold": "Reach",
+      "editorId": "_M_QuestReachClearDraugr"
     },
     {
       "form": "MissivesforTheGoodGuys.esp|0x000AF0",
@@ -2392,6 +2422,18 @@
       "editorId": "_M_QuestRiftClearMage"
     },
     {
+      "form": "MissivesforTheGoodGuysPart2.esp|0x000DA7",
+      "tier": "C",
+      "hold": "Falkreath",
+      "editorId": "_M_QuestFalkreathClearMage"
+    },
+    {
+      "form": "MissivesforTheGoodGuysPart2.esp|0x000DA8",
+      "tier": "C",
+      "hold": "Haafingar",
+      "editorId": "_M_QuestHaafingarClearMage"
+    },
+    {
       "form": "MissivesforTheGoodGuysPart2.esp|0x000DA9",
       "tier": "C",
       "hold": "Eastmarch",
@@ -4063,6 +4105,10 @@
     },
     {
       "form": "MissivesSharedResources.esp|0x00093F",
+      "tier": "C"
+    },
+    {
+      "form": "MissivesSharedResources.esp|0x000940",
       "tier": "C"
     },
     {

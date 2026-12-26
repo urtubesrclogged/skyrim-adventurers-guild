@@ -11,6 +11,7 @@ bool Function IsObjectiveDisplayed(int aiObjective) native
 bool Function SetStage(int aiStage) native
 bool Function Start() native
 Function Stop() native
+Function Reset() native
 int Function GetStage() native
 Alias Function GetAlias(int aiAliasID) native
 

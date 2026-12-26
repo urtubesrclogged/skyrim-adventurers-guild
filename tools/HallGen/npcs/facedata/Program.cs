@@ -24,7 +24,7 @@ object Part(IHeadPartGetter h) => new
     textureSet = h.TextureSet.TryResolve(cache) is { } ts ? Tex(ts) : null,
     extras = h.ExtraParts.Select(e => Part(cache.Resolve<IHeadPartGetter>(e.FormKey))).ToList(),
 };
-object Tex(ITextureSetGetter t) => new { editorId = t.EditorID, diffuse = P(t.Diffuse), normal = P(t.NormalOrGloss), subsurface = P(t.EnvironmentMaskOrSubsurfaceTint), detail = P(t.GlowOrDetailMap), specular = P(t.BacklightMaskOrSpecular) };
+object Tex(ITextureSetGetter t) => new { editorId = t.EditorID, diffuse = P(t.Diffuse), normal = P(t.NormalOrGloss), subsurface = P(t.EnvironmentMaskOrSubsurfaceTint), detail = P(t.GlowOrDetailMap), height = P(t.Height), specular = P(t.BacklightMaskOrSpecular) };
 float[] Rgb(System.Drawing.Color c) => new[] { c.R / 255f, c.G / 255f, c.B / 255f };
 
 var outList = new List<object>();

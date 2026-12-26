@@ -58,15 +58,22 @@ namespace AG::BountyWatch
 	// Take the bounty from the counter: exactly what the innkeeper's line does (stage 10).
 	std::string    Accept(const std::string& a_formIdHex);
 
-	// The counter cities of the holds a bounty can be requested for: a member, the hold with no bounty running, and one
-	// of the Guild's four copies not running. Empty while a request is being answered.
+	// The counter cities of the holds a bounty can be requested for: a member, the hold with no bounty running, and a
+	// kind still free (the game's quest, or the Guild's copy without HeadHunter) with a target in that hold. Empty while a
+	// request is being answered.
 	std::vector<std::string> RequestCities();
 	// A member with all four copies out (taken, or slain and not collected): no bounty can be requested until one is.
 	bool AllKindsHeld();
+	// A member with a kind still free and no request being answered: when RequestCities is still empty, no hold has a
+	// target for any kind that is free.
+	bool Requestable();
 	// Request one for the hold whose counter is in a_city, and take it (the letter, the objective, the marker). Papyrus
 	// answers later: a_done is called on the game thread with the line for the page ("Bounty taken: ..." or why there was
 	// none, a_holdName naming the hold).
 	void NewBounty(const std::string& a_city, const std::string& a_holdName, std::function<void(const std::string&)> a_done);
+	// kPostLoadGame: with a mod loaded whose bounty changes a copy would skip (HeadHunter), a Guild copy posted and never
+	// taken is taken down, its hold freed.
+	void OnGameLoaded();
 	// Prepare to Uninstall: the hall's running bounties stop and their holds are freed for the game's own.
 	void StopHallBounties();
 	// kPreLoadGame: a request still being answered is dropped, and the game's records it changed are put back.

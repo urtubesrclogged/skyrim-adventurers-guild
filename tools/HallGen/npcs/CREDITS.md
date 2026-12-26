@@ -18,10 +18,18 @@ Carry these into the mod's THIRD_PARTY_NOTICES / ASSETS and the Nexus page when 
   https://www.nexusmods.com/skyrimspecialedition/mods/6817), v1.10: "You are free to use this mod for any follower and npc
   mods. This includes using it on npcs in quest mods, city overhauls etc. You can reupload if you keep the mod updated,
   link to this page and credit us." Shipped: **Sky275** (+ `Sky275Hl`, with KS's `straightscalpHUMAN` hairline) on the day
-  clerk, **Aftershock** (+ `AftershockHl`) on the evening clerk and **Chignon** (+ `ChignonHl`) on the waitress, meshes, `.tri` and textures, under
+  clerk, **Aftershock** (+ `AftershockHl`) on the evening clerk, **Chignon** (+ `ChignonHl`) on the waitress and **Haunting2**
+  (+ `Haunting2Hl`, with KS's `scalpHUMAN_MALE` hairline) on the Guild Master, meshes, `.tri` and textures, under
   `meshes/` and `textures/AdventurersGuild/Hair/KS/`. The meshes' texture paths were rewritten to that folder by
   `retexture_nif.py`; nothing else in them changed. Credit the styles' original authors too: look each up in KS's own
   credits list (Ade, Alesso, Anto, ... Zauma; Hellosanta's textures) before release. "Keep the mod updated": re-copy
   from KS's current version before each release.
+- **Moustache (shipped):** Beards of Power by **Mharlek1** (Nexus SE 42635,
+  https://www.nexusmods.com/skyrimspecialedition/mods/42635), v0.4.1 (0.4.2 changed only other beards): its assets may be
+  used with credit, its files may not be uploaded to other sites, and it may not be modified with AI without asking
+  (nothing is modified). Shipped: `new_mustache_13` (mesh and its three `.tri` morphs, unchanged) under
+  `meshes/AdventurersGuild/Hair/BoP/`, worn by the Guild Master over vanilla's `HumanBeardShort17` stubble, as its own
+  `BoP_new_mustache_13` record builds it; it uses the game's own beard textures. Not playable (never in the player's
+  RaceMenu list). Nexus only: the files stay in hall-private, out of the public source.
 - The remake's four styles above are no longer worn by anyone (their records stay in the spike plugin, unused); drop
   them, and their credit, if they are still unused at release.
