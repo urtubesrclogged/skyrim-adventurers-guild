@@ -1,0 +1,31 @@
+{% if render_mode == "full" or render_mode == "thoughts" or render_mode == "transform" %}
+{# SkyrimNet requires the render_mode check in the first 5 lines (it warns on every load otherwise), so it comes before this comment.
+   Adventurers Guild: a random adventurer's past (a bio seed) and flavours, the character their AI builds on, or a named
+   party's leader's written bio (their secrets with it, for their own ears). Their own
+   profile only, never dialogue_target: what others know of them comes from talking. Not while a linked entity wears
+   the body (suppress_host_persona, as SkyrimNet's own background section): the host's past is not the entity's.
+   Native decorators (AdventurersGuild.dll, BioSeeds.h): ag_bio_seed and ag_bio_flavour, "" for anyone without one
+   (named-party leaders, vanilla's adventurers, everyone else); ag_leader_bio, "" for anyone but a named
+   party's leader. Kept apart from 0026 so that neither can stop the other.
+   The deck: AdventurersGuild/bio_seeds.json. #}
+{% set agHostLed = false %}
+{% if exists("suppress_host_persona") %}
+    {% set agHostLed = suppress_host_persona %}
+{% endif %}
+{% if not agHostLed %}
+    {% set agSeed = ag_bio_seed(actorUUID) %}
+    {% if agSeed != "" %}
+        {% set agFlavour = ag_bio_flavour(actorUUID) %}
+        ## Their past
+        - {{ agSeed }} (their own story in outline: the people, places and details it leaves open are theirs to fill in, and stay as first told; background, mention only when it is relevant)
+        {% if agFlavour != "" %}
+        - {{ agFlavour }} (background; mention only when it is relevant)
+        {% endif %}
+    {% endif %}
+    {% set agLeader = ag_leader_bio(actorUUID) %}
+    {% if agLeader != "" %}
+        ## Who they are
+{{ agLeader }}
+    {% endif %}
+{% endif %}
+{% endif %}

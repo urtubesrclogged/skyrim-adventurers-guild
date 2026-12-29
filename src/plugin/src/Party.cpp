@@ -21,6 +21,7 @@
 #include "Challenge.h"
 #include "TagAlong.h"
 #include "AdvActions.h"
+#include "BioSeeds.h"
 #include "Recruit.h"
 #include "Rescue.h"
 #include "Fallen.h"
@@ -763,6 +764,7 @@ namespace AG::Party
 					TagAlong::Beat();      // ... or invite the player along to a dungeon
 					Recruit::Beat();       // ... or be asked to join the player
 					AdvActions::Beat();    // ... and what their AI may do, for SkyrimNet and CHIM
+					if (AdvActions::AiPresent()) BioSeeds::Beat();   // ... and the past it builds them on
 					Rescue::Beat();        // ... or be in trouble on the road
 					Fallen::Beat();        // ... or lie fallen by the road or in a dungeon
 					NamedParties::Tick();  // the Guild Board's named parties, in their holds and at the hall

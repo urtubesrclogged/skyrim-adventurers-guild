@@ -1,17 +1,23 @@
 # Adventurers Guild
 
-> **This branch is the 2.0 beta.** It is the source of the 2.0.0-beta.4.2 download on Nexus Mods: the Guild Hall, new
-> guild NPCs and quests, and other adventuring parties. It may still change before 2.0.0. The released 1.6 line is on
-> `main`.
-
 A fully fleshed-out adventurers guild for Skyrim, inspired by classic RPGs and isekai manga and anime. The guild has its own
-hall next to Riverwood. The guild also keeps a counter in the inn of every hold capital, and one in Raven Rock, for
-quests and services. Installed without the hall, the innkeepers handle everything, as in 1.6.
+hall, next to Riverwood or on the snowy hillside north of Solitude. The guild also keeps a counter in the inn of every
+hold capital, and one in Raven Rock, for quests and services. The hall is optional: without it, the innkeepers handle
+everything, as in 1.6.
 
-Works in Skyrim VR and in regular Skyrim Special Edition.
+Works in Skyrim VR and in regular Skyrim, Special Edition and Anniversary Edition.
 
 ## Main features
 
+- The **Guild Hall** (optional): a proper guild hall with a lively tavern, a guild board with work from every hold, a
+  leader board for the adventuring parties, and more to find.
+  - New guild NPCs with their own voices, stories and daily lives.
+  - New guild quests, including a trial for each promotion.
+  - With the hall installed, registration, promotion, founding a party and most Guild Services are only at the hall.
+    Each can be opened to every counter in the MCM.
+- **NPC adventurers and parties**, out on the roads and visiting the hall (needs the Guild Hall). Recruit them, trade
+  with them, help them in a fight, tag along on a job, or get challenged to a fight. How many you meet, and each of
+  these, can be set in the MCM.
 - A **Guild Counter** at the inn of each of the nine hold capitals, and at the Retching Netch in Raven Rock: Guild
   Card, Quests, Trophies, Services, Party and Records, in one window that works with mouse, controller and VR lasers.
 - Your own **Guild Card**: your rank, registration date, progress toward the next rank, and more.
@@ -21,17 +27,20 @@ Works in Skyrim VR and in regular Skyrim Special Edition.
 - **Rank** up from E to S:
   - Registration comes with an assessment that places an experienced character as high as rank C, so the mod is safe
     to add in the middle of a playthrough.
-  - Promotion is earned through Reputation and a minimum level (for example, rank D needs 100 Reputation and
-    level 12), and is granted by the innkeeper for a small fee.
+  - Promotion is earned through Reputation and a minimum level (for example, rank D needs 150 Reputation and
+    level 12). With the Guild Hall, you ask at the hall, and the Guild Master sets you a trial. Without it, the
+    innkeeper grants it for a small fee.
   - Rank S is rare: level alone does not make anything S. The level it starts at (80 in a new game) can be set in the
     MCM, for games that level far higher or scale their enemies up.
 - **Appraisal**, a Guild skill bought at the counter in three levels. The first shows the guild rank of fellow
   adventurers and the threat rank of people, wildlife and dungeons; the second reads trolls, draugr, dragons and other
-  creatures of legend; the third reads the deadliest threats, ranks A and S, which show as [?] until then. The higher
-  levels also bring better prices from merchants and more Merit for trophies.
+  creatures of legend, and tells you more about dungeons (enemy types and numbers); the third reads the deadliest
+  threats, ranks A and S, which show as [?] until then. The higher levels also bring better prices from merchants and
+  more Merit for trophies.
 - Two kinds of standing, tracked for you:
-  - **Reputation** is your name in the Guild. It is never spent, and promotion depends on it. Earned from kills
-    (scaled by the foe's threat rank), dungeon reports and guild quests.
+  - **Reputation** is your name in the Guild, and promotion depends on it. Earned from kills (scaled by the foe's
+    threat rank), dungeon reports and guild quests. A bounty on your head or a job you give up costs you some, and so
+    does every Guild Box you buy.
   - **Merit** is what the Guild owes you. It is spent on Guild Services. Earned from monster trophies, dungeon reports
     and guild quests.
 - **Guild Quests** from the boards or straight from the counter, each labelled with its rank and only offered once
@@ -47,26 +56,31 @@ Works in Skyrim VR and in regular Skyrim Special Edition.
     (crafting orders, deliveries, tombs to clear and more) are Guild missives, ranked E to C like Missives' own. Its
     sister mod Missives for the Bad Guys is supported the same way: the jobs on its boards in the Outlaw Refuges
     (thefts, smuggling, dead drops and worse) are Guild missives too, ranked E to C.
+  - Jarls' Bounties: the bounties the holds post, or request a new one from a hold's Jarl at any guild counter.
   - Provincial Notices, with [The Notice Board](https://www.nexusmods.com/skyrimspecialedition/mods/3218) installed.
-  - Townsfolk Requests, with SkyrimNet installed: people of the hold who have work for an adventurer, each written up
-    in their own words. Taking one marks the person in your journal; their quest begins when you speak to them. No
-    rank: the report is ranked by where the work took you. The Guild Hall lists every hold's.
+  - Townsfolk Requests, with SkyrimNet 1.4 or newer installed: people of the hold who have work for an
+    adventurer, each written up in their own words. Taking one marks the person in your journal; their quest begins
+    when you speak to them. No rank: the report is ranked by where the work took you. The Guild Hall lists every hold's.
 - **Reports**: hand in finished quests and cleared dungeons at any counter for gold, Merit and Reputation.
 - **Trophies**: sell proof of your hunts to the Guild for Merit.
 - **Guild Services**, paid for with Merit:
   - **Intel** that puts undiscovered dungeons and points of interest on your map.
   - Guild **Augments**: a boon for the road that lasts a day, one at a time.
-  - Guild **Training**: Vitality, Endurance and Arcana (permanent Health, Stamina and Magicka).
+  - Guild **Training**: Vitality, Endurance and Arcana (permanent Health, Stamina and Magicka), and perk points.
   - A Guild **Library** of skill books.
   - A Guild **Shop** of spell tomes and potions.
+  - **Guild Boxes**, from rank D: an enchanted weapon, armor or piece of jewelry from the Guild's vaults. They cost
+    Merit, Reputation and gold, and the first of each kind is free when a promotion unlocks it.
 - **Adventuring Parties**:
   - Found your own party, name it, choose up to nine companions, and manage it as its leader.
   - Party Bond grows as you fight and travel together, and unlocks party bonuses.
   - 14 Affinities to discover, depending on who is in your party. Up to three can be selected at a time.
   - Party analysis, statistics, and a history of your deeds and of former and fallen members.
-- **New Dialogue**: over 1,100 voiced lines for vanilla NPCs, so the Guild sounds as if it had always been there.
+- **New Dialogue**: over 3,900 voiced lines, for the Guild's own people and for NPCs all over Skyrim, so the Guild
+  sounds as if it had always been there.
 - **SkyrimNet integration** (optional): NPCs know the Guild, its lore and its rules, know your rank and your party,
-  and can play along.
+  and can play along. They know the hall, its people and the adventuring parties too, and you can ask adventurers to
+  join you, trade, or take you along on a job.
 - **CHIM integration** (optional): NPCs know the Guild's lore (in CHIM's Oghma), their own rank and party, the Guild's
   view of you if they keep a counter, and hear the news of your Guild record. CHIM installs the Guild's part on its
   server by itself when a save loads; there is nothing to set up. NPCs can do Guild business as with SkyrimNet: open the
@@ -101,6 +115,7 @@ Works in Skyrim VR and in regular Skyrim Special Edition.
 
 - [Missives](https://www.nexusmods.com/skyrimspecialedition/mods/17576) 2.03: guild quests in every hold. Works
   alongside other Missives patches; no patch is needed.
+  [Missives 2026](https://www.nexusmods.com/skyrimspecialedition/mods/202759) works too, but NOT the ESL version.
 - [Missives - Worldspace Additions](https://www.nexusmods.com/skyrimspecialedition/mods/26788): its
   Solstheim board in Raven Rock becomes a Guild board, with ranked jobs that pay Merit and Reputation. Its boards in
   other lands are not Guild boards yet.
@@ -111,10 +126,10 @@ Works in Skyrim VR and in regular Skyrim Special Edition.
   hunt contracts are Guild missives, ranked by what you hunt (C to A), behind the rank gate, on the counter's Quests tab,
   and a report for Merit and Reputation when its broker has paid you. Built on as its author's terms invite; nothing of
   it is included or overridden.
-- [Missives for the Good Guys](https://www.nexusmods.com/skyrimspecialedition/mods/98373) by Lizzy of the Wildlander Team: its missives are Guild missives, ranked by the Missives difficulty list it puts each in (E to C), behind the
+- [Missives for the Good Guys](https://www.nexusmods.com/skyrimspecialedition/mods/98373) 1.41 by Lizzy of the Wildlander Team: its missives are Guild missives, ranked by the Missives difficulty list it puts each in (E to C), behind the
   rank gate, on the counter's Quests tab, and a report when done. Supported with its author's permission; nothing of it
   is included or overridden.
-- Missives for the Bad Guys, its sister mod by the same author: the same, for the missives on its boards in
+- Missives for the Bad Guys 1.25, its sister mod by the same author: the same, for the missives on its boards in
   the Outlaw Refuges. Supported with its author's permission; nothing of it is included or overridden.
 - [The Notice Board](https://www.nexusmods.com/skyrimspecialedition/mods/3218): more guild quests, shared across the
   province.
@@ -127,19 +142,23 @@ Each of these is detected when the game starts. Without one, its part of the mod
 ## Installation
 
 Install the requirements, then install Adventurers Guild with your mod manager like any other mod. It should be safe to add mid-playthrough, so that a game already running 1.6 can be updated to 2.0. For roleplay, you may still want to consider a new playthrough.
-As with any beta, keep a save from before you update.
+
+The installer asks where the Guild Hall stands: next to Riverwood, north of Solitude, or no hall. Pick Solitude if
+another mod of yours builds at the Riverwood spot. It then asks whether the hall uses its own textures or the ones you
+have installed for vanilla. To change either choice later, run the installer again.
 
 ## Uninstalling
 
-In the mod's MCM, open Debug and press **Prepare to Uninstall**. This takes back every Guild ability, perk and party
+Leave the Guild Hall if you are in it. In the mod's MCM, open Debug and press **Prepare to Uninstall**. This takes back every Guild ability, perk and party
 bonus, removes Guild items and stops the Guild's quests, so nothing stays in your save. Then save, quit, and remove
 the mod.
 
 ## Compatibility and known issues
 
-- Tested on Skyrim VR 1.4.15 and Skyrim Special Edition 1.5.97. The same DLL is built for Anniversary Edition, which
-  has not been tested yet.
-- The mod edits no vanilla record, cell or NPC.
+- Works on Skyrim VR 1.4.15, Skyrim Special Edition 1.5.97 and Anniversary Edition, all with the same DLL.
+- The main plugin edits no vanilla record. The Guild Hall's plugin edits no vanilla NPC and no outdoor cell of the
+  map; the hall's outside is placed while the game runs. It does carry the Tamriel worldspace and its persistent cell
+  (for the hall's doors), the navmesh index, and the topic for dismissing a follower.
 - Bounties and investigations from The Notice Board are posted at each hold's own board, so the guild counter may
   list fewer notices than the board outside. This is how that mod works.
 

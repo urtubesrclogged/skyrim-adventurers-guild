@@ -44,6 +44,7 @@
 #include "Challenge.h"
 #include "TagAlong.h"
 #include "AdvActions.h"
+#include "BioSeeds.h"
 #include "Recruit.h"
 #include "Rescue.h"
 #include "NamedParties.h"
@@ -192,6 +193,7 @@ namespace
 			AG::Recruit::LoadConfig();
 			AG::Rescue::LoadConfig();
 			AG::NamedParties::LoadConfig();
+			AG::BioSeeds::LoadConfig();
 			AG::Fallen::LoadConfig();
 			AG::TavernChatter::LoadConfig();
 			AG::Adventurers::Load();

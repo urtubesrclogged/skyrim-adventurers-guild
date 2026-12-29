@@ -7,6 +7,7 @@
 #include "GameText.h"
 
 #include "AdvActions.h"
+#include "BioSeeds.h"
 #include "Adventurers.h"
 #include "Guild.h"
 #include "GuildHall.h"
@@ -214,10 +215,13 @@ namespace AG::ChimData
 					if (f && a->IsInFaction(f)) factions.push_back(name);
 				// what a random adventurer's AI may do now (AdvActions: join, trade, job, tag), for its actions' rules (ag_chim.php)
 				auto adv = AdvActions::ChimOf(a);
-				if (standing < 0 && note < 0 && tie < 0 && factions.empty() && adv.is_null()) continue;
+				// a random adventurer's past and flavours, or a named leader's bio (BioSeeds), for their character (ag_chim.php)
+				auto bio = BioSeeds::ChimOf(a);
+				if (standing < 0 && note < 0 && tie < 0 && factions.empty() && adv.is_null() && bio.is_null()) continue;
 				out.push_back({ { "name", Utf8(a->GetDisplayFullName()) }, { "standing", standing },
 					{ "note", note >= 0 && note < static_cast<int>(notes.size()) ? notes[note] : std::string() }, { "tie", tie }, { "factions", std::move(factions) } });
 				if (!adv.is_null()) out.back()["adv"] = std::move(adv);
+				if (!bio.is_null()) out.back().update(bio);
 				// a random party's (SkyrimNet's "bands", by the actor's AG_SkyrimNetPartyFaction rank): {name, leads, leader, members}
 				if (auto band = Visitors::PartyJson(a); !band.is_null()) out.back()["band"] = std::move(band);
 			}

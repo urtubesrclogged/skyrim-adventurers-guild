@@ -31,6 +31,7 @@
 #include "ChimData.h"
 #include "Wares.h"
 #include "Recruit.h"
+#include "BioSeeds.h"
 #include "Challenge.h"
 #include "Rescue.h"
 #include "NamedParties.h"
@@ -185,7 +186,7 @@ namespace AG::Guild
 		// happened. The same file on another 1.6.1170 game found them all: the cause is in that install, unknown and not
 		// ours to find. So nothing here depends on that moment any more: the line's own ID is taken apart when the game
 		// reports it (RoleOfLine), and a line that is not at our IDs is recognised by its topic and kind.
-		enum class Role { kNone, kRegister, kPromote, kBusiness, kReplace, kStamp, kCardHandIn, kRankings, kStampHall };
+		enum class Role { kNone, kRegister, kPromote, kBusiness, kReplace, kStamp, kCardHandIn, kRankings, kStampHall, kSentToHall };
 		RE::TESFaction*                         g_stampEarnedFaction = nullptr;  // on a liaison whose hold's stamp is earned
 		RE::TESFaction*                         g_stampDueFaction = nullptr;     // on a stamp keeper who owes the player a stamp
 		RE::BGSPerk*                            g_stampPerk = nullptr;           // buy prices x0.85 while g_gStampDiscount is 1
@@ -601,6 +602,8 @@ namespace AG::Guild
 				Counter::StampLineStarted();
 				return Role::kNone;
 			}
+			// "I'd like to register...", while registration is the Guild Hall's alone: every line of the topic sends the player there
+			if (edid == "AG_TopicRegister") return toPlayer && GuildHall::OnlyAtHall(GuildHall::Only::kRegistration) ? Role::kSentToHall : Role::kNone;
 			const bool             goodbye = info->data.flags.any(RE::TOPIC_INFO_DATA::TOPIC_INFO_FLAGS::kStartSceneOnEnd);  // bit 0: Skyrim's "Goodbye"
 			if (edid == "AG_TopicStampAsk") return toPlayer ? Role::kStamp : Role::kNone;  // the line's own conditions say she owes one
 			if (edid == "AG_TopicCardHandIn") return toPlayer ? Role::kCardHandIn : Role::kNone;  // likewise: the player carries one
@@ -714,6 +717,15 @@ namespace AG::Guild
 					});
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				if (role == Role::kSentToHall) {
+					// the line names no place: the registration quest starts, as at a board, and marks the hall on the map
+					SKSE::GetTaskInterface()->AddTask([] {
+						if (Registered()) return;
+						CallQuestFn("StartRegistrationQuestFor", true);
+						SKSE::log::info("Guild: an innkeeper sent the player to the Guild Hall, registration quest started");
+					});
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				if (role == Role::kCardHandIn) {
 					// other adventurers' guild cards, handed in at this counter
 					if (!a_e->speakerRef) return RE::BSEventNotifyControl::kContinue;
@@ -814,6 +826,7 @@ namespace AG::Guild
 			j["parties"] = Party::Save();
 			j["leaderBoard"] = LeaderBoard::Save();
 			j["recruits"] = Recruit::Save();
+			j["bioSeeds"] = BioSeeds::Save();   // the recruits' and crews' seeds
 			j["challenge"] = Challenge::Save();   // the challenge under way (null with none)
 			j["rescue"] = Rescue::Save();
 			j["namedParties"] = NamedParties::Save();
@@ -874,6 +887,7 @@ namespace AG::Guild
 			Party::Revert();
 			LeaderBoard::Revert();
 			Recruit::Revert();
+			BioSeeds::Revert();
 			Challenge::Revert();
 			Rescue::Revert();
 			NamedParties::Revert();
@@ -974,6 +988,7 @@ namespace AG::Guild
 					Party::Load(j.value("parties", nlohmann::json::array()));
 					LeaderBoard::Load(j.value("leaderBoard", nlohmann::json::object()));
 					Recruit::Load(j.value("recruits", nlohmann::json::object()));  // absent before 2.0's recruiting: none
+					BioSeeds::Load(j.value("bioSeeds", nlohmann::json::object()));  // absent before the bio seeds: each drawn as first met
 					Challenge::Load(j.value("challenge", nlohmann::json()));      // absent or null: no challenge under way
 					Rescue::Load(j.value("rescue", nlohmann::json::object()));
 					NamedParties::Load(j.value("namedParties", nlohmann::json::object()));  // absent before the named parties: none placed yet
@@ -1006,6 +1021,7 @@ namespace AG::Guild
 			Party::Revert();
 			LeaderBoard::Revert();
 			Recruit::Revert();
+			BioSeeds::Revert();
 			Challenge::Revert();
 			Rescue::Revert();
 			NamedParties::Revert();
@@ -2296,7 +2312,7 @@ namespace AG::Guild
 	{
 		{
 			std::lock_guard l(g_lock);
-			if (g_registered || !g_regMissiveGiven) return;  // no quest to point anywhere
+			if (g_registered) return;  // (AG_QuestHelper checks that the quest runs: a board or an innkeeper starts it)
 		}
 		CallQuestFn("PointRegistrationQuest", GuildHall::OnlyAtHall(GuildHall::Only::kRegistration));
 	}
@@ -2304,9 +2320,9 @@ namespace AG::Guild
 	{
 		{
 			std::lock_guard l(g_lock);
-			if (g_registered || !g_regMissiveGiven) return;  // no quest running
+			if (g_registered) return;
 		}
-		CallQuestFn("MarkRegistrationHall");  // (AG_QuestHelper checks that objective 20 is the one shown)
+		CallQuestFn("MarkRegistrationHall");  // (AG_QuestHelper checks that the quest runs and objective 20 is the one shown)
 	}
 	int StampDungeons() { return g_cfg.stampDungeons; }
 	int CardReturnReputation() { return g_cfg.memberCardRep; }

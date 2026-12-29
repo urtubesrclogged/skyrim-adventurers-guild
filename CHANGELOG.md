@@ -1,177 +1,46 @@
 # Changelog
 
-## 2.0.0-beta.4.2
-
-**Fixes & Improvements**
-- Fixed a crash in NPC pathing near the guild hall.
-- Random adventurers now attack things they should.
-- Willem, Marius, and Ylva looks updated.
-- Hall NPC faces are now baked into the mod.
-- On a controller, left and right on the guild board/counter stay on the row you're on.
-- Adjusted the number of NPCs needed in the tavern before the background loops kick in.
-- NPCs who sit down in the wrong spot get up and sit properly.
-- Hall visitors no longer vanish when you step outside and come straight back.
-- Hall touch-ups: tavern seating, the guild counter, items on the tables, and more.
-- Bounty requests are only offered for holds that have a bounty to post (better HeadHunter support, too).
-- Updated for Missives for the Good Guys 1.41 and Missives for the Bad Guys 1.25: their new missives have Guild ranks too.
-- Support for Missives 2026 (but NOT the ESL version)
-- Bug: Missives you never took no longer cost reputation or land you a bounty, and you only lose reputation for the ones you fail yourself.
-- Adventurers with certain personalities now answer correctly when you try to recruit them.
-
-## 2.0.0-beta.4.1
-
-**Fixes & Improvements**
-- NPCs, the registration notice and the Party board no longer place the guild hall in Riverwood when it's at Solitude.
-- Fixed a crash at a guild counter or when saving with mods that use accented letters in names not encoded in UTF-8 (e.g. Kingdom of the Pale).
-- Guild bounties now work with HeadHunter.
-- Townsfolk requests that NPCs no longer offer are taken down (or cancelled if you already took them.)
-- Promotion trial creatures that wander off are replaced, and a cancelled trial can be started again.
-- Various guild hall touch-ups: mainly the hearths and plaster.
-  - Includes a new plaque honoring the Guild's heroes in the main hall
-
-## 2.0.0-beta.4
+## 2.0.0
 
 **New**
-- More randomly generated NPC adventurers and parties - more visit the guild hall and more out on the roads.  
-- New NPC adventurer interactions:
- - Recruit: they may turn you down based on your rank & speech skill, their temperament, and whether they're willing to leave their own party if they're in one.
- - Assist: adventurers or parties may be found fighting a battle out in the wilds; help them for a reward.
- - Tag-along: join another party for a job.
- - Challenge:  More rarely, some adventurers may challenge you to a fight.
- - Trade: Fellow adventurers may be willing to trade items and sell/buy adventuring gear.
-- SkyrimNet & CHIM: New actions with NPC adventurers: Ask them to join you, trade, or if they have a job you can tag along on (or back out of one).
-- New named parties on the Leader Board.  You can also find and meet all the active parties on the board now.
-- More lively tavern with new dialog, idles, and sounds.
-- New MCM menu page for the NPC Adventurer features
-- Magelight UI: the Guild Card is listed in Magelight's Mods panel while you carry it (reqs Magelight UI 1.11+).
-- Townsfolk Requests (reqs SkyrimNet 1.4+): a new tab on the counter's Quests page lists people in each hold who have work for an adventurer (vanilla side quests with some extra flair and guild rewards). - thanks to Min!
-- The jarl of Whiterun now recognizes the guild hall in Riverwood during the main quest.
-- Installer: the hall's own textures or your own texture mods.  New 4k texture pack too.
-- Crimes against the guild now work... killing a fellow adventurer in front of everyone in the guild hall now plays out as you'd expect.
-
-**Fixes & Improvements**
-- The Guild Hall's exterior gets some Nordic touches so it doesn't look out of place as much in Skyrim.
-- City Missives boards should no longer empty out after a visit to the Guild Hall.
-- Hall windows no longer glare.
-- NPCs leave the hall properly and no longer get stuck on the decks or the basement stair.
-- Vampire missives point the right way after Dawnguard. (in-mod patch for Missives bug)
-- Miraak can now join the guild if you have a mod that turns them into a follower.
-- The rank C trial's armored troll now fights you if you're in the Dawnguard (Vohd in Caralion's quest too).
-- Trial creatures and Vohd now stay near their spot instead of wandering off.
-- The hall's barkeeper counts as an innkeeper for other mods that look for it (by request)
-- Other mods' decorations that clipped with the hall are now properly hidden. For example, Ancient Land's Snow Elf archway no longer clips with the Riverwood hall.
-- Vanilla's roadside adventurers no longer count as Guild members (since the mod now has its own).
-- Number of dungeons left to clear and report now shown in Guild Secrets quest.
-- Cleaned-up logging.
-- Misc. stability improvements.
-
-## 2.0.0-beta.3
-
-**Fixes & Improvements**
-- Notices that sit untaken on The Notice Board now get refreshed (MCM option for how often).
-- Fixed a rare crash when adventurers leave the hall.
-- Followers no longer get stuck around Riverwood's west street (navmesh cleanup).
-- Serana can now be registered at the counter during the Dawnguard questline.
-- Hall windows no longer glare white with Lux installed.
-- AG hall plugin is now fully translatable with just Strings files, so translations no longer need to replace the plugins.
-
-## 2.0.0-beta.2
-
-**Fixes & Improvements**
-- Fix for hang on game load issue
-- Reduced zip size
-- Small performance improvements inside of the hall
-
-## 2.0.0-beta.1
-
-**New**
-- New Quest: For those who reach the very top of the Guild. What's next after S?
-- New Quest: Nessa has a story of her own; can you help her become an adventurer?  (HINT: ask her about her bow once you're at least rank C.)
-- Appraisal II now gives additional info about dungeons (enemy types and numbers)
-- New console commands: `ag show`, `ag add`, and `ag set`.  Now you can use the console to adjust your rep, merit, and more!
-
-**Changes**
-- Promotion trials rebalanced.
-- Rework of random adventurers in Skyrim, and now some of them visit the hall.
-- Rework of bounties at all Guild counters.
-
-**Fixes & Improvements**
-- Complete rework of the front, back, and basement doors.  They work correctly now!
-- NPCs can correctly navigate in and out of the guild hall now.
-- Weather outside is correctly carried inside.
-- Better controller navigation on the board and counter.
-- Fixed the dragon's anchor for the S-rank trial; now stays where it's supposed to be.
-- Complete rework of guild box generation - item types, quality, & blessings all improved (and more quickly).
-- Followers no longer drop through the hall's front steps on the way out and NPCs outside shouldn't get trapped by the mesh either.
-- Various navmesh fixes and improvements.
-- Numerous tweaks & fixes to the hall itself.
-
-## 2.0.0-alpha.4
-
-**New**
-- Second optional location for the guild hall. The same hall on the snowy hillside on the road to the Thalmor Embassy north of Solitude.
-- Rerun the FOMOD to switch. Switching the hall's location on an existing save takes the old hall down and puts the new one up.
-- The Guild Hall has a map marker.
-- New MCM toggle (System > Work one rank above): take missives, notices and dungeon intel one rank above your own. Off by default.
-- Various improvements to the hall.
-- Hall residents walk to the training room before practice, and Marius coaches them at the dummies and targets.
-- Marius finally looks his age.
-
-**Fixes**
-- Better hall lighting for vanilla setups without Light Limit Fix.
-- Followers path more reliably on the hall's outside stairs.
-- Fixed the hall's timber frame poking up through the roof at the eaves.
-- Hall folk no longer get stuck in a conversation that never ends (e.g. when the other speaker walked off).
-- Followers no longer get pulled into hall banter, and seated banter waits until both are sitting.
-- Misc. fixes for coc and the doors.
-
-## 2.0.0-alpha.3
-
-**Fixes**
-- Fixed guild hall navmesh compatibility with tree and rock mods that change how NPCs path around them.
-- Fixed and optimized some issues with the hall clean-up code which removes trees, rocks, and objects which would conflict with the guild hall.
-- Footsteps and music fixed inside the guild hall.
-
-## 2.0.0-alpha.2
-
-**Fixes**
-- Fixed a crash near the Guild Hall with tree or rock mods that change how NPCs path around them (common in large load orders).
-  - With those mods, followers can't use the hall's outside stairs and terrace for now; a proper fix is in the works.
-
-## 2.0.0-alpha.1
-
-**New**
-- The Guild Hall: the Adventurers Guild's own hall next to Riverwood
-- New guild NPCs
-- New guild quests (more to come!)
-  - includes trials for being promoted to the next rank (w/ guild hall only)
-- Other adventuring parties (including a leaderboard in the guild hall)
-
-**Other Changes**
-- FOMOD installer lets you choose: the dedicated Guild Hall, or no standalone hall.
+- The Guild Hall: the Adventurers Guild's own hall, next to Riverwood or on the snowy hillside north of Solitude.
+  - Optional: the FOMOD lets you choose the hall and where it stands, or no hall. Rerun it to switch.
   - With the hall installed, registration and promotions happen at the hall. Without it, the inns handle everything as before.
-- New voice pipeline for high quality voiced lines
-  - not all voiced lines re-recorded yet; guards for example still have the recordings from 1.6 at the moment
-- Supports Magelight UI now.
-  - You can use this instead of Prisma UI now; but the mod should continue working with either
-
-## 1.6.3
-
-**Balance Changes**
-- Reputation needed for each rank raised: D 150, C 550, B 1400, A 2800, S 5000.
-- Dungeon reports pay less Reputation: E 8, D 15, C 30, B 55, A 65, S 100.
-
-**Improvements & QoL**
-- New MCM slider (System > Reputation for ranks): scale the Reputation each rank needs, 50% to 200%, for games that level faster or slower.
-- New MCM toggle (System > Work one rank above): take missives, notices and dungeon intel one rank above your own. Off by default.
+  - A lively tavern, a guild board with work from every hold, a leader board for the adventuring parties, and more to find.
+  - Optional 4K texture pack.
+- New guild NPCs with their own voices, stories and daily lives.
+- New guild quests, including trials for being promoted to the next rank (w/ guild hall only).
+  - Nessa has a story of her own; can you help her become an adventurer?
+  - And for those who reach the very top of the Guild: what's next after S?
+- NPC adventurers and parties, out on the roads and visiting the guild hall. You can meet the parties on the leader board, too.
+  - Recruit them, trade with them, help them in a fight, tag along on a job, or get challenged to a fight.
+- Townsfolk Requests (reqs SkyrimNet 1.4+): a new tab on the counter's Quests page lists people in each hold who have work for an adventurer. - thanks to Min!
+- Request a new bounty from a hold's Jarl at any Guild counter.
+- Crimes against the Guild now have consequences.
+- The jarl of Whiterun recognizes the guild hall in Riverwood during the main quest.
+- Appraisal II now gives additional info about dungeons (enemy types and numbers).
+- Magelight UI support: use it instead of Prisma UI if you like. The mod works with either, but Magelight is the new default.
+- SkyrimNet & CHIM: NPCs know the hall, its people and the adventuring parties. Ask adventurers to join you, trade, or take you along on a job.
+- Support for Missives 2026 (but NOT the ESL version), Missives for the Good Guys 1.41 and Missives for the Bad Guys 1.25.
+- New MCM options: scale the Reputation each rank needs, work one rank above your own, how often untaken notices refresh, and a page for the NPC adventurers.
+- New console commands: `ag show`, `ag add`, and `ag set`.
 
 **Changes**
 - Innkeepers and NPCs across Skyrim re-voiced, each in a voice cloned from their own lines.
-- Fewer NPC lines: about 350 of the weaker and repetitive ones are cut, so what is left comes up less often and sounds fresher.
+- Fewer NPC lines: the weaker and repetitive ones are cut, so what is left sounds fresher.
+- Ranks take more Reputation to reach, and dungeon reports pay less of it.
+- Guild Boxes reworked: better item types, quality and blessings. Your first box of each kind is on the Guild.
+- Vanilla's roadside adventurers no longer count as Guild members (since the mod now has its own).
+- Translations now only need Strings files; they no longer replace the plugins.
 
-**Fixes/Bugs**
+**Fixes**
+- Fixed a crash at a guild counter or when saving with mods that use accented letters in names not encoded in UTF-8 (e.g. Kingdom of the Pale).
+- Missives you never took no longer cost reputation or land you a bounty, and you only lose reputation for the ones you fail yourself.
+- Vampire missives point the right way after Dawnguard. (in-mod patch for Missives bug)
+- Quest companions (e.g. Erandur) no longer join the Guild just for tagging along on their quest.
+- Miraak can now join the guild if you have a mod that turns them into a follower.
+- On a controller, the highlight at the counter no longer skips rows.
 - Fixed Elda's inn being called Candlelight Hall instead of Candlehearth Hall.
-- Fixed a crash opening a guild counter, or saving, when a mod gives a name an accented letter its plugin doesn't store as UTF-8 (Kingdom of the Pale's Thane Begjær at the Dawnstar counter).
 
 ## 1.6.2
 

@@ -24,6 +24,7 @@ namespace AG::NamedParties
 
 	bool        IsNamed(RE::Actor* a_actor);    // a named party's leader or crew (AGAdvNamedFaction)
 	bool        IsLeader(RE::Actor* a_actor);   // a named party's leader
+	std::string LeaderOf(RE::Actor* a_actor);   // the id of the party they lead (named_parties.json), "" for anyone else
 	void        Leave(RE::Actor* a_actor);      // Recruit: a crew member who left the party to follow the player
 	std::string NameOf(RE::Actor* a_actor);     // the party's name on the board ("" for none)
 	void        OffStage(RE::Actor* a_actor);   // taken away (Visitors' Remove): disabled and kept, never deleted

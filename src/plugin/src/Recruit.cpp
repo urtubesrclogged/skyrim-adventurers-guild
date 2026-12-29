@@ -5,6 +5,7 @@
 
 #include "Recruit.h"
 #include "AdvActions.h"
+#include "BioSeeds.h"
 #include "MemberCards.h"
 #include "NamedParties.h"
 
@@ -820,6 +821,7 @@ namespace AG::Recruit
 			// and taken away as any adventurer
 			if (NamedParties::IsNamed(a_old)) NamedParties::Leave(a_old);
 			MemberCards::Transfer(a_old, a);
+			BioSeeds::Carry(a_old, a);   // the same past
 			Visitors::QuitParty(a_old);   // (left it themselves: one who led it hands the lead on)
 			Visitors::Forget(a_old);
 			Roads::Forget(a_old);

@@ -3,6 +3,7 @@
 // Free software under the GNU GPL v3 or later, with the additional permissions in EXCEPTIONS.md. NO WARRANTY.
 // See LICENSE and EXCEPTIONS.md at the repository root: https://github.com/urtubesrclogged/skyrim-adventurers-guild
 #include "AdvActions.h"
+#include "BioSeeds.h"
 #include "Guild.h"
 #include "Recruit.h"
 #include "TagAlong.h"
@@ -147,6 +148,7 @@ namespace AG::AdvActions
 				[](RE::Actor* a) { return TagWord(Snap(a).tag); });
 		SKSE::log::info("AdvActions: SkyrimNet plugin API v{}: the adventurers' decorators {}", PublicGetVersion ? PublicGetVersion() : 0,
 			ok ? "registered" : "NOT all registered (a name taken?)");
+		BioSeeds::Register();
 	}
 
 	void Beat()
@@ -205,6 +207,6 @@ namespace AG::AdvActions
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
 			out += fmt::format("\n{:08X} {}: join {}, trade {}, job {}, tag {}", id, a ? a->GetDisplayFullName() : "?", s.join, s.trade ? 1 : 0, s.job, s.tag);
 		}
-		return out;
+		return out + "\n" + BioSeeds::Describe();
 	}
 }

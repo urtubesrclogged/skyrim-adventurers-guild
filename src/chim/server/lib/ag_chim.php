@@ -401,6 +401,17 @@ function agChimInjectPrompt(): void
         if (($me['note'] ?? '') !== '') {
             $own[] = (string)$me['note'];
         }
+        // a random adventurer's past and flavours (the DLL's bio seed: near[].seed, near[].flavour), as SkyrimNet's 0027
+        if (($me['seed'] ?? '') !== '') {
+            $own[] = 'Their past: ' . $me['seed'] . ' (their own story in outline: the people, places and details it leaves open are theirs to fill in, and stay as first told; background, mention only when it is relevant)';
+            if (($me['flavour'] ?? '') !== '') {
+                $own[] = (string)$me['flavour'] . ' (background; mention only when it is relevant)';
+            }
+        }
+        // a named party's leader: their written bio, by line (near[].bio)
+        foreach ((array)($me['bio'] ?? []) as $line) {
+            $own[] = (string)$line;
+        }
         $tie = (int)($me['tie'] ?? -1);
         $party = $state['party'] ?? [];
         if ($tie >= 0 && $tie <= 4 && !empty($party['party'])) {

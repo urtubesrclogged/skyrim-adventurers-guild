@@ -391,8 +391,11 @@ namespace AG::UiHost
 		if (g_kind != Kind::kMagelight) return;
 		// an entry still waiting is withdrawn (no events follow); one that ran is released, and its exit is ours
 		if (g_ml->QueryCapability("uiModeCancel") == 1 && g_ml->CancelUIModeRequest(g_mod) == ML::Result::Ok) return;
-		++e->releases;
-		if (g_ml->ReleaseUIMode(g_mod) != ML::Result::Ok) --e->releases;  // it had none (Magelight UI already ended it)
+		// Counted only while UI mode is on: once Magelight UI has ended it (Escape, B/Y, a load, a refusal) the release
+		// still answers Ok but no exit follows, and a count left over would swallow the next exit we did not ask for.
+		const bool exitComing = g_ml->IsUIModeActive();
+		if (exitComing) ++e->releases;
+		if (g_ml->ReleaseUIMode(g_mod) != ML::Result::Ok && exitComing) --e->releases;  // not ours to end
 	}
 
 	void KeepAbove(Handle a_top, Handle a_below)

@@ -504,9 +504,8 @@ var prompts = dlg["prompts"]!;
 // payNow (the replacement guild card): the fee is in the player's own line, so there is no ask and no second choice.
 // The liaison line (DLL acts on it) plays if the player has the gold, else "<role>:nofee", both in the one topic.
 // hall (2.0; registration, promotion): while that global is 1 the business is the Guild Hall's alone. Every line of the
-// topic, the "Of course." twins and the referrals included, needs it at 0, so no innkeeper offers the choice then
-// (no new lines for anyone outside the hall for now; the quest, the board's notice and the alerts
-// point to the hall). A liaison's optional "<role>Hall" line would answer instead, sending the player there.
+// topic, the "Of course." twins and the plain referrals included, needs it at 0. A liaison's "<role>Hall" line and a referral's
+// 'lineHall' answer instead, sending the player there (they name no place: the hall has two sites); without one the choice is not offered.
 // topLevel false (2.0): the topic is a choice under "I have guild business." (its menu, below),
 // not in the top list. business: the representative's own line answers "I have guild business." and offers that menu.
 void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodbyeForLiaison, ConditionFloat[] state, bool referrals,
@@ -556,7 +555,7 @@ void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodb
         if (su["cell"] is JsonNode cell) c.Add(InCell(KeyFk(cell.GetValue<string>()), true));
         return c;
     }
-    DialogResponses Info(DialogTopic t, string key, string[] lines, bool goodbye, IEnumerable<Condition> who, bool hallLine = false)
+    DialogResponses Info(DialogTopic t, string key, string[] lines, bool goodbye, IEnumerable<Condition> who, bool? hallLine = false)
     {
         var info = new DialogResponses(FK(InfoId(key)), Rel)
         {
@@ -568,7 +567,7 @@ void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodb
         info.Conditions.Add(GlobalIs(gRepLines, 1));  // first, so it is ANDed with everything after it, OR groups included
         foreach (var c in who) info.Conditions.Add(c);
         foreach (var c in state) info.Conditions.Add(c);
-        if (hall is not null) info.Conditions.Add(GlobalIs(hall, hallLine ? 1 : 0));
+        if (hall is not null && hallLine is bool atHall) info.Conditions.Add(GlobalIs(hall, atHall ? 1 : 0));  // (null: who has it)
         if (prevOf.TryGetValue(t, out var prev)) info.PreviousDialog = new FormLinkNullable<IDialogResponsesGetter>(prev.FormKey);
         t.Responses.Add(info);
         prevOf[t] = info;
@@ -756,14 +755,21 @@ void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodb
             }
             // a second line for the same people (after their innkeeper's death) needs its own key
             var gk = $"{role}:{kind}:{g["npcs"]![0]!.GetValue<string>()}" + (g["whenDead"] is JsonNode dd ? ":after" + dd.GetValue<string>() : "");
-            // (2.0) 'lineHall': what they say instead while the Guild Hall stands at Riverwood (AG_GuildHallSiteGlobal 1), when
-            // the line is about where Guild business is done and names that hall's place; the plain line plays at any other site
-            // and without the hall
-            if (g["lineHall"] is JsonNode lh)
-            {
-                Info(topic, gk + ":hall", new[] { lh.GetValue<string>() }, false, conds.Append(GlobalIs(gHallSite, 1)).ToList());
-                conds.Add(GlobalIsNot(gHallSite, 1));
-            }
+            // (2.0) 'lineHall' / 'lineHallSolitude': what they say instead while the Guild Hall stands at Riverwood / near Solitude
+            // (AG_GuildHallSiteGlobal 1 / 2). It sends the player to the hall and names no place, so it also answers
+            // while the topic's business is the hall's alone, at either site. The plain line plays otherwise.
+            foreach (var (field, suffix, site) in new[] { ("lineHall", ":hall", 1), ("lineHallSolitude", ":hall:solitude", 2) })
+                if (g[field] is JsonNode lh)
+                {
+                    var who = conds.Append(GlobalIs(gHallSite, site)).ToList();
+                    if (hall is not null)
+                    {
+                        who[^1].Flags |= Condition.Flag.OR;
+                        who.Add(GlobalIs(hall, 1));
+                    }
+                    Info(topic, gk + suffix, new[] { lh.GetValue<string>() }, false, who, hallLine: null);
+                    conds.Add(GlobalIsNot(gHallSite, site));
+                }
             Info(topic, gk, new[] { g["line"]!.GetValue<string>() }, false, conds);
         }
         foreach (var g in dlg["staff"]!.AsArray()) Group("staff", g!);
@@ -778,10 +784,10 @@ void MakeTopic(uint branchId, uint topicId, string stem, string role, bool goodb
             InFaction(Skyrim.Faction.JobInnkeeperFaction.FormKey),
             new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 0, Data = new GetPlayerTeammateConditionData() },
             notFollowing, notExcluded };
-        if (dlg["genericHall"] is JsonNode gh)   // (2.0) with the Guild Hall at Riverwood (site 1), the hall is named too
+        if (dlg["genericHall"] is JsonNode gh)   // (2.0) with the Guild Hall installed, at either site, the hall is named too
         {
-            Info(topic, $"{role}:generic:hall", new[] { gh.GetValue<string>() }, false, genericWho.Append(GlobalIs(gHallSite, 1)).ToList());
-            genericWho.Add(GlobalIsNot(gHallSite, 1));
+            Info(topic, $"{role}:generic:hall", new[] { gh.GetValue<string>() }, false, genericWho.Append(GlobalIs(gHallInstalled, 1)).ToList());
+            genericWho.Add(GlobalIs(gHallInstalled, 0));
         }
         Info(topic, $"{role}:generic", new[] { dlg["generic"]!.GetValue<string>() }, false, genericWho);
     }

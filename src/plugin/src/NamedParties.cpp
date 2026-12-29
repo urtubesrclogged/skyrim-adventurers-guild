@@ -652,12 +652,15 @@ namespace AG::NamedParties
 		return a_actor && f && a_actor->IsInFaction(f);
 	}
 
-	bool IsLeader(RE::Actor* a_actor)
+	bool IsLeader(RE::Actor* a_actor) { return !LeaderOf(a_actor).empty(); }
+
+	std::string LeaderOf(RE::Actor* a_actor)
 	{
 		// (no lock: the leaders' records are fixed once the table is read; Recruit asks from under its own lock)
 		auto* base = a_actor ? a_actor->GetActorBase() : nullptr;
-		if (!base) return false;
-		return std::ranges::any_of(g_parties, [&](const Party& p) { auto* npc = Hall<RE::TESNPC>(p.leader); return npc && npc == base; });
+		if (!base) return {};
+		const auto it = std::ranges::find_if(g_parties, [&](const Party& p) { auto* npc = Hall<RE::TESNPC>(p.leader); return npc && npc == base; });
+		return it != g_parties.end() ? it->id : std::string();
 	}
 
 	void Leave(RE::Actor* a_actor)

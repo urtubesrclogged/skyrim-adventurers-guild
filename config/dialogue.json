@@ -1,6 +1,6 @@
 {
  "_comment": "All Adventurers Guild innkeeper dialogue. tools/EspGen turns this into dialogue records (INFO FormIDs are pinned in dialogue.ids.json, which voice files are named after - never renumber). The voice pipeline reads the same file. Keep lines short: they will be voiced.",
- "_liaisons": "Optional 'whenGlobal': {global, <role>: lines} replaces a role's lines while that global is 1 (the DLL keeps it: AG_MissivesSolstheimGlobal = Raven Rock has the missive board of Missives - Worldspace Additions). The Guild keeps a counter only at the inn of each hold capital, the towns that have a Missives board. Only these innkeepers register, promote and open the counter. While registration / promotion is the Guild Hall's alone (2.0, MCM > Guild Hall, AG_HallRegistrationGlobal / AG_HallPromotionGlobal), no innkeeper offers it (no new lines outside the hall for now); an optional 'registerHall' / 'promoteHall' line (also inside 'afterQuest') would answer instead, sending the player to the hall. Optional per liaison: '<role>Ask' (their own fee ask), 'businessByRank' (business line by the player's rank: C, B, A, S; the plain 'business' line covers the ranks that have none), 'businessExtra' (more business lines for any rank) and 'businessByRankExtra' (one more for a rank); the game picks at random among the business lines that fit, 'afterQuest' {quest, <role>: lines} (replaces those lines once the quest is completed). 'replace': what they say handing over a replacement guild card (the topic is only offered to a member who carries no card; the fee is in the player's line, so there is no ask). 'successor' {of, quest, alias, ref, cell}: this NPC keeps the counter once the liaison they follow is dead, whoever runs the inn (with the Unofficial Patch Mikael takes the Bannered Mare over, not Ysolda). quest + alias = the hold's Dialogue quest and its Innkeeper alias ('Plugin|0xID', number): the game swaps the backup in when the innkeeper dies, which is how the DLL knows. ref = the successor's own reference; cell = the inn: they do Guild business only there, and 'away' is what they say anywhere else. The DLL adds them to AG_GuildLiaisonFaction, and every line of theirs waits for that.",
+ "_liaisons": "Optional 'whenGlobal': {global, <role>: lines} replaces a role's lines while that global is 1 (the DLL keeps it: AG_MissivesSolstheimGlobal = Raven Rock has the missive board of Missives - Worldspace Additions). The Guild keeps a counter only at the inn of each hold capital, the towns that have a Missives board. Only these innkeepers register, promote and open the counter. While registration / promotion is the Guild Hall's alone (2.0, MCM > Guild Hall, AG_HallRegistrationGlobal / AG_HallPromotionGlobal), the innkeeper's 'registerHall' / 'promoteHall' line (also inside 'afterQuest') answers instead, sending the player to the hall, and an innkeeper without one does not offer it. It names no place, as the hall has two sites. Optional per liaison: '<role>Ask' (their own fee ask), 'businessByRank' (business line by the player's rank: C, B, A, S; the plain 'business' line covers the ranks that have none), 'businessExtra' (more business lines for any rank) and 'businessByRankExtra' (one more for a rank); the game picks at random among the business lines that fit, 'afterQuest' {quest, <role>: lines} (replaces those lines once the quest is completed). 'replace': what they say handing over a replacement guild card (the topic is only offered to a member who carries no card; the fee is in the player's line, so there is no ask). 'successor' {of, quest, alias, ref, cell}: this NPC keeps the counter once the liaison they follow is dead, whoever runs the inn (with the Unofficial Patch Mikael takes the Bannered Mare over, not Ysolda). quest + alias = the hold's Dialogue quest and its Innkeeper alias ('Plugin|0xID', number): the game swaps the backup in when the innkeeper dies, which is how the DLL knows. ref = the successor's own reference; cell = the inn: they do Guild business only there, and 'away' is what they say anywhere else. The DLL adds them to AG_GuildLiaisonFaction, and every line of theirs waits for that.",
  "liaisons": [
   {
    "npc": "Hulda",
@@ -14,6 +14,7 @@
    "city": "Whiterun",
    "inn": "the Bannered Mare",
    "register": "Welcome to the Adventurers Guild! Here's your guild card. The Companions will sneer, but the Guild pays on time, and the work's never dull.",
+   "registerHall": "That's done at the Guild Hall, love. Once you've a guild card, I can put work in your hands.",
    "business": "Guild business? Pull up a stool. Saadia, mind the bar.",
    "promoteAsk": "Let's see what the ledger says about you. Well, well! You've earned your next rank. There's just the Guild's fee to make it official.",
    "promote": "There, love. Congratulations. Here's your new card; now go and eat something hot before the next job finds you. It always does.",
@@ -46,6 +47,7 @@
    },
    "registerAsk": "Joining the Adventurers Guild? Smart. There's a small fee, and it's the best coin you'll spend this year.",
    "register": "Welcome to the Adventurers Guild! Here's your guild card. You bring in the work, I'll see we both profit by it.",
+   "registerHall": "I'd sign you up myself if I could. The Guild Hall does that. Have the fee ready.",
    "business": "Guild business? My favorite kind. What are you bringing me?",
    "promoteAsk": "Let me look at your record. Oh, that's a healthy one. You've earned your next rank. There's the Guild's fee, and then it's yours.",
    "promote": "Congratulations! I've updated your guild card. A higher rank means better-paying work. For both of us.",
@@ -70,6 +72,7 @@
    "city": "Solitude",
    "inn": "the Winking Skeever",
    "register": "Welcome to the Adventurers Guild! Here's your guild card. Solitude's never short of work, and now you're first in line.",
+   "registerHall": "An adventurer in the making! The place for that is the Guild Hall, friend. Rest your feet here before you go.",
    "business": "Adventurers Guild business, friend? Sit, relax. Whatever chased you here stops at my doorway.",
    "promoteAsk": "A step up? I'd say so. The East Empire clerks drink here, and they've stopped complaining about the roads. That's your doing. The Adventurers Guild asks its fee, and it's yours.",
    "promote": "Congratulations, friend. Here's your new card. Tonight you sit, relax, and let somebody else's troubles wait at the door.",
@@ -103,6 +106,7 @@
    },
    "registerAsk": "Joining the Adventurers Guild? Your funeral. There's a small fee first. There's always a fee.",
    "register": "Welcome to the Adventurers Guild. Here's your guild card. Try not to die before your first job. It's bad for business.",
+   "registerHall": "You want the Guild Hall, not me. They sign people up. I just keep the counter.",
    "business": "Guild business? Fine. Let's get it over with.",
    "promoteAsk": "Let's see the ledger. Well, look at that. You've earned your next rank. The Guild wants its fee first, naturally.",
    "promote": "Congratulations. I've updated your guild card. Go on, look pleased with yourself.",
@@ -127,6 +131,7 @@
    "city": "Windhelm",
    "inn": "Candlehearth Hall",
    "register": "Here's your guild card. You're an adventurer now, same as the ones who tramp snow up my stairs. Wipe your boots like they don't.",
+   "registerHall": "The Guild Hall sees to new adventurers. I see to them after, when you're ready to take a job here.",
    "business": "Come in out of the wind. If it's Adventurers Guild business, I'm listening. If it's a drink, the great room's upstairs.",
    "promoteAsk": "Moving up, you reckon. I hear things at this bar. Carters, guards, hunters off the steam fields. They've been saying your name. That'll do me. There's the fee.",
    "promote": "It's done. You'll find the work gets colder and the pay gets better. That's Eastmarch for you.",
@@ -160,6 +165,7 @@
    },
    "registerAsk": "Looking to join the Adventurers Guild? Good for you, good for you. There's a small fee, I'm sorry to say.",
    "register": "Welcome to the Adventurers Guild! Here's your guild card. Mind yourself out there, and come back for a hot meal.",
+   "registerHall": "Oh, I'm sorry, that's not up to me. It's the Guild Hall you want. Wrap up warm for the road.",
    "business": "Guild business? Sit down by the fire, and we'll see to it.",
    "promoteAsk": "Let me find my spectacles. There. Why, you've earned your next rank! There's the Guild's fee, and then it's done.",
    "promote": "Congratulations! I've updated your guild card. I'm proud of you, I truly am.",
@@ -184,6 +190,7 @@
    "city": "Riften",
    "inn": "the Bee and Barb",
    "register": "Welcome to the Guild. Here's your card. Keep your hands out of other people's pockets and you'll do fine.",
+   "registerHall": "Go to the Guild Hall and register there. If nothing else, it gets you out of this city.",
    "business": "Guild business. Good. At least one guild in Riften does its work in the open.",
    "promoteAsk": "Talen, bring me the ledger. Well. You've been busy, and the Guild noticed. The fee, and the rank is yours.",
    "promote": "Congratulations. Your guild card's updated. Try to stay alive long enough to enjoy it.",
@@ -217,6 +224,7 @@
    },
    "registerAsk": "You wish to join the Adventurers Guild? That is good. There is a small fee, as is the custom.",
    "register": "Welcome to the Adventurers Guild. Here is your guild card. Keerava kept this counter with care. I will do the same.",
+   "registerHall": "For that, you must visit the Guild Hall. May I offer you a drink before the road?",
    "business": "Guild business? Of course. I am at your service.",
    "promoteAsk": "Allow me to consult the ledger. Yes. You have earned your next rank. There is the Guild's fee, and then it is yours.",
    "promote": "Congratulations. I have updated your guild card. Keerava would have been pleased.",
@@ -241,6 +249,7 @@
    "city": "Markarth",
    "inn": "the Silver-Blood Inn",
    "register": "Welcome to the Guild. Your card, friend. Mind the Silver-Bloods, they own this inn and the Guild's rent too.",
+   "registerHall": "Ah, no, not here, friend. They sign folk on at the Guild Hall. Some days I'd go with you.",
    "business": "Guild business, yes. Quickly now, before someone important walks in.",
    "promoteAsk": "Let me check the ledger. You've earned your next rank, friend. Pay the fee and we'll make it official, quietly.",
    "promote": "Congratulations. Your guild card's updated. Wear the new rank carefully in this city.",
@@ -267,6 +276,7 @@
    "city": "Falkreath",
    "inn": "the Dead Man's Drink",
    "register": "Welcome to the Guild. Here's your card. Falkreath has more graves than guests, so try not to add to them.",
+   "registerHall": "They'll take your name at the Guild Hall, dear. Bring me back some gossip, won't you?",
    "business": "Guild business. Good. Better you than the undertaker.",
    "promoteAsk": "Let's see if the ledger has you marked for promotion or the graveyard. Promotion! Good for you. Pay the fee and I'll write it in.",
    "promote": "Congratulations! Your guild card's updated. And you're still breathing. Rare, for Falkreath.",
@@ -294,6 +304,7 @@
    "city": "Morthal",
    "inn": "the Moorside Inn",
    "register": "Welcome to the Guild! Here's your card. Morthal's lucky to have you.",
+   "registerHall": "You'd sign up at the Guild Hall. Keep to the road till you're clear of the marsh.",
    "business": "Guild business. Come closer, folk in Morthal like to listen.",
    "promoteAsk": "Let me check the ledger. Morthal doesn't see many rise this far, but you have. There's a small fee, then it's official.",
    "promote": "Congratulations! I've updated your guild card. Morthal's proud of you, even if it won't say so.",
@@ -322,6 +333,7 @@
    "city": "Dawnstar",
    "inn": "the Windpeak Inn",
    "register": "There, you're in. Here's your guild card. Nobody sleeps in Dawnstar lately anyway, might as well work.",
+   "registerHall": "Joining up? They see to that at the Guild Hall. Take a room first, if you need one.",
    "business": "Guild business at this hour? Not like anyone's sleeping. Go on.",
    "promoteAsk": "Karita, fetch the lamp. Well, look at that. You've earned your next rank. Pay the fee and I'll mark it down.",
    "promote": "Congratulations. Your guild card's updated. Maybe now you'll sleep better than the rest of us.",
@@ -359,6 +371,7 @@
    "city": "Winterhold",
    "inn": "the Frozen Hearth",
    "register": "Welcome to the Guild! Your card. The counter's the only thing in Winterhold still standing that isn't the College.",
+   "registerHall": "Most who ask me about joining something mean the College! Adventurers join at the Guild Hall.",
    "business": "Guild business. Most of it comes from the College, mages who won't leave their tower.",
    "promoteAsk": "Haran, where did we put that book? Ah, you've earned a promotion! The Guild just wants its fee first.",
    "promote": "Congratulations! Your guild card's updated. Most exciting thing to happen here since the Collapse.",
@@ -384,6 +397,7 @@
    "city": "Raven Rock",
    "inn": "the Retching Netch",
    "register": "I know everyone in Raven Rock, and they know me. Now they'll know you too. It's in the ledger. Take your guild card, adventurer.",
+   "registerHall": "Not on this island, outlander. The Guild Hall's over in Skyrim. Have a drink with me before you sail.",
    "business": "This end of the bar, then, away from the sujamma. Adventurers Guild business goes better sober. Mostly.",
    "promoteAsk": "Sit. I want to read this page properly. Azura knows I've poured for people who did less and bragged more. The Adventurers Guild takes its fee, and I get to write in the new letter.",
    "promote": "There. I've changed the letter on your guild card. I've changed it in the story I tell about you, too.",
@@ -483,14 +497,14 @@
    "line": "Valga handled the Adventurers Guild's business. With her gone there's no counter in Falkreath. You'll have to ride to another hold."
   }
  ],
- "_referrals": "Innkeepers outside the hold capitals: no counter, but they know where to send you.",
+ "_referrals": "Innkeepers outside the hold capitals: no counter, but they know where to send you. 'lineHall' / 'lineHallSolitude' (2.0): said instead while the Guild Hall stands at Riverwood / near Solitude (AG_GuildHallSiteGlobal 1 / 2), and at either site to someone who asks to register while that is the hall's alone. It names no place.",
  "referrals": [
   {
    "npcs": [
     "Orgnar"
    ],
    "line": "Guild business goes to one of the city inns. The Bannered Mare in Whiterun is the nearest one from here.",
-   "lineHall": "Guild business? Up the hill. They've a whole hall for it."
+   "lineHall": "Take it to the Guild Hall or another inn. Can't help you with that, but let me know if you want food. I got food."
   },
   {
    "npcs": [
@@ -515,7 +529,8 @@
    "npcs": [
     "Faida"
    ],
-   "line": "The Winking Skeever in Solitude handles Guild business. Just follow the road across the bridge."
+   "line": "The Winking Skeever in Solitude handles Guild business. Follow the road north-east, to the city on the arch.",
+   "lineHallSolitude": "The Guild Hall will help you with that. Running this tavern's trouble enough for me."
   },
   {
    "npcs": [
@@ -544,7 +559,7 @@
  ],
  "_generic": "Any other innkeeper, including ones added by other mods (anyone in JobInnkeeperFaction), unless they are travelling with the player as a follower.",
  "generic": "The Adventurers Guild keeps its counters in the hold capitals, near the missive boards. You won't find one out here.",
- "genericHall": "No Guild counter here. Try the guild hall in Riverwood, or an inn in one of the hold capitals.",
+ "genericHall": "No Guild counter here. Try the Guild Hall, or an inn in one of the hold capitals.",
  "_stampKeepers": "Hold stamps (1.5.0). 'stamped' on a liaison: what she says, unasked, as her counter closes after she has stamped the card (an Idle line the DLL has her say, locked by AG_StampSayGlobal). 'replaceStamped': her reply to the replacement request when her hold's stamp is earned (the new card is stamped at once). stampKeepers: whoever takes over an inn whose counter closed with its liaison keeps the liaison's stamp and puts it on a card on request, nothing else; 'of' is the dead liaison. The DLL marks the keeper (AG_StampDueFaction) while the stamp is earned, not on the card, and the card is in hand.",
  "stampKeepers": [
   {
