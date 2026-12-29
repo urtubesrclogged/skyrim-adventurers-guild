@@ -1219,7 +1219,13 @@ foreach (var n in sched.GetProperty("npcs").EnumerateObject())
         pk.ScheduleDayOfWeek = days is null ? Package.DayOfWeek.Any : Enum.Parse<Package.DayOfWeek>(days);
         var (at, r) = Where(where, kind, radius, orElse, orElseRadius);
         if (kind is "lean" or "use" or "sit")
+        {
             pk.Data.Values.OfType<PackageDataTarget>().First().Target = new PackageTargetSpecificReference { Reference = new FormLink<IPlacedGetter>(at) };
+            // sit: where its Sit template looks for the seat and travels meanwhile. As the jarls' own, the seat itself
+            // (the source's is Windhelm's throne); the source's radius
+            foreach (var pl in pk.Data.Values.OfType<PackageDataLocation>())
+                pl.Location = new LocationTargetRadius { Target = new LocationTarget { Link = new FormLink<IPlacedGetter>(at) }, Radius = pl.Location.Radius };
+        }
         else if (kind is "train" or "archery")
         {
             // vanilla's inputs: 3 Use Weapon Location (the stand, radius 32 as vanilla's), 4 Target to Attack and 28 Trigger Ref
@@ -8345,6 +8351,25 @@ InIds(0x2240u, 0x2280u, "Marius's practice idles", () =>
         t.Responses.Add(info);
     }
     Console.WriteLine($"hall's stamps: {gRest.EditorID} {gRest.FormKey.ID:X}, {t.EditorID} with {t.Responses.Count} answers");
+}
+
+// Every reference a package names (its targets and its places) is persistent, as all of Skyrim.esm's are: a seat or a bed
+// the hall placed as temporary moves to its cell's persistent ones, under its own ID
+if (merge)
+{
+    var named = new HashSet<FormKey>();
+    foreach (var d in mod.Packages.SelectMany(p => p.Data.Values))
+    {
+        if (d is PackageDataTarget { Target: PackageTargetSpecificReference sr }) named.Add(sr.Reference.FormKey);
+        if (d is PackageDataLocation { Location.Target: LocationTarget lt }) named.Add(lt.Link.FormKey);
+    }
+    var moved = new List<string>();
+    foreach (var c in mod.Cells.Records.SelectMany(b => b.SubBlocks).SelectMany(b => b.Cells))
+        foreach (var o in c.Temporary.OfType<PlacedObject>().Where(o => named.Contains(o.FormKey)).ToList())
+        {
+            c.Temporary.Remove(o); o.MajorRecordFlagsRaw |= 0x400; c.Persistent.Add(o); moved.Add(o.EditorID ?? $"{o.FormKey.ID:X}");
+        }
+    Console.WriteLine($"package targets made persistent: {moved.Count} ({string.Join(", ", moved)})");
 }
 
 mod.WriteToBinary(outPath, new BinaryWriteParameters { ModKey = ModKeyOption.CorrectToPath, MastersListContent = MastersListContentOption.Iterate, MastersListOrdering = new MastersListOrderingByLoadOrder(loadOrder) });

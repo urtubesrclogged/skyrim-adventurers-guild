@@ -47,6 +47,8 @@ named="$here/build/named_parties.json"
 # the High Poly Head face records, paired with the people they carry a face for (npcgen's; Faces.cpp reads it)
 hphf="$here/build/hph_faces.json"
 [ -s "$hphf" ] || { echo "merge_npcs: npcgen wrote no $hphf; nothing merged"; exit 1; }
+# no empty sound links, and every package's target or place a persistent reference of its own
+python "$here/../../EspGen/check_plugin_links.py" "$out" || { echo "merge_npcs: LINK GATE: nothing merged"; exit 1; }
 mv "$esp" "$esp.unmerged"
 cp "$out" "$esp"
 mkdir -p "$dir/SKSE/Plugins/AdventurersGuild/Hall"; cp "$strength" "$named" "$hphf" "$dir/SKSE/Plugins/AdventurersGuild/Hall/"

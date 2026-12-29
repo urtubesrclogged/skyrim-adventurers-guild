@@ -33,6 +33,8 @@ if (-not $Only -or $Only -eq "esp") {
   $env:MISSIVES_ESL_ESP = $cfg["MISSIVES_ESL_ESP"]    # optional: regenerates missives_esl.json (Missives 2026's esl/Missives.esp)
   dotnet run -c Release --project "$root\tools\EspGen" -- "$root\build\esp" "$root\config\SKSE\Plugins\AdventurersGuild" (Need "MISSIVES_ESP")
   if ($LASTEXITCODE -ne 0) { throw "EspGen failed" }
+  python "$root\tools\EspGen\check_plugin_links.py" "$root\build\esp\AdventurersGuild.esp"
+  if ($LASTEXITCODE -ne 0) { throw "the plugin's links (tools/EspGen/check_plugin_links.py)" }
   # (2026-11-25) the plugin localized, as Skyrim.esm is (tools/Localize): build\esp\loc holds the shipped plugin and its Strings
   # files; the plain one stays in build\esp, which the hall's build and the checks read
   dotnet run -c Release --project "$root\tools\Localize" -- "$root\build\esp\AdventurersGuild.esp" "$root\build\esp\loc"

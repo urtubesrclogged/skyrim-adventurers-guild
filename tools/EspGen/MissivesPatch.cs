@@ -457,14 +457,14 @@ static class MissivesPatch
                     Name = baseName + $" [Rank {Letter(rank)}]",
                     Model = source.Model?.DeepCopy(),
                     BookText = source.BookText.DeepCopy(),
-                    PickUpSound = source.PickUpSound is { } pu ? new FormLinkNullable<ISoundDescriptorGetter>(pu.FormKey) : null,
-                    PutDownSound = source.PutDownSound is { } pd ? new FormLinkNullable<ISoundDescriptorGetter>(pd.FormKey) : null,
+                    PickUpSound = source.PickUpSound.AsNullable(),
+                    PutDownSound = source.PutDownSound.AsNullable(),
                     Flags = source.Flags,
                     Type = source.Type,
                     Teaches = source.Teaches?.DeepCopy(),
                     Value = source.Value,
                     Weight = source.Weight,
-                    InventoryArt = source.InventoryArt is { } ia ? new FormLinkNullable<IStaticGetter>(ia.FormKey) : null,
+                    InventoryArt = source.InventoryArt.AsNullable(),
                     Description = source.Description.DeepCopy(),
                     // Missives' own notes have no size (all zeros), and an item with no size goes through the floor when
                     // dropped (Program.cs, PaperBounds): the copy is given a sheet of paper's unless the original has one
