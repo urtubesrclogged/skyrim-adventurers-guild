@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AdventurersGuild VERSION 2.0.0 LANGUAGES CXX)  # the mod's version: the DLL reports it, package.sh names the zip after it
+project(AdventurersGuild VERSION 2.0.1 LANGUAGES CXX)  # the mod's version: the DLL reports it, package.sh names the zip after it
 # The pre-release label, part of the version wherever it is shown (AG's log, CHIM's data, package.sh's zip and installer):
 # "-alpha.N", then "-beta.N", until 2.0.0 is published, then "" (bumped per published pre-release). The
 # environment variable AG_VERSION_LABEL, if set when CMake configures, overrides it for that build.
