@@ -231,5 +231,10 @@ rm -rf "$W/loc"; (cd "$AG_ROOT" && timeout 600 dotnet run -c Release --project t
   || { tail -3 "$L/localize.log"; fail "localizing the plugin (log: localize.log)"; }
 cp "$W/loc/$ESP" "$HALL_BUILD/$ESP" && rm -rf "$HALL_BUILD/Strings" && cp -r "$W/loc/Strings" "$HALL_BUILD/Strings" || fail "the localized plugin"
 stamp "localized: $(tail -1 "$L/localize.log" | sed 's/^localized [^:]*: //' | cut -c1-110)"
+# xEdit's own error check on the plugin as it ships (local.env's XEDIT_CHECK; build.sh runs it on AG's)
+if [ -n "${XEDIT_CHECK:-}" ]; then
+  bash "$XEDIT_CHECK" --data "$AG_ROOT/build/esp" "$HALL_BUILD/$ESP" > "$L/xedit.log" 2>&1 || { head -20 "$L/xedit.log"; fail "xEdit's error check (log: xedit.log)"; }
+  stamp "$(tail -1 "$L/xedit.log")"
+else stamp "xEdit's error check NOT RUN: XEDIT_CHECK is not set (local.env)"; fi
 stamp done
 echo "BUILD OK: $HALL_BUILD"

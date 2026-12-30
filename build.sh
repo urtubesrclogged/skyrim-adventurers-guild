@@ -159,6 +159,11 @@ HP=hall; [ "$HALL_SITE" != riverwood ] && HP="hall_$HALL_SITE"
 if [ $do_ag -eq 1 ]; then
   echo "== AG: building"
   powershell -NoProfile -ExecutionPolicy Bypass -File "$S/build.ps1" > "$L/ag_build.log" 2>&1 || { tail -5 "$L/ag_build.log"; echo "BUILD STOPPED: AG's build (log: $L/ag_build.log)"; exit 1; }
+  # xEdit's own error check on the plugin as it ships (local.env's XEDIT_CHECK; build_hall.sh runs it on the hall's)
+  if [ -n "${XEDIT_CHECK:-}" ]; then
+    bash "$XEDIT_CHECK" "$S/build/esp/loc/AdventurersGuild.esp" > "$L/ag_xedit.log" 2>&1 || { head -20 "$L/ag_xedit.log"; echo "BUILD STOPPED: xEdit's error check (log: $L/ag_xedit.log)"; exit 1; }
+    cat "$L/ag_xedit.log"
+  else echo "   xEdit's error check NOT RUN: XEDIT_CHECK is not set (local.env)"; fi
   ST built ag="$commit" ag_fp="$ag_fp" root="$S"
 elif [ $ag -eq 1 ]; then echo "== AG: unchanged since $(state ag | cut -c1-7)"; fi
 # the translation file is generated into a tracked path, which the snapshot's checkout above resets to the committed copy: made again

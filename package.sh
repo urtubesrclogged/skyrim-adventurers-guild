@@ -25,6 +25,8 @@ set -euo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && { pwd -W 2>/dev/null || pwd; })"
 source "$R/tools/HallGen/env.sh"   # local.env (the environment wins), HALL_BUILD
 S="$R/build/build-src"
+# (a release's plugins go through xEdit's own error check, in the builds below: never packaged without it)
+[ -f "${XEDIT_CHECK:-}" ] || { echo "PACKAGING STOPPED: XEDIT_CHECK is not set to a script (local.env): xEdit's error check cannot run" >&2; exit 1; }
 # ---- the release build: the commit at HEAD, the core and both halls built fresh from it, every gate, nothing deployed
 want="$(git -C "$R" rev-parse HEAD)"
 n_="$(git -C "$R" status --porcelain --untracked-files=no | wc -l)"; [ "$n_" -gt 0 ] && echo "   ($n_ changed files in this checkout are not committed: they are not in this release)"
