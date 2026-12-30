@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+
+**Fixes**
+- Cleaned up errors SSEEdit reported in both plugins (thanks paleronsa).
+- Willem and Merila can no longer wander off if someone takes their desk chair.
+
 ## 2.0.0
 
 **New**
